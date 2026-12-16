@@ -17,6 +17,7 @@ import {
   calculatePackageSavings,
   formatDateId,
   formatIdr,
+  getBaseReferencePackage,
 } from '../utils/apiClient';
 
 interface PremiumVoucherModalProps {
@@ -68,6 +69,8 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
   const activePackages = planPackages
     .filter((p) => p.active)
     .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const baseRef = getBaseReferencePackage(activePackages, planSettings.monthlyPriceIdr);
 
   const visiblePackages = activePackages.filter((p) =>
     tierFilter === 'all' ? true : p.tier === tierFilter
@@ -302,7 +305,7 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
           {/* Dynamic Packages Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {visiblePackages.map((pkg) => {
-              const sav = calculatePackageSavings(pkg, planSettings.monthlyPriceIdr);
+              const sav = calculatePackageSavings(pkg, baseRef);
               const includedFeatures = features.filter(
                 (f) => f.enabled && pkg.featureKeys.includes(f.featureKey)
               );

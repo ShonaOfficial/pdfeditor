@@ -39,6 +39,7 @@ import {
   formatBytes,
   formatDateId,
   formatIdr,
+  getBaseReferencePackage,
 } from '../utils/apiClient';
 
 type DashboardTab = 'files' | 'plan' | 'vouchers';
@@ -796,13 +797,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
 
               {/* Dynamic Packages Grid with Savings & Benefits */}
-              {planPackages.filter((p) => p.active).length > 0 && (
+              {(() => {
+                const activePkgs = planPackages.filter((p) => p.active).sort((a, b) => a.sortOrder - b.sortOrder);
+                if (activePkgs.length === 0) return null;
+                const baseRef = getBaseReferencePackage(activePkgs, planSettings.monthlyPriceIdr);
+                return (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {planPackages
-                    .filter((p) => p.active)
-                    .sort((a, b) => a.sortOrder - b.sortOrder)
-                    .map((pkg) => {
-                      const sav = calculatePackageSavings(pkg, planSettings.monthlyPriceIdr);
+                  {activePkgs.map((pkg) => {
+                      const sav = calculatePackageSavings(pkg, baseRef);
                       const included = features.filter(
                         (f) => f.enabled && pkg.featureKeys.includes(f.featureKey)
                       );
@@ -885,14 +887,20 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                       );
                     })}
                 </div>
-              )}
+                );
+              })()}
 
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">Matriks Fitur Free &amp; Premium</h3>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                    Bulanan {formatIdr(planSettings.monthlyPriceIdr)} · Tahunan {formatIdr(planSettings.yearlyPriceIdr)}
-                  </span>
+                  {(() => {
+                    const base = getBaseReferencePackage(planPackages, planSettings.monthlyPriceIdr);
+                    return (
+                      <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        Mulai {formatIdr(base.priceIdr)}/{base.durationLabel}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">

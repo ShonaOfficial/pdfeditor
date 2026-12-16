@@ -60,6 +60,19 @@ export interface PackageSavingsInfo {
   savingsPercent: number;
   pricePerMonthIdr: number;
   pricePerDayIdr: number;
+  isBasePackage?: boolean;
+  usingAutoBaseRef?: boolean;
+  basePackageName?: string;
+}
+
+export interface BaseReferencePackageInfo {
+  pkgId: string | null;
+  name: string;
+  durationDays: number;
+  durationLabel: string;
+  priceIdr: number;
+  pricePerDayIdr: number;
+  pricePerMonthIdr: number;
 }
 
 export interface CloudPdfFile {

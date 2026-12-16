@@ -2,6 +2,7 @@ import type {
   AdminDatabaseInfo,
   AdminOverviewStats,
   AppUser,
+  BaseReferencePackageInfo,
   BootstrapResponse,
   CloudPdfFile,
   FeatureFlag,
@@ -175,7 +176,7 @@ export const DEFAULT_PLAN_PACKAGES: PlanPackage[] = [
     durationDays: 30,
     durationLabel: '30 Hari',
     priceIdr: 49000,
-    normalPriceIdr: 59000,
+    normalPriceIdr: 0,
     badgeText: '',
     isPopular: false,
     active: true,
@@ -195,7 +196,7 @@ export const DEFAULT_PLAN_PACKAGES: PlanPackage[] = [
     durationDays: 90,
     durationLabel: '90 Hari',
     priceIdr: 119000,
-    normalPriceIdr: 147000,
+    normalPriceIdr: 0,
     badgeText: 'Hemat',
     isPopular: false,
     active: true,
@@ -215,7 +216,7 @@ export const DEFAULT_PLAN_PACKAGES: PlanPackage[] = [
     durationDays: 365,
     durationLabel: '1 Tahun',
     priceIdr: 399000,
-    normalPriceIdr: 588000,
+    normalPriceIdr: 0,
     badgeText: 'Paling Hemat',
     isPopular: true,
     active: true,
@@ -229,18 +230,81 @@ export const DEFAULT_PLAN_PACKAGES: PlanPackage[] = [
   },
 ];
 
+export function getBaseReferencePackage(
+  packages: PlanPackage[],
+  fallbackMonthlyPriceIdr = 49000
+): BaseReferencePackageInfo {
+  const paidActive = packages.filter((p) => p.active && p.tier === 'premium' && p.durationDays > 0 && p.priceIdr > 0);
+  const candidates =
+    paidActive.length > 0
+      ? paidActive
+      : packages.filter((p) => p.tier === 'premium' && p.durationDays > 0 && p.priceIdr > 0);
+
+  if (candidates.length > 0) {
+    const sorted = [...candidates].sort((a, b) => {
+      if (a.priceIdr !== b.priceIdr) return a.priceIdr - b.priceIdr;
+      if (a.durationDays !== b.durationDays) return a.durationDays - b.durationDays;
+      return a.sortOrder - b.sortOrder;
+    });
+    const base = sorted[0];
+    const pricePerDayIdr = base.priceIdr / base.durationDays;
+    return {
+      pkgId: base.id,
+      name: base.name,
+      durationDays: base.durationDays,
+      durationLabel: base.durationLabel || `${base.durationDays} Hari`,
+      priceIdr: base.priceIdr,
+      pricePerDayIdr,
+      pricePerMonthIdr: Math.round(pricePerDayIdr * 30),
+    };
+  }
+
+  const fallbackPrice = Math.max(0, Math.round(Number(fallbackMonthlyPriceIdr) || 49000));
+  return {
+    pkgId: null,
+    name: 'Paket Terendah',
+    durationDays: 30,
+    durationLabel: '30 Hari',
+    priceIdr: fallbackPrice,
+    pricePerDayIdr: fallbackPrice / 30,
+    pricePerMonthIdr: fallbackPrice,
+  };
+}
+
 export function calculatePackageSavings(
-  pkg: Pick<PlanPackage, 'tier' | 'priceIdr' | 'normalPriceIdr' | 'durationDays'>,
-  monthlyBasePriceIdr = 49000
+  pkg: Pick<PlanPackage, 'tier' | 'priceIdr' | 'normalPriceIdr' | 'durationDays'> & { id?: string },
+  baseRefOrMonthlyPrice: BaseReferencePackageInfo | number = 49000
 ): PackageSavingsInfo {
   const price = Math.max(0, Math.round(Number(pkg.priceIdr) || 0));
   const explicitNormal = Math.max(0, Math.round(Number(pkg.normalPriceIdr) || 0));
   const days = Math.max(0, Math.round(Number(pkg.durationDays) || 0));
 
-  let referencePriceIdr = explicitNormal;
-  if (referencePriceIdr <= price && pkg.tier === 'premium' && days > 30 && monthlyBasePriceIdr > 0) {
-    referencePriceIdr = Math.round((monthlyBasePriceIdr * days) / 30);
+  const baseRef: BaseReferencePackageInfo =
+    typeof baseRefOrMonthlyPrice === 'number'
+      ? {
+          pkgId: null,
+          name: 'Paket Awal',
+          durationDays: 30,
+          durationLabel: '30 Hari',
+          priceIdr: baseRefOrMonthlyPrice,
+          pricePerDayIdr: baseRefOrMonthlyPrice / 30,
+          pricePerMonthIdr: baseRefOrMonthlyPrice,
+        }
+      : baseRefOrMonthlyPrice;
+
+  const isBasePackage = Boolean(pkg.id && baseRef.pkgId && pkg.id === baseRef.pkgId);
+  let referencePriceIdr = price;
+  let usingAutoBaseRef = false;
+
+  if (pkg.tier === 'premium') {
+    if (explicitNormal > 0) {
+      referencePriceIdr = explicitNormal;
+    } else if (!isBasePackage && days > 0 && baseRef.pricePerDayIdr > 0) {
+      referencePriceIdr = Math.round(baseRef.pricePerDayIdr * days);
+      usingAutoBaseRef = true;
+    }
   }
+
   if (referencePriceIdr < price) {
     referencePriceIdr = price;
   }
@@ -256,6 +320,9 @@ export function calculatePackageSavings(
     savingsPercent,
     pricePerMonthIdr,
     pricePerDayIdr,
+    isBasePackage,
+    usingAutoBaseRef,
+    basePackageName: baseRef.name,
   };
 }
 

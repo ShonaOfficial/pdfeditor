@@ -308,7 +308,7 @@ const DEFAULT_PLAN_PACKAGES: Array<{
     durationDays: 30,
     durationLabel: '30 Hari',
     priceIdr: 49000,
-    normalPriceIdr: 59000,
+    normalPriceIdr: 0,
     badgeText: '',
     isPopular: 0,
     sortOrder: 2,
@@ -327,7 +327,7 @@ const DEFAULT_PLAN_PACKAGES: Array<{
     durationDays: 90,
     durationLabel: '90 Hari',
     priceIdr: 119000,
-    normalPriceIdr: 147000,
+    normalPriceIdr: 0,
     badgeText: 'Hemat',
     isPopular: 0,
     sortOrder: 3,
@@ -346,7 +346,7 @@ const DEFAULT_PLAN_PACKAGES: Array<{
     durationDays: 365,
     durationLabel: '1 Tahun',
     priceIdr: 399000,
-    normalPriceIdr: 588000,
+    normalPriceIdr: 0,
     badgeText: 'Paling Hemat',
     isPopular: 1,
     sortOrder: 4,
@@ -933,31 +933,45 @@ async function validateVoucher(env: WorkerEnv, codeRaw: string, userId: string) 
   );
   if (already) return { ok: false as const, error: 'Anda sudah pernah menukarkan kode voucher ini.' };
 
-  const planRow = await sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`);
+  const [planRow, paidPackages] = await Promise.all([
+    sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
+    sqlQuery<PlanPackageRow>(
+      env,
+      `SELECT * FROM plan_packages WHERE active = 1 AND tier = 'premium' AND duration_days > 0 AND price_idr > 0 ORDER BY price_idr ASC, duration_days ASC, sort_order ASC`,
+    ),
+  ]);
   const settings = mapPlanSettings(planRow);
+  const vDays = Math.max(1, Number(voucher.duration_days || 30));
+  const exactPkg = paidPackages.find((p) => Number(p.duration_days) === vDays);
+  const basePkg = paidPackages[0] || null;
+  const basePriceIdr = exactPkg
+    ? Number(exactPkg.price_idr)
+    : basePkg
+      ? Math.round((Number(basePkg.price_idr) / Math.max(1, Number(basePkg.duration_days))) * vDays)
+      : settings.monthlyPriceIdr;
 
   let discountAmountIdr = 0;
-  let finalPriceIdr = settings.monthlyPriceIdr;
+  let finalPriceIdr = basePriceIdr;
   let benefitLabel = '';
   if (voucher.voucher_type === 'free_premium') {
-    discountAmountIdr = settings.monthlyPriceIdr;
+    discountAmountIdr = basePriceIdr;
     finalPriceIdr = 0;
-    benefitLabel = `Paket Premium Gratis ${voucher.duration_days} Hari`;
+    benefitLabel = `Paket Premium Gratis ${vDays} Hari`;
   } else if (voucher.voucher_type === 'discount_percent') {
     const pct = Math.max(0, Math.min(100, Number(voucher.discount_value)));
-    discountAmountIdr = Math.round((settings.monthlyPriceIdr * pct) / 100);
-    finalPriceIdr = Math.max(0, settings.monthlyPriceIdr - discountAmountIdr);
-    benefitLabel = `Potongan ${pct}% — Aktivasi Premium ${voucher.duration_days} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
+    discountAmountIdr = Math.round((basePriceIdr * pct) / 100);
+    finalPriceIdr = Math.max(0, basePriceIdr - discountAmountIdr);
+    benefitLabel = `Potongan ${pct}% — Aktivasi Premium ${vDays} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
   } else {
-    discountAmountIdr = Math.min(settings.monthlyPriceIdr, Math.max(0, Number(voucher.discount_value)));
-    finalPriceIdr = Math.max(0, settings.monthlyPriceIdr - discountAmountIdr);
-    benefitLabel = `Potongan Rp ${discountAmountIdr.toLocaleString('id-ID')} — Aktivasi Premium ${voucher.duration_days} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
+    discountAmountIdr = Math.min(basePriceIdr, Math.max(0, Number(voucher.discount_value)));
+    finalPriceIdr = Math.max(0, basePriceIdr - discountAmountIdr);
+    benefitLabel = `Potongan Rp ${discountAmountIdr.toLocaleString('id-ID')} — Aktivasi Premium ${vDays} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
   }
 
   return {
     ok: true as const,
     voucher,
-    originalPriceIdr: settings.monthlyPriceIdr,
+    originalPriceIdr: basePriceIdr,
     discountAmountIdr,
     finalPriceIdr,
     benefitLabel,

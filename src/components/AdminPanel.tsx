@@ -52,6 +52,7 @@ import {
   formatDateId,
   formatIdr,
   generateRandomVoucherCode,
+  getBaseReferencePackage,
 } from '../utils/apiClient';
 
 type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'users' | 'files' | 'database';
@@ -108,14 +109,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [savingPlan, setSavingPlan] = useState(false);
 
   // Plan Packages builder state
+  const [syncingAllToLowest, setSyncingAllToLowest] = useState(false);
+
   const [editingPkgId, setEditingPkgId] = useState<string | null>(null);
   const [pkgName, setPkgName] = useState('');
   const [pkgTagline, setPkgTagline] = useState('');
   const [pkgTier, setPkgTier] = useState<PlanTier>('premium');
-  const [pkgDurationDays, setPkgDurationDays] = useState(30);
-  const [pkgDurationLabel, setPkgDurationLabel] = useState('30 Hari');
-  const [pkgPriceIdr, setPkgPriceIdr] = useState(49000);
-  const [pkgNormalPriceIdr, setPkgNormalPriceIdr] = useState(59000);
+  const [pkgDurationDays, setPkgDurationDays] = useState(90);
+  const [pkgDurationLabel, setPkgDurationLabel] = useState('3 Bulan');
+  const [pkgPriceIdr, setPkgPriceIdr] = useState(119000);
+  const [pkgUseManualNormal, setPkgUseManualNormal] = useState(false);
+  const [pkgNormalPriceIdr, setPkgNormalPriceIdr] = useState(0);
   const [pkgBadgeText, setPkgBadgeText] = useState('');
   const [pkgPopular, setPkgPopular] = useState(false);
   const [pkgSortOrder, setPkgSortOrder] = useState(10);
@@ -215,18 +219,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   }, [isAdmin, activeTab, loadTabData]);
 
+  const baseRef = useMemo(
+    () => getBaseReferencePackage(planPackages, planSettings.monthlyPriceIdr),
+    [planPackages, planSettings.monthlyPriceIdr]
+  );
+
+  const hasLegacyManualNormalPrices = useMemo(
+    () => planPackages.some((p) => p.tier === 'premium' && p.normalPriceIdr > 0),
+    [planPackages]
+  );
+
   const livePkgSavings = useMemo(
     () =>
       calculatePackageSavings(
         {
+          id: editingPkgId || undefined,
           tier: pkgTier,
           priceIdr: pkgTier === 'free' ? 0 : pkgPriceIdr,
-          normalPriceIdr: pkgTier === 'free' ? 0 : pkgNormalPriceIdr,
+          normalPriceIdr: pkgTier === 'free' ? 0 : pkgUseManualNormal ? pkgNormalPriceIdr : 0,
           durationDays: pkgDurationDays,
         },
-        planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr
+        baseRef
       ),
-    [pkgTier, pkgPriceIdr, pkgNormalPriceIdr, pkgDurationDays, planForm.monthlyPriceIdr, planSettings.monthlyPriceIdr]
+    [editingPkgId, pkgTier, pkgPriceIdr, pkgUseManualNormal, pkgNormalPriceIdr, pkgDurationDays, baseRef]
   );
 
   const filteredVouchers = useMemo(() => {
@@ -284,15 +299,67 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const formatDurationLabel = (days: number): string => {
+    if (days <= 0) return 'Selamanya';
+    if (days === 365) return '1 Tahun';
+    if (days === 180) return '6 Bulan';
+    if (days === 90) return '3 Bulan';
+    if (days === 30) return '30 Hari';
+    if (days === 7) return '7 Hari';
+    return `${days} Hari`;
+  };
+
+  const syncPlanSettingsFromPackages = async (nextPackages: PlanPackage[]) => {
+    try {
+      const lowest = getBaseReferencePackage(nextPackages, planForm.monthlyPriceIdr);
+      const yearlyPkg = nextPackages.find((p) => p.active && p.tier === 'premium' && p.durationDays >= 360);
+      const res = await apiClient.updatePlanSettings({
+        ...planForm,
+        monthlyPriceIdr: lowest.pricePerMonthIdr,
+        yearlyPriceIdr: yearlyPkg ? yearlyPkg.priceIdr : Math.round(lowest.pricePerDayIdr * 365),
+      });
+      onPlanSettingsUpdated(res.planSettings);
+    } catch {
+      // Non-blocking background sync
+    }
+  };
+
+  const handleSyncAllToLowestPackage = async () => {
+    const targets = planPackages.filter((p) => p.tier === 'premium' && p.normalPriceIdr > 0);
+    if (targets.length === 0) return;
+    setSyncingAllToLowest(true);
+    try {
+      const results = await Promise.all(
+        targets.map((p) => apiClient.updateAdminPackage(p.id, { normalPriceIdr: 0 }).catch(() => null))
+      );
+      let next = [...planPackages];
+      for (const r of results) {
+        if (r?.pkg) {
+          next = next.map((p) => (p.id === r.pkg.id ? r.pkg : p));
+        }
+      }
+      onPlanPackagesUpdated(next);
+      await syncPlanSettingsFromPackages(next);
+      onToast(`Semua paket kini otomatis menghitung hemat dari paket terendah (${baseRef.name}).`, 'success');
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menyinkronkan acuan paket.', 'error');
+    } finally {
+      setSyncingAllToLowest(false);
+    }
+  };
+
   const resetPackageForm = () => {
     setEditingPkgId(null);
     setPkgName('');
     setPkgTagline('');
     setPkgTier('premium');
-    setPkgDurationDays(30);
-    setPkgDurationLabel('30 Hari');
-    setPkgPriceIdr(planForm.monthlyPriceIdr || 49000);
-    setPkgNormalPriceIdr(Math.round((planForm.monthlyPriceIdr || 49000) * 1.2));
+    const nextDays = baseRef.durationDays >= 30 ? 90 : 30;
+    setPkgDurationDays(nextDays);
+    setPkgDurationLabel(formatDurationLabel(nextDays));
+    const autoNormal = Math.round(baseRef.pricePerDayIdr * nextDays);
+    setPkgPriceIdr(Math.max(0, Math.round(autoNormal * 0.8)));
+    setPkgUseManualNormal(false);
+    setPkgNormalPriceIdr(0);
     setPkgBadgeText('');
     setPkgPopular(false);
     setPkgSortOrder(planPackages.length + 1);
@@ -312,6 +379,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setPkgDurationDays(pkg.durationDays);
     setPkgDurationLabel(pkg.durationLabel);
     setPkgPriceIdr(pkg.priceIdr);
+    setPkgUseManualNormal(pkg.normalPriceIdr > 0);
     setPkgNormalPriceIdr(pkg.normalPriceIdr);
     setPkgBadgeText(pkg.badgeText);
     setPkgPopular(pkg.isPopular);
@@ -350,9 +418,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       tagline: pkgTagline.trim(),
       tier: pkgTier,
       durationDays: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgDurationDays)),
-      durationLabel: pkgDurationLabel.trim() || (pkgDurationDays > 0 ? `${pkgDurationDays} Hari` : 'Selamanya'),
+      durationLabel: pkgDurationLabel.trim() || formatDurationLabel(pkgDurationDays),
       priceIdr: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgPriceIdr)),
-      normalPriceIdr: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgNormalPriceIdr)),
+      normalPriceIdr: pkgTier === 'free' || !pkgUseManualNormal ? 0 : Math.max(0, Math.round(pkgNormalPriceIdr)),
       badgeText: pkgBadgeText.trim(),
       isPopular: pkgPopular,
       active: true,
@@ -370,6 +438,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             .map((p) => (p.id === editingPkgId ? res.pkg : p))
             .sort((a, b) => a.sortOrder - b.sortOrder);
           onPlanPackagesUpdated(next);
+          void syncPlanSettingsFromPackages(next);
           onToast(`Paket "${res.pkg.name}" berhasil diperbarui.`, 'success');
         }
       } else {
@@ -377,6 +446,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         if (res.pkg) {
           const next = [...planPackages, res.pkg].sort((a, b) => a.sortOrder - b.sortOrder);
           onPlanPackagesUpdated(next);
+          void syncPlanSettingsFromPackages(next);
           onToast(`Paket baru "${res.pkg.name}" berhasil ditambahkan!`, 'success');
         }
       }
@@ -393,7 +463,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     try {
       const res = await apiClient.updateAdminPackage(pkg.id, { active: !pkg.active });
       if (res.pkg) {
-        onPlanPackagesUpdated(planPackages.map((p) => (p.id === pkg.id ? res.pkg : p)));
+        const next = planPackages.map((p) => (p.id === pkg.id ? res.pkg : p));
+        onPlanPackagesUpdated(next);
+        void syncPlanSettingsFromPackages(next);
         onToast(`Paket "${pkg.name}" ${res.pkg.active ? 'diaktifkan' : 'dinonaktifkan'}.`, 'success');
       }
     } catch (err) {
@@ -436,7 +508,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setBusyPkgId(pkgId);
     try {
       await apiClient.deleteAdminPackage(pkgId);
-      onPlanPackagesUpdated(planPackages.filter((p) => p.id !== pkgId));
+      const next = planPackages.filter((p) => p.id !== pkgId);
+      onPlanPackagesUpdated(next);
+      void syncPlanSettingsFromPackages(next);
       if (editingPkgId === pkgId) resetPackageForm();
       setConfirmDeletePkgId(null);
       onToast('Paket berhasil dihapus.', 'success');
@@ -451,11 +525,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     e.preventDefault();
     setSavingPlan(true);
     try {
-      const res = await apiClient.updatePlanSettings(planForm);
+      const yearlyPkg = planPackages.find((p) => p.tier === 'premium' && p.durationDays >= 360);
+      const res = await apiClient.updatePlanSettings({
+        ...planForm,
+        monthlyPriceIdr: baseRef.pricePerMonthIdr,
+        yearlyPriceIdr: yearlyPkg ? yearlyPkg.priceIdr : Math.round(baseRef.pricePerDayIdr * 365),
+      });
       onPlanSettingsUpdated(res.planSettings);
-      onToast('Pengaturan harga & kuota Paket Free/Premium berhasil disimpan.', 'success');
+      onToast('Pengaturan kuota file Cloud berhasil disimpan.', 'success');
     } catch (err) {
-      onToast(err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan paket.', 'error');
+      onToast(err instanceof ApiError ? err.message : 'Gagal menyimpan kuota Cloud.', 'error');
     } finally {
       setSavingPlan(false);
     }
@@ -843,12 +922,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Harga Premium</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Paket Terendah (Acuan)</p>
                   <p className="text-2xl font-bold font-mono tabular-nums mt-1">
-                    {formatIdr(planSettings.monthlyPriceIdr)}
+                    {formatIdr(baseRef.priceIdr)}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                    Tahunan {formatIdr(planSettings.yearlyPriceIdr)}
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums truncate">
+                    {baseRef.name} · /{baseRef.durationLabel}
                   </p>
                 </div>
               </div>
@@ -981,23 +1060,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-sm font-bold flex items-center gap-2">
+                    <h2 className="text-sm font-bold flex items-center gap-1.5">
                       <Crown className="w-4 h-4 text-foxit-500" />
                       <span>{editingPkgId ? 'Edit Paket Langganan' : 'Tambah Paket Baru & Kalkulator Hemat'}</span>
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Buat nama paket kustom, hitung penghematan otomatis, tentukan keuntungan, dan pilih fitur yang didapat.
+                      Penghematan otomatis dihitung dari paket berbayar paling rendah:{' '}
+                      <strong className="text-slate-700 dark:text-slate-200">
+                        {baseRef.name} ({formatIdr(baseRef.priceIdr)}/{baseRef.durationLabel})
+                      </strong>
+                      .
                     </p>
                   </div>
-                  {editingPkgId && (
-                    <button
-                      type="button"
-                      onClick={resetPackageForm}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      Batal Edit
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {hasLegacyManualNormalPrices && (
+                      <button
+                        type="button"
+                        disabled={syncingAllToLowest}
+                        onClick={() => void handleSyncAllToLowestPackage()}
+                        className="px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/70 disabled:opacity-50"
+                      >
+                        {syncingAllToLowest ? 'Menyinkronkan...' : 'Hitung Ulang Semua dari Paket Terendah'}
+                      </button>
+                    )}
+                    {editingPkgId && (
+                      <button
+                        type="button"
+                        onClick={resetPackageForm}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        Batal Edit
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -1012,7 +1107,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       maxLength={80}
                       value={pkgName}
                       onChange={(e) => setPkgName(e.target.value)}
-                      placeholder="Mis. Premium 6 Bulan, Paket Bisnis Pro, Paket Pelajar"
+                      placeholder="Mis. Premium 3 Bulan, Paket 6 Bulan, Paket Tahunan Pro"
                       className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                     />
                   </div>
@@ -1028,16 +1123,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         if (nextTier === 'free') {
                           setPkgPriceIdr(0);
                           setPkgNormalPriceIdr(0);
+                          setPkgUseManualNormal(false);
                           setPkgDurationDays(0);
                           setPkgDurationLabel('Selamanya');
                           setPkgFeatureKeys(features.filter((f) => f.tier === 'free').map((f) => f.featureKey));
                         } else {
-                          if (pkgDurationDays === 0) {
-                            setPkgDurationDays(30);
-                            setPkgDurationLabel('30 Hari');
-                          }
+                          const nextDays = pkgDurationDays > 0 ? pkgDurationDays : 90;
+                          setPkgDurationDays(nextDays);
+                          setPkgDurationLabel(formatDurationLabel(nextDays));
                           if (pkgPriceIdr === 0) {
-                            setPkgPriceIdr(planForm.monthlyPriceIdr || 49000);
+                            setPkgPriceIdr(Math.round(baseRef.pricePerDayIdr * nextDays * 0.8));
                           }
                           setPkgFeatureKeys(features.map((f) => f.featureKey));
                         }
@@ -1125,8 +1220,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               onClick={() => {
                                 setPkgDurationDays(p.d);
                                 setPkgDurationLabel(p.l);
-                                const monthlyRef = planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr || 49000;
-                                setPkgNormalPriceIdr(Math.round((monthlyRef * p.d) / 30));
+                                if (pkgUseManualNormal) {
+                                  setPkgNormalPriceIdr(Math.round(baseRef.pricePerDayIdr * p.d));
+                                }
                               }}
                               className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
                             >
@@ -1155,7 +1251,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <input
                           type="number"
                           min={0}
-                          step={1000}
+                          step={500}
                           value={pkgPriceIdr}
                           onChange={(e) => setPkgPriceIdr(Number(e.target.value))}
                           className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
@@ -1164,27 +1260,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <div>
                         <div className="flex items-center justify-between gap-1 mb-1">
                           <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                            Harga Normal / Coret (Rp)
+                            Harga Pembanding (Rp)
                           </label>
                           <button
                             type="button"
                             onClick={() => {
-                              const monthlyRef = planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr || 49000;
-                              setPkgNormalPriceIdr(Math.round((monthlyRef * Math.max(1, pkgDurationDays)) / 30));
+                              if (pkgUseManualNormal) {
+                                setPkgUseManualNormal(false);
+                                setPkgNormalPriceIdr(0);
+                              } else {
+                                setPkgUseManualNormal(true);
+                                setPkgNormalPriceIdr(Math.round(baseRef.pricePerDayIdr * Math.max(1, pkgDurationDays)));
+                              }
                             }}
                             className="text-[10px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline"
                           >
-                            Hitung otomatis
+                            {pkgUseManualNormal ? 'Pakai otomatis' : 'Atur manual'}
                           </button>
                         </div>
-                        <input
-                          type="number"
-                          min={0}
-                          step={1000}
-                          value={pkgNormalPriceIdr}
-                          onChange={(e) => setPkgNormalPriceIdr(Number(e.target.value))}
-                          className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                        />
+                        {pkgUseManualNormal ? (
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            value={pkgNormalPriceIdr}
+                            onChange={(e) => setPkgNormalPriceIdr(Number(e.target.value))}
+                            className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                          />
+                        ) : (
+                          <div className="px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
+                            <span className="font-bold">{formatIdr(livePkgSavings.referencePriceIdr)}</span>
+                            <span className="text-[10px] font-sans text-emerald-700/80 dark:text-emerald-400/80">
+                              Otomatis
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </>
                   )}
@@ -1199,10 +1309,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
                       <div>
                         <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                          Kalkulator Penghematan Otomatis
+                          Kalkulator Hemat (Acuan: {baseRef.name})
                         </p>
                         <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 tabular-nums">
-                          Pembanding normal {formatIdr(livePkgSavings.referencePriceIdr)} → Harga paket {formatIdr(pkgPriceIdr)}
+                          Normal {formatIdr(livePkgSavings.referencePriceIdr)} → Harga paket {formatIdr(pkgPriceIdr)}
                         </p>
                       </div>
                     </div>
@@ -1376,16 +1486,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {planPackages.map((pkg) => {
-                    const sav = calculatePackageSavings(pkg, planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr);
+                    const sav = calculatePackageSavings(pkg, baseRef);
                     const busy = busyPkgId === pkg.id;
                     const matchedFeatures = features.filter((f) => pkg.featureKeys.includes(f.featureKey));
                     return (
                       <div
                         key={pkg.id}
                         className={`p-5 rounded-xl bg-white dark:bg-slate-900 border flex flex-col justify-between gap-4 ${
-                          pkg.isPopular
-                            ? 'border-foxit-500/70 ring-1 ring-foxit-500/20'
-                            : 'border-slate-200 dark:border-slate-800'
+                          sav.isBasePackage
+                            ? 'border-blue-500/60 ring-1 ring-blue-500/15'
+                            : pkg.isPopular
+                              ? 'border-foxit-500/70 ring-1 ring-foxit-500/20'
+                              : 'border-slate-200 dark:border-slate-800'
                         } ${!pkg.active ? 'opacity-65' : ''}`}
                       >
                         <div className="space-y-3">
@@ -1402,7 +1514,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 >
                                   {pkg.tier}
                                 </span>
-                                {pkg.badgeText && (
+                                {sav.isBasePackage && (
+                                  <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px] font-bold">
+                                    Paket Terendah (Acuan)
+                                  </span>
+                                )}
+                                {pkg.badgeText && pkg.badgeText.toLowerCase() !== 'paket awal' && (
                                   <span className="px-2 py-0.5 rounded-md bg-foxit-500/12 text-foxit-700 dark:text-foxit-300 text-[10px] font-bold">
                                     {pkg.badgeText}
                                   </span>
@@ -1433,13 +1550,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           {/* Savings Pill */}
                           {pkg.tier === 'premium' && (
                             <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
-                              {sav.savingsIdr > 0 ? (
+                              {sav.isBasePackage && sav.savingsIdr === 0 ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 text-blue-700 dark:text-blue-300 font-semibold font-sans">
+                                  Acuan harga paket lain
+                                </span>
+                              ) : sav.savingsIdr > 0 ? (
                                 <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-400 font-bold">
                                   Hemat {formatIdr(sav.savingsIdr)} ({sav.savingsPercent}%)
                                 </span>
                               ) : (
-                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                                  Harga Standar
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-sans">
+                                  Tarif standar
                                 </span>
                               )}
                               <span className="text-slate-500 dark:text-slate-400">
@@ -1543,45 +1664,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Base Pricing & Cloud Quota Settings */}
+              {/* Cloud Quota Settings Only (Pricing now driven directly by Paket Awal above) */}
               <form
                 onSubmit={(e) => void handleSavePlanSettings(e)}
                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5"
               >
                 <div>
-                  <h2 className="text-sm font-bold">Pengaturan Harga Dasar &amp; Kuota Cloud</h2>
+                  <h2 className="text-sm font-bold">Pengaturan Kuota Cloud Free &amp; Premium</h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Harga bulanan dasar digunakan sebagai acuan perhitungan diskon voucher &amp; kalkulator hemat otomatis.
+                    Atur batas jumlah file dan ukuran maksimal dokumen Cloud untuk pengguna Free dan Premium.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Harga Dasar Bulanan (Rp)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1000}
-                      value={planForm.monthlyPriceIdr}
-                      onChange={(e) => setPlanForm((p) => ({ ...p, monthlyPriceIdr: Number(e.target.value) }))}
-                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Harga Dasar Tahunan (Rp)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1000}
-                      value={planForm.yearlyPriceIdr}
-                      onChange={(e) => setPlanForm((p) => ({ ...p, yearlyPriceIdr: Number(e.target.value) }))}
-                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                    />
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Kuota File Cloud (Free)
@@ -1643,7 +1738,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 text-xs font-semibold disabled:opacity-50"
                   >
                     {savingPlan ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                    <span>Simpan Kuota &amp; Harga Dasar</span>
+                    <span>Simpan Kuota Cloud</span>
                   </button>
                 </div>
               </form>
