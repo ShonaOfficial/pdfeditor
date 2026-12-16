@@ -82,6 +82,7 @@ import {
   SplitPdfModal,
   type MergeQueueItem,
 } from './components/WorkspaceModals';
+import { CompressPdfModal } from './components/CompressPdfModal';
 import { AuthModal } from './components/AuthModal';
 import { PremiumVoucherModal } from './components/PremiumVoucherModal';
 import { CloudSaveModal } from './components/CloudSaveModal';
@@ -232,6 +233,7 @@ export default function App() {
   const [headerFooterModalOpen, setHeaderFooterModalOpen] = useState<boolean>(false);
   const [textExtractorOpen, setTextExtractorOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [compressModalOpen, setCompressModalOpen] = useState<boolean>(false);
   const [mergeModalOpen, setMergeModalOpen] = useState<boolean>(false);
   const [splitModalOpen, setSplitModalOpen] = useState<boolean>(false);
   const [securityModalOpen, setSecurityModalOpen] = useState<boolean>(false);
@@ -3049,6 +3051,10 @@ export default function App() {
           }}
           onImportPdf={() => pdfFileInputRef.current?.click()}
           onOpenExportModal={() => setExportModalOpen(true)}
+          onOpenCompressModal={() => {
+            if (!checkFeatureAccess('compress_pdf')) return;
+            setCompressModalOpen(true);
+          }}
           onToggleCompareMode={handleToggleCompareMode}
           onToggleGlobalFontLock={handleToggleGlobalFontLock}
           onOpenSignature={() => {
@@ -3523,6 +3529,14 @@ export default function App() {
         onClose={() => setExportModalOpen(false)}
         onExport={handleExecuteExport}
         onOpenSecurityModal={() => setSecurityModalOpen(true)}
+      />
+
+      <CompressPdfModal
+        open={compressModalOpen}
+        doc={activeDoc || null}
+        onClose={() => setCompressModalOpen(false)}
+        onOpenCompressedInEditor={(file) => void handleImportPdfFile(file)}
+        onToast={addToast}
       />
 
       <MergePdfModal

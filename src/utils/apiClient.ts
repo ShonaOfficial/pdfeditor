@@ -145,6 +145,15 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlag[] = [
     enabled: true,
     sortOrder: 13,
   },
+  {
+    featureKey: 'compress_pdf',
+    label: 'Kompres PDF (Small / Normal / High)',
+    description: 'Memperkecil ukuran file PDF dengan 3 level kompresi & pengaturan kualitas kustom',
+    category: 'Ekspor',
+    tier: 'free',
+    enabled: true,
+    sortOrder: 14,
+  },
 ];
 
 export const DEFAULT_PLAN_PACKAGES: PlanPackage[] = [
@@ -161,7 +170,7 @@ export const DEFAULT_PLAN_PACKAGES: PlanPackage[] = [
     isPopular: false,
     active: true,
     sortOrder: 1,
-    featureKeys: ['edit_text', 'export_pdf', 'cloud_save', 'share_pdf', 'extract_text'],
+    featureKeys: ['edit_text', 'export_pdf', 'cloud_save', 'share_pdf', 'extract_text', 'compress_pdf'],
     benefits: [
       'Edit teks PDF langsung dengan kunci font 100% identik',
       'Simpan hingga 5 dokumen di Cloud Dashboard (maks. 10 MB/file)',
