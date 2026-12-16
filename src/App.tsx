@@ -1482,6 +1482,7 @@ export default function App() {
             fontWeight: b.origFontWeight,
             fontStyle: b.origFontStyle,
             scaleX: b.origScaleX,
+            wordSpacing: b.origWordSpacing ?? 0,
             noSynthesis: Boolean(b.embeddedFontName),
           }
         : {}),
@@ -1532,6 +1533,7 @@ export default function App() {
                         fontWeight: b.origFontWeight,
                         fontStyle: b.origFontStyle,
                         scaleX: b.origScaleX,
+                        wordSpacing: b.origWordSpacing ?? 0,
                         noSynthesis: Boolean(b.embeddedFontName),
                       }
                     : {}),
@@ -1559,6 +1561,7 @@ export default function App() {
       fontSize: b.origFontSize,
       scaleX: b.origScaleX,
       letterSpacing: 0,
+      wordSpacing: b.origWordSpacing ?? 0,
       color: b.origColor,
       noSynthesis: Boolean(b.embeddedFontName),
       fontLocked: true,
@@ -1593,6 +1596,7 @@ export default function App() {
       textDecoration: 'none',
       textAlign: 'left',
       letterSpacing: 0,
+      wordSpacing: block.origWordSpacing ?? 0,
       color: block.origColor,
       fontLocked: true,
       edited: false,

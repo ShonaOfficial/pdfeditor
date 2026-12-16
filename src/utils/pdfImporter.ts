@@ -569,8 +569,8 @@ export async function importPdfFileToDocument(
       const width = Number(grp.width.toFixed(2));
       const { minAllowedY, maxAllowedY } = neighborGuards[idx];
 
-      // Per-block 2-pass pixel lock: locks fontSize, scaleX, inkOffsetX, baselineOffsetPx, and DOM top
-      // directly against THIS block's own real PDF ink pixels (zero size jump when edited!)
+      // Per-block 2-pass pixel lock: locks fontSize, pure-glyph scaleX, exact wordSpacing, inkOffsetX,
+      // baselineOffsetPx, and DOM top directly against THIS block's own real PDF ink pixels!
       const blockLock = calibrateSingleBlockToPdfPixels(
         grp.text,
         x,
@@ -586,9 +586,12 @@ export async function importPdfFileToDocument(
         scaleX,
         scaleY,
         minAllowedY,
-        maxAllowedY
+        maxAllowedY,
+        grp.cleanToken
       );
 
+      const finalCssFontFamily = blockLock.overrideFontFamily || cssFontFamily;
+      const finalFallbackFontFamily = blockLock.overrideFontFamily || fallbackFontFamily;
       const calibratedFontSize = blockLock.fontSize;
       const bH = Number((Math.max(grp.fontSize, calibratedFontSize) * 1.08).toFixed(2));
       const exactTopY = blockLock.domTopY;
@@ -665,10 +668,10 @@ export async function importPdfFileToDocument(
         scaleX: blockLock.scaleX,
         origScaleX: blockLock.scaleX,
         angle: grp.angle,
-        fontFamily: cssFontFamily,
-        origFontFamily: cssFontFamily,
+        fontFamily: finalCssFontFamily,
+        origFontFamily: finalCssFontFamily,
         embeddedFontName,
-        fallbackFontFamily,
+        fallbackFontFamily: finalFallbackFontFamily,
         pdfFontId: grp.pdfFontId,
         detectedFontName,
         fontMatchType,
@@ -682,6 +685,9 @@ export async function importPdfFileToDocument(
         textDecoration: 'none',
         textAlign: 'left',
         letterSpacing: 0,
+        wordSpacing: blockLock.wordSpacing,
+        origWordSpacing: blockLock.wordSpacing,
+        fallbackWordSpacing: blockLock.fallbackWordSpacing,
         text: grp.text,
         origText: grp.text,
         edited: false,

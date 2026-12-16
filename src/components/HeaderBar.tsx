@@ -83,7 +83,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onToggleDarkMode,
 }) => {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -100,20 +105,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const userInitial = (user?.name || user?.email || 'U').trim().charAt(0).toUpperCase();
 
   return (
-    <div className="h-12 px-2.5 sm:px-4 flex items-center justify-between gap-2 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 select-none">
+    <div className="h-12 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-2 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 select-none">
       {/* Left: Mobile Menu, Brand & Quick Actions */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+      <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
         <button
           type="button"
           onClick={onToggleLeftSidebar}
           title="Halaman, Font & QR Code"
-          className="lg:hidden p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
+          className="lg:hidden p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
         >
           <Menu className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-2 pr-2 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="w-8 h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
             <FileText className="w-4 h-4" />
           </div>
           <span className="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap hidden sm:inline">
@@ -121,12 +126,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5 sm:gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
           <button
             type="button"
             onClick={onImportPdf}
             title="Import PDF (Ctrl+O)"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-foxit-50 dark:bg-foxit-500/15 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 text-foxit-600 dark:text-foxit-400 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-foxit-50 dark:bg-foxit-500/15 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 text-foxit-600 dark:text-foxit-400 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
           >
             <FolderOpen className="w-4 h-4" />
             <span className="hidden sm:inline">Import</span>
@@ -144,7 +149,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             onClick={onUndo}
             disabled={!canUndo}
             title="Undo (Ctrl+Z)"
-            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-35"
+            className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-35 shrink-0"
           >
             <Undo2 className="w-4 h-4" />
           </button>
@@ -153,7 +158,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             onClick={onRedo}
             disabled={!canRedo}
             title="Redo (Ctrl+Y)"
-            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-35"
+            className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-35 shrink-0"
           >
             <Redo2 className="w-4 h-4" />
           </button>
@@ -161,7 +166,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             type="button"
             onClick={onToggleFind}
             title="Cari & Ganti (Ctrl+F)"
-            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
+            className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
           >
             <Search className="w-4 h-4" />
           </button>
@@ -229,7 +234,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
       </div>
 
       {/* Right: Cloud Save, Premium/Voucher, Export, Account & Theme */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <button
           type="button"
           onClick={onOpenCloudSave}
@@ -244,7 +249,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           type="button"
           onClick={onOpenPremium}
           title="Paket Premium & Tukar Voucher"
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             isPremium
               ? 'border-amber-300/80 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
               : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
@@ -258,7 +263,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           type="button"
           onClick={onExportPdf}
           title="Ekspor ke PDF, PNG, atau JPG"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Ekspor</span>
@@ -270,13 +275,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <button
               type="button"
               onClick={() => setAccountMenuOpen((o) => !o)}
-              className="flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 sm:gap-1.5 pl-1 pr-1.5 sm:pl-1.5 sm:pr-2 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
             >
-              {user.avatarUrl ? (
+              {user.avatarUrl && !avatarFailed ? (
                 <img
                   src={user.avatarUrl}
                   alt={user.name}
                   referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
                   className="w-6 h-6 rounded-lg object-cover shrink-0"
                 />
               ) : (
@@ -396,7 +402,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           type="button"
           onClick={onToggleDarkMode}
           title={darkMode ? 'Mode Terang' : 'Mode Gelap'}
-          className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors shrink-0"
+          className="p-1.5 sm:p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors shrink-0"
         >
           {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>

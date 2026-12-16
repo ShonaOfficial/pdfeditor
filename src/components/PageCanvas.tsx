@@ -136,8 +136,18 @@ const PdfTextBlockView: React.FC<TextBlockItemProps> = ({
   if (block.angle) transforms.push(`rotate(${block.angle}rad)`);
   if (block.scaleX && Math.abs(block.scaleX - 1) > 0.002) transforms.push(`scaleX(${block.scaleX})`);
 
+  const userChangedFamily = block.fontFamily !== block.origFontFamily;
+  const userChangedWeight = block.fontWeight !== block.origFontWeight;
+  const userChangedStyle = block.fontStyle !== block.origFontStyle;
+  const sizeRatio = block.fontSize / Math.max(4, block.origFontSize || block.fontSize);
+
   const usesEmbedded = Boolean(
-    block.noSynthesis && block.embeddedFontName && block.fontLocked && block.fontFamily.includes(block.embeddedFontName)
+    block.noSynthesis &&
+      block.embeddedFontName &&
+      !userChangedFamily &&
+      !userChangedWeight &&
+      !userChangedStyle &&
+      block.fontFamily.includes(block.embeddedFontName)
   );
   const fullEmbeddedCoverage = usesEmbedded && hasFullEmbeddedGlyphCoverage(block.text, block.embeddedFontName);
 
@@ -151,6 +161,10 @@ const PdfTextBlockView: React.FC<TextBlockItemProps> = ({
     showDomText && !usesEmbedded && block.strokeWeightRatio && block.strokeWeightRatio > 0
       ? `${(block.fontSize * block.strokeWeightRatio).toFixed(2)}px ${block.color}`
       : undefined;
+  const activeWordSpacing = userChangedFamily
+    ? Math.max(0, block.wordSpacing || 0)
+    : block.wordSpacing || 0;
+  const domWordSpacingPx = activeWordSpacing ? Number((activeWordSpacing * sizeRatio).toFixed(2)) : 0;
 
   return (
     <div
@@ -180,7 +194,7 @@ const PdfTextBlockView: React.FC<TextBlockItemProps> = ({
         }
       }}
       style={{
-        left: `${block.x + (block.fontFamily === block.origFontFamily && block.fontLocked ? block.inkOffsetX || 0 : 0)}px`,
+        left: `${block.x + (!userChangedFamily ? block.inkOffsetX || 0 : 0)}px`,
         top: `${block.y}px`,
         minWidth: `${Math.max(14, block.width)}px`,
         fontSize: `${block.fontSize}px`,
@@ -192,6 +206,7 @@ const PdfTextBlockView: React.FC<TextBlockItemProps> = ({
         textDecoration: block.textDecoration || 'none',
         textAlign: block.textAlign || 'left',
         letterSpacing: block.letterSpacing ? `${block.letterSpacing}px` : undefined,
+        wordSpacing: domWordSpacingPx ? `${domWordSpacingPx}px` : undefined,
         color: showDomText ? block.color : 'transparent',
         caretColor: block.color || '#f97316',
         transform: transforms.length > 0 ? transforms.join(' ') : undefined,

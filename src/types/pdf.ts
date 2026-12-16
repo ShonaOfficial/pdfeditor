@@ -197,6 +197,11 @@ export interface PdfTextBlock {
   textDecoration: string;
   textAlign: 'left' | 'center' | 'right';
   letterSpacing: number;
+  /** Calibrated extra inter-word space in logical px (preserves wide PDF group gaps without stretching digits) */
+  wordSpacing?: number;
+  origWordSpacing?: number;
+  /** Independent calibrated extra inter-word space for non-subset fallback channel */
+  fallbackWordSpacing?: number;
   text: string;
   origText: string;
   edited: boolean;

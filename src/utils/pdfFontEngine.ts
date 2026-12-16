@@ -823,7 +823,8 @@ function renderTestInkStats(
   drawX: number,
   drawBaselineY: number,
   horzScale = 1,
-  strokeWidthPx = 0
+  strokeWidthPx = 0,
+  wordSpacingPx = 0
 ): InkStats | null {
   if (!calibCanvas) {
     calibCanvas = document.createElement('canvas');
@@ -844,13 +845,13 @@ function renderTestInkStats(
   ctx.font = fontCss;
   ctx.fillStyle = '#000000';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(text, 0, 0);
-  if (strokeWidthPx > 0.05) {
+  const useStroke = strokeWidthPx > 0.05;
+  if (useStroke) {
     ctx.strokeStyle = '#000000';
     ctx.lineWidth = strokeWidthPx;
     ctx.lineJoin = 'round';
-    ctx.strokeText(text, 0, 0);
   }
+  drawCanvasTextWithSpacing(ctx, text, 0, 0, 0, wordSpacingPx, useStroke);
   ctx.restore();
 
   const data = ctx.getImageData(0, 0, w, h).data;
@@ -938,6 +939,96 @@ function computeAlignedOverlap(pdf: InkStats, test: InkStats): number {
   return union > 0 ? overlap / union : 0;
 }
 
+interface InkCluster {
+  minX: number;
+  maxX: number;
+  width: number;
+}
+
+/**
+ * Project a binary ink mask onto the X-axis and split into contiguous horizontal clusters
+ * separated by blank gaps of at least `minGapPx` columns.
+ */
+function extractHorizontalInkClusters(stats: InkStats, minGapPx: number): InkCluster[] {
+  const { mask, w, minX, maxX, minY, maxY } = stats;
+  const clusters: InkCluster[] = [];
+  let curStart = -1;
+  let lastInkX = -1;
+  let blankRun = 0;
+
+  for (let x = minX; x <= maxX; x++) {
+    let hasInk = false;
+    for (let y = minY; y <= maxY; y++) {
+      if (mask[y * w + x] === 1) {
+        hasInk = true;
+        break;
+      }
+    }
+    if (hasInk) {
+      if (curStart < 0) curStart = x;
+      lastInkX = x;
+      blankRun = 0;
+    } else if (curStart >= 0) {
+      blankRun++;
+      if (blankRun >= minGapPx) {
+        clusters.push({ minX: curStart, maxX: lastInkX, width: lastInkX - curStart + 1 });
+        curStart = -1;
+        lastInkX = -1;
+        blankRun = 0;
+      }
+    }
+  }
+  if (curStart >= 0 && lastInkX >= curStart) {
+    clusters.push({ minX: curStart, maxX: lastInkX, width: lastInkX - curStart + 1 });
+  }
+  return clusters;
+}
+
+/**
+ * Match space-separated words in a block (e.g. ["1671", "1501", "1208", "0008"]) to their exact
+ * horizontal ink clusters in the rendered PDF pixels, isolating pure glyph widths from wide PDF spaces!
+ */
+function matchWordsToInkClusters(
+  stats: InkStats,
+  words: string[],
+  fontSizeCanvasPx: number
+): InkCluster[] | null {
+  if (words.length < 2) return null;
+  const factors = [0.36, 0.28, 0.22, 0.44, 0.17, 0.52];
+  for (const f of factors) {
+    const gapPx = Math.max(2, Math.round(fontSizeCanvasPx * f));
+    const clusters = extractHorizontalInkClusters(stats, gapPx);
+    if (clusters.length === words.length && clusters.every((c) => c.width >= 3)) {
+      return clusters;
+    }
+  }
+  return null;
+}
+
+/**
+ * Measure total tight ink width (in canvas px) of an array of space-free words in a given font,
+ * returning exact horizontal glyph width completely free of inter-word spaces.
+ */
+function measureWordsTotalInkWidth(words: string[], fontCss: string): number {
+  const ctx = getMeasureCtx();
+  if (!ctx || words.length === 0) return 0;
+  ctx.font = fontCss;
+  let total = 0;
+  for (const word of words) {
+    const m = ctx.measureText(word);
+    if (
+      typeof m.actualBoundingBoxLeft === 'number' &&
+      typeof m.actualBoundingBoxRight === 'number' &&
+      m.actualBoundingBoxLeft + m.actualBoundingBoxRight > 1
+    ) {
+      total += m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+    } else {
+      total += m.width;
+    }
+  }
+  return total;
+}
+
 function getCategoryTournamentFamilies(
   primaryFamily: string,
   category: 'sans-serif' | 'serif' | 'monospace'
@@ -954,18 +1045,20 @@ function getCategoryTournamentFamilies(
             `'Playfair Display', serif`,
           ]
         : [
-            `'Poppins', sans-serif`,
-            `'Outfit', sans-serif`,
-            `'Montserrat', sans-serif`,
-            `'DM Sans', sans-serif`,
-            `'Plus Jakarta Sans', sans-serif`,
-            `'Manrope', sans-serif`,
-            `'Inter', sans-serif`,
             `'Roboto', sans-serif`,
             `'Noto Sans', sans-serif`,
+            `'Carlito', sans-serif`,
             `'Arimo', sans-serif`,
             `'Open Sans', sans-serif`,
             `'Source Sans 3', sans-serif`,
+            `'Lato', sans-serif`,
+            `'Inter', sans-serif`,
+            `'DM Sans', sans-serif`,
+            `'Plus Jakarta Sans', sans-serif`,
+            `'Manrope', sans-serif`,
+            `'Poppins', sans-serif`,
+            `'Outfit', sans-serif`,
+            `'Montserrat', sans-serif`,
           ];
 
   const primaryFirstName = primaryFamily.split(',')[0].replace(/['"]/g, '').trim().toLowerCase();
@@ -982,7 +1075,7 @@ function getCategoryTournamentFamilies(
 /**
  * Calibrate a detected PDF font directly against the real rendered PDF ink pixels
  * (fullCanvas vs cleanBgCanvas) using:
- *  - Space-free raw PDF token matching (zero space-width drift during embedded & family IoU!)
+ *  - Space-free raw PDF token OR pixel-cluster word isolation (zero space-width drift during embedded & family IoU!)
  *  - 100% gradient-invariant alpha coverage (`|full-clean| / |ink-clean|`)
  *  - Subpixel trimmed-mean vertical-stem stroke width matching + continuous variable weights
  *  - Multi-family horizontally-aligned IoU glyph shape tournament
@@ -998,12 +1091,12 @@ export function calibrateFontAgainstPdfPixels(
   scaleX: number,
   scaleY: number
 ): void {
-  // Prefer a clean space-free raw PDF token (e.g. "1607" instead of "1607 1023 1004 0001")
+  // Prefer a clean space-free raw PDF token (e.g. "1671" instead of "1671 1501 1208 0008")
   // so PDF inter-word spacing never drifts characters horizontally during IoU & embedded font checks!
   const useCleanToken = Boolean(candidate.cleanToken && candidate.cleanToken.text.trim().length >= 3);
-  const sampleText = (useCleanToken ? candidate.cleanToken!.text : candidate.text).trim();
-  const sampleX = useCleanToken ? candidate.cleanToken!.x : candidate.x;
-  const sampleWidth = useCleanToken ? candidate.cleanToken!.width : candidate.width;
+  let sampleText = (useCleanToken ? candidate.cleanToken!.text : candidate.text).trim();
+  let sampleX = useCleanToken ? candidate.cleanToken!.x : candidate.x;
+  let sampleWidth = useCleanToken ? candidate.cleanToken!.width : candidate.width;
   if (!sampleText || sampleText.length < 2) return;
 
   const padX = Math.max(4, Math.ceil(candidate.fontSize * 0.25 * scaleX));
@@ -1019,21 +1112,60 @@ export function calibrateFontAgainstPdfPixels(
     candidate.maxAllowedY !== undefined ? Math.min(estBot + 2, candidate.maxAllowedY) : estBot + 3
   );
 
-  const x0 = Math.max(0, Math.floor(sampleX * scaleX) - padX);
+  let x0 = Math.max(0, Math.floor(sampleX * scaleX) - padX);
   const y0 = Math.max(0, Math.floor(topLogical * scaleY));
-  const w = Math.max(12, Math.min(cw - x0, Math.ceil(sampleWidth * scaleX) + padX * 2));
+  let w = Math.max(12, Math.min(cw - x0, Math.ceil(sampleWidth * scaleX) + padX * 2));
   const h = Math.max(12, Math.min(ch - y0, Math.ceil((botLogical - topLogical) * scaleY) + 4));
   if (w > 3600 || h > 900) return;
 
   try {
     const coreLogicalY = candidate.baselineY - candidate.fontSize * 0.35;
     const seedRowInBox = coreLogicalY * scaleY - y0;
-    const pdfInk = extractPdfInkStats(fullCtx, cleanCtx, x0, y0, w, h, seedRowInBox, scaleY);
+    let pdfInk = extractPdfInkStats(fullCtx, cleanCtx, x0, y0, w, h, seedRowInBox, scaleY);
     if (!pdfInk) {
       fontMeta.matchType = 'metric';
       fontMeta.cssFontFamily = fontMeta.fallbackFontFamily;
       fontMeta.noSynthesis = false;
       return;
+    }
+
+    // If PDF.js emitted a multi-word string as one TextItem (e.g. "1671 1501 1208 0008") so cleanToken
+    // was unavailable, isolate the best single space-free word directly via horizontal ink clusters!
+    // This completely prevents wide PDF inter-word gaps from breaking embedded font IoU or family matching!
+    if (/\s/.test(sampleText)) {
+      const words = sampleText.split(/\s+/).filter(Boolean);
+      const clusters = matchWordsToInkClusters(pdfInk, words, candidate.fontSize * scaleX);
+      if (clusters && clusters.length === words.length) {
+        let bestIdx = -1;
+        let bestWordScore = -1;
+        for (let i = 0; i < words.length; i++) {
+          const word = words[i];
+          if (word.length < 3 || !/[A-Za-z0-9]/.test(word)) continue;
+          const sc = Math.min(word.length, 10) + (/[0-9]/.test(word) ? 8 : /[A-Z]/.test(word) ? 5 : 0);
+          if (sc > bestWordScore) {
+            bestWordScore = sc;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          const cl = clusters[bestIdx];
+          const wordPad = Math.max(3, Math.ceil(candidate.fontSize * 0.14 * scaleX));
+          const subX0 = Math.max(0, x0 + cl.minX - wordPad);
+          const subX1 = Math.min(cw, x0 + cl.maxX + 1 + wordPad);
+          const subW = subX1 - subX0;
+          if (subW >= 10) {
+            const wordInk = extractPdfInkStats(fullCtx, cleanCtx, subX0, y0, subW, h, seedRowInBox, scaleY);
+            if (wordInk && wordInk.inkW >= 8 && wordInk.inkH >= 8) {
+              sampleText = words[bestIdx];
+              sampleX = (x0 + cl.minX) / scaleX;
+              sampleWidth = cl.width / scaleX;
+              x0 = subX0;
+              w = subW;
+              pdfInk = wordInk;
+            }
+          }
+        }
+      }
     }
 
     const drawX = sampleX * scaleX - x0;
@@ -1111,12 +1243,12 @@ export function calibrateFontAgainstPdfPixels(
       const metaTieBreak = Math.abs(wNum - parsedWeightNum) / 3000;
       const primaryBonus = isPrimary ? -0.025 : 0;
 
-      // Shape IoU + true stem thickness + continuous ink mass dominate!
+      // Shape IoU + natural aspect ratio + true stem thickness + continuous ink mass dominate!
       const score =
-        (1 - iou) * 1.2 +
-        stemErr * 1.15 +
-        massErr * 0.95 +
-        widthDistortion * 0.3 +
+        (1 - iou) * 1.35 +
+        stemErr * 1.1 +
+        massErr * 0.9 +
+        widthDistortion * 0.85 +
         metaTieBreak +
         primaryBonus;
 
@@ -1311,6 +1443,7 @@ export function calibrateFontAgainstPdfPixels(
 export interface PerBlockCalibrationResult {
   fontSize: number;
   scaleX: number;
+  wordSpacing: number;
   inkOffsetX: number;
   baselineOffsetPx: number;
   domTopY: number;
@@ -1319,18 +1452,22 @@ export interface PerBlockCalibrationResult {
   fallbackFontWeight: string;
   fallbackSizeMultiplier: number;
   fallbackScaleX: number;
+  fallbackWordSpacing: number;
   fallbackBaselineOffsetPx: number;
+  /** Optional per-block verified font family override (e.g. when large numeric block matches a different fallback family better on digits) */
+  overrideFontFamily?: string;
 }
 
 /**
  * Direct Per-Block 2-Pass Pixel Lock:
  * Measures THIS EXACT BLOCK'S real rendered ink (fullCanvas vs cleanBgCanvas, gradient-invariant) and locks:
  *  1. Exact fontSize so rendered glyph ink height matches PDF ink height within ±0.4px (ZERO size jump on edit!)
- *  2. Exact scaleX so rendered horizontal ink span matches PDF ink width within ±0.5px
+ *  2. Decoupled pure-glyph `scaleX` (measured ONLY on space-free word clusters) + exact `wordSpacing`
+ *     so spaced numbers like "1671 1501 1208 0008" NEVER stretch digits fat/wide and land 1:1 on original PDF positions!
  *  3. Exact stroke thickness (variable fontWeight 300..900 + continuous micro-stroke) so boldness matches 1:1!
  *  4. Exact inkOffsetX & baselineOffsetPx so top, bottom, and left ink edges land 1:1 over original PDF pixels
  *  5. Exact DOM CSS top (`domTopY`) aligned directly to measured ink top (ZERO jump on focus/blur!)
- *  6. Independent fallback twin metrics when an embedded subset font is active (so non-subset chars match 1:1!)
+ *  6. Independent fallback twin metrics (including `fallbackWordSpacing`) when an embedded subset font is active
  */
 export function calibrateSingleBlockToPdfPixels(
   blockText: string,
@@ -1347,10 +1484,11 @@ export function calibrateSingleBlockToPdfPixels(
   scaleX: number,
   scaleY: number,
   minAllowedY?: number,
-  maxAllowedY?: number
+  maxAllowedY?: number,
+  cleanToken?: { text: string; x: number; width: number }
 ): PerBlockCalibrationResult {
-  const cssFontFamily = fontMeta?.cssFontFamily || `'Arimo', Arial, sans-serif`;
-  const fallbackFontFamily = fontMeta?.fallbackFontFamily || cssFontFamily;
+  let cssFontFamily = fontMeta?.cssFontFamily || `'Arimo', Arial, sans-serif`;
+  let fallbackFontFamily = fontMeta?.fallbackFontFamily || cssFontFamily;
   const embeddedFontName = fontMeta?.embeddedFontName;
   const fontWeight = fontMeta?.fontWeight || '400';
   const fallbackFontWeight = fontMeta?.fallbackFontWeight || fontWeight;
@@ -1365,7 +1503,7 @@ export function calibrateSingleBlockToPdfPixels(
 
   const primaryWeight = noSynthesis ? '400' : fontWeight;
   const primaryStyle = noSynthesis ? 'normal' : fontStyle;
-  const primaryFamily = noSynthesis && embeddedFontName ? `"${embeddedFontName}", ${fallbackFontFamily}` : cssFontFamily;
+  let primaryFamily = noSynthesis && embeddedFontName ? `"${embeddedFontName}", ${fallbackFontFamily}` : cssFontFamily;
 
   const fallbackFontSizeDefault = Number((rawFontSize * initSizeMult).toFixed(2));
   const defaultScaleX = calibrateHorizontalScale(
@@ -1391,6 +1529,7 @@ export function calibrateSingleBlockToPdfPixels(
   const defaultResult: PerBlockCalibrationResult = {
     fontSize: fallbackFontSizeDefault,
     scaleX: defaultScaleX,
+    wordSpacing: 0,
     inkOffsetX: 0,
     baselineOffsetPx: defaultBaselineOffsetPx,
     domTopY: defaultDomTopY,
@@ -1399,6 +1538,7 @@ export function calibrateSingleBlockToPdfPixels(
     fallbackFontWeight,
     fallbackSizeMultiplier: initFbSizeMult,
     fallbackScaleX: initFbScaleX,
+    fallbackWordSpacing: 0,
     fallbackBaselineOffsetPx: Number((rawFontSize * initFbTopOffsetRatio).toFixed(2)),
   };
 
@@ -1431,7 +1571,138 @@ export function calibrateSingleBlockToPdfPixels(
     const drawBaselineY = baselineY * scaleY - y0;
     const strokeRatio = !noSynthesis ? initStrokeRatio : 0;
 
-    // Helper: 2-pass exact ink height + width + stroke-thickness + X/Y lock for a specific font channel
+    // Identify space-separated words & their exact PDF ink clusters so glyph width (horzScale)
+    // is ALWAYS decoupled from wide PDF inter-word gaps (wordSpacing)!
+    const spaceCount = (trimmed.match(/[ \u00A0]/g) || []).length;
+    const words = spaceCount > 0 ? trimmed.split(/\s+/).filter(Boolean) : [];
+    const wordClusters =
+      words.length >= 2 ? matchWordsToInkClusters(pdfInk, words, rawFontSize * scaleX) : null;
+    const pdfWordsInkSum = wordClusters
+      ? wordClusters.reduce((acc, c) => acc + c.width, 0)
+      : 0;
+
+    // Fallback pure-glyph reference from cleanToken if cluster count didn't match 1:1
+    let tokenPdfInkW = 0;
+    let tokenText = '';
+    if (spaceCount > 0 && !wordClusters && cleanToken && cleanToken.text.trim().length >= 3) {
+      const tPad = Math.max(3, Math.ceil(rawFontSize * 0.14 * scaleX));
+      const tx0 = Math.max(0, Math.floor(cleanToken.x * scaleX) - tPad);
+      const tw = Math.max(10, Math.min(cw - tx0, Math.ceil(cleanToken.width * scaleX) + tPad * 2));
+      const tInk = extractPdfInkStats(fullCtx, cleanCtx, tx0, y0, tw, h, seedRowInBox, scaleY);
+      if (tInk && tInk.subpixelInkW >= 8) {
+        tokenPdfInkW = tInk.subpixelInkW;
+        tokenText = cleanToken.text.trim();
+      }
+    }
+
+    // Per-block digit-shape family check for prominent numeric blocks using fallback fonts (e.g. NPWP/NIK/amount):
+    // When a shared pdfFontId was calibrated on letters, digits (0,1,2,5,6,7,8) can differ in aspect ratio;
+    // verify the best digit-matching family directly on THIS block's cleanest space-free digit group!
+    let overrideFontFamily: string | undefined;
+    const alnumChars = trimmed.replace(/[^A-Za-z0-9]/g, '');
+    const digitChars = trimmed.replace(/[^0-9]/g, '');
+    const isProminentNumeric =
+      !noSynthesis &&
+      rawFontSize >= 10 &&
+      digitChars.length >= 4 &&
+      digitChars.length / Math.max(1, alnumChars.length) >= 0.7;
+
+    if (isProminentNumeric) {
+      let digitWord = '';
+      let subX0 = x0;
+      let subW = w;
+      let digitPdfInk: InkStats | null = null;
+      let digitDrawX = drawX;
+
+      if (wordClusters && wordClusters.length === words.length) {
+        let bestIdx = -1;
+        let bestLen = 0;
+        for (let i = 0; i < words.length; i++) {
+          const dLen = words[i].replace(/[^0-9]/g, '').length;
+          if (dLen >= 3 && dLen > bestLen) {
+            bestLen = dLen;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          const cl = wordClusters[bestIdx];
+          const wPad = Math.max(3, Math.ceil(rawFontSize * 0.14 * scaleX));
+          subX0 = Math.max(0, x0 + cl.minX - wPad);
+          const subX1 = Math.min(cw, x0 + cl.maxX + 1 + wPad);
+          subW = subX1 - subX0;
+          if (subW >= 10) {
+            digitPdfInk = extractPdfInkStats(fullCtx, cleanCtx, subX0, y0, subW, h, seedRowInBox, scaleY);
+            digitWord = words[bestIdx];
+            digitDrawX = x0 + cl.minX - subX0;
+          }
+        }
+      } else if (spaceCount === 0) {
+        digitWord = trimmed;
+        digitPdfInk = pdfInk;
+      }
+
+      if (digitWord.length >= 3 && digitPdfInk && digitPdfInk.subpixelInkH >= 10 && digitPdfInk.subpixelInkW >= 10) {
+        const pool = getCategoryTournamentFamilies(fallbackFontFamily, fontMeta?.category || 'sans-serif');
+        const baseWeightNum = parseInt(fontWeight, 10) || 400;
+        const testWeights = Array.from(
+          new Set(
+            [baseWeightNum - 100, baseWeightNum, baseWeightNum + 100]
+              .filter((v) => v >= 300 && v <= 900)
+              .map(String)
+          )
+        );
+        let bestScore = Infinity;
+        let bestFamily = fallbackFontFamily;
+        for (let fi = 0; fi < pool.length; fi++) {
+          const fam = pool[fi];
+          for (const wStr of testWeights) {
+            const raw = renderTestInkStats(
+              digitWord,
+              `${fontStyle} ${wStr} ${(fallbackFontSizeDefault * scaleY).toFixed(2)}px ${fam}`,
+              subW,
+              h,
+              digitDrawX,
+              drawBaselineY,
+              1
+            );
+            if (!raw || raw.subpixelInkH < 8) continue;
+            const sMult = Math.max(0.78, Math.min(1.26, digitPdfInk.subpixelInkH / raw.subpixelInkH));
+            const hScale = Math.max(
+              0.78,
+              Math.min(1.26, digitPdfInk.subpixelInkW / Math.max(1, raw.subpixelInkW * sMult))
+            );
+            const fitted = renderTestInkStats(
+              digitWord,
+              `${fontStyle} ${wStr} ${(fallbackFontSizeDefault * sMult * scaleY).toFixed(2)}px ${fam}`,
+              subW,
+              h,
+              digitDrawX,
+              drawBaselineY,
+              hScale
+            );
+            if (!fitted) continue;
+            const iou = computeAlignedOverlap(digitPdfInk, fitted);
+            const stemErr = Math.abs(fitted.strokeWidth - digitPdfInk.strokeWidth) / Math.max(1.2, digitPdfInk.strokeWidth);
+            const massErr = Math.abs(fitted.fillRatio - digitPdfInk.fillRatio) / Math.max(0.06, digitPdfInk.fillRatio);
+            const widthDistortion = Math.abs(hScale - 1);
+            const primaryBonus = fi === 0 ? -0.04 : 0;
+            const sc = (1 - iou) * 1.45 + stemErr * 1.05 + massErr * 0.85 + widthDistortion * 0.9 + primaryBonus;
+            if (sc < bestScore) {
+              bestScore = sc;
+              bestFamily = fam;
+            }
+          }
+        }
+        if (bestFamily !== fallbackFontFamily) {
+          overrideFontFamily = bestFamily;
+          cssFontFamily = bestFamily;
+          fallbackFontFamily = bestFamily;
+          primaryFamily = bestFamily;
+        }
+      }
+    }
+
+    // Helper: 2-pass exact ink height + decoupled pure-glyph width + wordSpacing + stroke-thickness + X/Y lock
     const lockChannel = (
       style: string,
       startWeight: string,
@@ -1442,6 +1713,7 @@ export function calibrateSingleBlockToPdfPixels(
     ): {
       logicalSize: number;
       horzScale: number;
+      wordSpacing: number;
       weight: string;
       strokeRatio: number;
       inkOffsetX: number;
@@ -1505,29 +1777,113 @@ export function calibrateSingleBlockToPdfPixels(
         }
       }
 
-      // Pass 2.5: Lock exact continuous horizontal ink width
+      // Pass 2.5: DECOUPLE pure glyph horizontal scale (`horzScale`) from inter-word spacing (`wordSpacing`)!
+      // On spaced blocks like "1671 1501 1208 0008", measuring horzScale on space-free words prevents
+      // wide PDF group gaps from stretching digits fat & wide, and puts the exact gap delta into wordSpacing!
       let horzScale = 1;
-      const widthDeadzone = allowWeightTuning ? 0.01 : 0.025;
-      if (pdfInk.subpixelInkW >= 10 && test1.subpixelInkW >= 10) {
+      let wordSpacing = 0;
+      const widthDeadzone = allowWeightTuning ? 0.012 : 0.025;
+      const fontCssNow = `${style} ${curWeight} ${(curSize * scaleY).toFixed(2)}px ${family}`;
+
+      if (spaceCount > 0) {
+        // Step 2.5a: Pure glyph scaleX measured ONLY on non-space word ink
+        let rawGlyphW: number | null = null;
+        if (wordClusters && pdfWordsInkSum >= 10) {
+          const testWordsW = measureWordsTotalInkWidth(words, fontCssNow);
+          if (testWordsW >= 10) {
+            rawGlyphW = pdfWordsInkSum / testWordsW;
+          }
+        } else if (tokenPdfInkW >= 8 && tokenText) {
+          const testTokW = measureWordsTotalInkWidth([tokenText], fontCssNow);
+          if (testTokW >= 8) {
+            rawGlyphW = tokenPdfInkW / testTokW;
+          }
+        }
+
+        if (rawGlyphW !== null && rawGlyphW >= 0.76 && rawGlyphW <= 1.28) {
+          horzScale = Math.abs(rawGlyphW - 1) < widthDeadzone ? 1 : Number(rawGlyphW.toFixed(4));
+        } else if (rawGlyphW === null && pdfInk.subpixelInkW >= 10 && test1.subpixelInkW >= 10) {
+          // Even without isolated word clusters, clamp horzScale conservatively and absorb excess gap into wordSpacing
+          const rawTotal = pdfInk.subpixelInkW / test1.subpixelInkW;
+          if (rawTotal >= 0.88 && rawTotal <= 1.12) {
+            horzScale = Math.abs(rawTotal - 1) < widthDeadzone ? 1 : Number(rawTotal.toFixed(4));
+          } else {
+            horzScale = 1;
+          }
+        }
+
+        // Step 2.5b: Measure rendered width at pure glyph horzScale (wordSpacing = 0) and solve exact wordSpacing
+        const baseStats =
+          horzScale !== 1
+            ? renderTestInkStats(
+                trimmed,
+                fontCssNow,
+                w,
+                h,
+                drawX,
+                drawBaselineY,
+                horzScale,
+                curStroke > 0 ? curSize * scaleY * curStroke : 0,
+                0
+              ) || test1
+            : test1;
+
+        if (pdfInk.subpixelInkW >= 10 && baseStats.subpixelInkW >= 10) {
+          const deltaCanvasPx = pdfInk.subpixelInkW - baseStats.subpixelInkW;
+          const rawWsLogical = deltaCanvasPx / (spaceCount * scaleX * horzScale);
+          const minWs = -curSize * 0.24;
+          const maxWs = curSize * 2.1;
+          if (rawWsLogical >= minWs && rawWsLogical <= maxWs && Math.abs(rawWsLogical) >= 0.12) {
+            wordSpacing = Number(rawWsLogical.toFixed(3));
+          }
+        }
+      } else if (pdfInk.subpixelInkW >= 10 && test1.subpixelInkW >= 10) {
         const rawW = pdfInk.subpixelInkW / test1.subpixelInkW;
-        if (rawW >= 0.72 && rawW <= 1.38) {
+        if (rawW >= 0.74 && rawW <= 1.32) {
           horzScale = Math.abs(rawW - 1) < widthDeadzone ? 1 : Number(rawW.toFixed(4));
         }
       }
 
       let finalStats =
-        horzScale !== 1
+        horzScale !== 1 || wordSpacing !== 0
           ? renderTestInkStats(
               trimmed,
-              `${style} ${curWeight} ${(curSize * scaleY).toFixed(2)}px ${family}`,
+              fontCssNow,
               w,
               h,
               drawX,
               drawBaselineY,
               horzScale,
-              curStroke > 0 ? curSize * scaleY * curStroke : 0
+              curStroke > 0 ? curSize * scaleY * curStroke : 0,
+              wordSpacing * scaleX
             ) || test1
           : test1;
+
+      // Fine 1-pass wordSpacing polish so multi-group numbers land within ±0.3px of PDF right edge!
+      if (
+        spaceCount > 0 &&
+        pdfInk.subpixelInkW >= 10 &&
+        finalStats.subpixelInkW >= 10 &&
+        Math.abs(pdfInk.subpixelInkW - finalStats.subpixelInkW) > 0.6
+      ) {
+        const residualWs = (pdfInk.subpixelInkW - finalStats.subpixelInkW) / (spaceCount * scaleX * horzScale);
+        const nextWs = wordSpacing + residualWs;
+        if (nextWs >= -curSize * 0.24 && nextWs <= curSize * 2.1) {
+          wordSpacing = Math.abs(nextWs) < 0.12 ? 0 : Number(nextWs.toFixed(3));
+          finalStats =
+            renderTestInkStats(
+              trimmed,
+              fontCssNow,
+              w,
+              h,
+              drawX,
+              drawBaselineY,
+              horzScale,
+              curStroke > 0 ? curSize * scaleY * curStroke : 0,
+              wordSpacing * scaleX
+            ) || finalStats;
+        }
+      }
 
       // Pass 3: Direct per-block stroke-thickness lock (sweeps variable weights in steps of 50 + continuous micro-stroke)
       if (allowWeightTuning && pdfInk.subpixelInkH >= 12) {
@@ -1558,7 +1914,8 @@ export function calibrateSingleBlockToPdfPixels(
             drawX,
             drawBaselineY,
             horzScale,
-            0
+            0,
+            wordSpacing * scaleX
           );
           if (!st) continue;
           const err = thicknessErr(st);
@@ -1581,7 +1938,8 @@ export function calibrateSingleBlockToPdfPixels(
               drawX,
               drawBaselineY,
               horzScale,
-              curSize * scaleY * sr
+              curSize * scaleY * sr,
+              wordSpacing * scaleX
             );
             if (!st) continue;
             const err = thicknessErr(st);
@@ -1597,34 +1955,65 @@ export function calibrateSingleBlockToPdfPixels(
         curStroke = bestStroke;
         finalStats = bestS;
 
-        // Gentle subpixel height & width re-lock (clamped so micro-stroke halo can NEVER shrink glyph size noticeably!)
+        // Gentle subpixel height & spacing/width re-lock after weight change
         if (Math.abs(pdfInk.subpixelInkH - finalStats.subpixelInkH) > 0.35 && finalStats.subpixelInkH >= 8) {
           const adjH = pdfInk.subpixelInkH / finalStats.subpixelInkH;
           if (adjH >= 0.94 && adjH <= 1.07) {
             curSize = curSize * adjH;
           }
         }
-        if (
+        const postWeightFontCss = `${style} ${curWeight} ${(curSize * scaleY).toFixed(2)}px ${family}`;
+        if (spaceCount > 0) {
+          // Re-measure pure glyph scale if clusters are available, then polish wordSpacing
+          if (wordClusters && pdfWordsInkSum >= 10) {
+            const testWordsW = measureWordsTotalInkWidth(words, postWeightFontCss);
+            if (testWordsW >= 10) {
+              const rawGlyphW = pdfWordsInkSum / testWordsW;
+              if (rawGlyphW >= 0.76 && rawGlyphW <= 1.28) {
+                horzScale = Math.abs(rawGlyphW - 1) < widthDeadzone ? 1 : Number(rawGlyphW.toFixed(4));
+              }
+            }
+          }
+          const checkSt = renderTestInkStats(
+            trimmed,
+            postWeightFontCss,
+            w,
+            h,
+            drawX,
+            drawBaselineY,
+            horzScale,
+            curStroke > 0 ? curSize * scaleY * curStroke : 0,
+            wordSpacing * scaleX
+          );
+          if (checkSt && Math.abs(pdfInk.subpixelInkW - checkSt.subpixelInkW) > 0.6) {
+            const adjWs = (pdfInk.subpixelInkW - checkSt.subpixelInkW) / (spaceCount * scaleX * horzScale);
+            const nextWs = wordSpacing + adjWs;
+            if (nextWs >= -curSize * 0.24 && nextWs <= curSize * 2.1) {
+              wordSpacing = Math.abs(nextWs) < 0.12 ? 0 : Number(nextWs.toFixed(3));
+            }
+          }
+        } else if (
           pdfInk.subpixelInkW >= 10 &&
           finalStats.subpixelInkW >= 10 &&
           Math.abs(pdfInk.subpixelInkW - finalStats.subpixelInkW) > 0.8
         ) {
           const adjW = pdfInk.subpixelInkW / finalStats.subpixelInkW;
           const nextHorz = horzScale * adjW;
-          if (nextHorz >= 0.72 && nextHorz <= 1.38) {
+          if (nextHorz >= 0.74 && nextHorz <= 1.32) {
             horzScale = Math.abs(nextHorz - 1) < 0.01 ? 1 : Number(nextHorz.toFixed(4));
           }
         }
         finalStats =
           renderTestInkStats(
             trimmed,
-            `${style} ${curWeight} ${(curSize * scaleY).toFixed(2)}px ${family}`,
+            postWeightFontCss,
             w,
             h,
             drawX,
             drawBaselineY,
             horzScale,
-            curStroke > 0 ? curSize * scaleY * curStroke : 0
+            curStroke > 0 ? curSize * scaleY * curStroke : 0,
+            wordSpacing * scaleX
           ) || finalStats;
       }
 
@@ -1637,6 +2026,7 @@ export function calibrateSingleBlockToPdfPixels(
       return {
         logicalSize: Number(curSize.toFixed(2)),
         horzScale,
+        wordSpacing,
         weight: curWeight,
         strokeRatio: curStroke,
         inkOffsetX,
@@ -1693,10 +2083,12 @@ export function calibrateSingleBlockToPdfPixels(
     let fbWeight = lockedPrimaryWeight;
     let fbSizeMult = initFbSizeMult;
     let fbScaleX = initFbScaleX;
+    let fbWordSpacing = primaryLock.wordSpacing;
     let fbBaselineOffsetPx = primaryLock.baselineOffsetPx;
     let finalStrokeRatio = primaryLock.strokeRatio;
 
-    // When using an embedded subset font, lock the fallback channel's height, width, AND thickness to THIS block's exact PDF ink too!
+    // When using an embedded subset font, lock the fallback channel's height, pure-glyph width, wordSpacing,
+    // AND thickness to THIS block's exact PDF ink too!
     if (noSynthesis && embeddedFontName) {
       const fbStartSize = rawFontSize * (fontMeta?.fallbackSizeMultiplier || 1) * (fontMeta?.sizeMultiplier || 1);
       const fbLock = lockChannel(
@@ -1711,6 +2103,7 @@ export function calibrateSingleBlockToPdfPixels(
         fbWeight = fbLock.weight;
         fbSizeMult = Number((fbLock.logicalSize / Math.max(4, primaryLock.logicalSize)).toFixed(4));
         fbScaleX = fbLock.horzScale;
+        fbWordSpacing = fbLock.wordSpacing;
         fbBaselineOffsetPx = fbLock.baselineOffsetPx;
         finalStrokeRatio = fbLock.strokeRatio;
       }
@@ -1719,6 +2112,7 @@ export function calibrateSingleBlockToPdfPixels(
     return {
       fontSize: primaryLock.logicalSize,
       scaleX: primaryLock.horzScale,
+      wordSpacing: primaryLock.wordSpacing,
       inkOffsetX: primaryLock.inkOffsetX,
       baselineOffsetPx: primaryLock.baselineOffsetPx,
       domTopY: exactDomTopY,
@@ -1727,7 +2121,9 @@ export function calibrateSingleBlockToPdfPixels(
       fallbackFontWeight: fbWeight,
       fallbackSizeMultiplier: fbSizeMult,
       fallbackScaleX: fbScaleX,
+      fallbackWordSpacing: fbWordSpacing,
       fallbackBaselineOffsetPx: fbBaselineOffsetPx,
+      overrideFontFamily,
     };
   } catch {
     return defaultResult;
@@ -2030,24 +2426,76 @@ export function sampleTrueInkColor(
   return avgBgLum < 125 ? '#ffffff' : '#111827';
 }
 
+function measureCanvasTextWidthWithSpacing(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  letterSpacingPx: number,
+  wordSpacingPx = 0
+): number {
+  const hasLetter = Math.abs(letterSpacingPx) >= 0.05;
+  const hasWord = Math.abs(wordSpacingPx) >= 0.05;
+  if (!hasLetter && !hasWord) {
+    return ctx.measureText(text).width;
+  }
+  if (!hasLetter && hasWord) {
+    const spaceAdv = ctx.measureText(' ').width + wordSpacingPx;
+    const parts = text.split(/[ \u00A0]/);
+    let total = 0;
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].length > 0) total += ctx.measureText(parts[i]).width;
+      if (i < parts.length - 1) total += spaceAdv;
+    }
+    return total;
+  }
+  let total = 0;
+  for (const ch of text) {
+    total += ctx.measureText(ch).width + letterSpacingPx + (ch === ' ' || ch === '\u00A0' ? wordSpacingPx : 0);
+  }
+  return total;
+}
+
 function drawCanvasTextWithSpacing(
   ctx: CanvasRenderingContext2D,
   text: string,
   x: number,
   y: number,
   letterSpacingPx: number,
+  wordSpacingPx = 0,
   stroke = false
 ): number {
-  if (!letterSpacingPx || Math.abs(letterSpacingPx) < 0.05) {
+  const hasLetter = Math.abs(letterSpacingPx) >= 0.05;
+  const hasWord = Math.abs(wordSpacingPx) >= 0.05;
+
+  if (!hasLetter && !hasWord) {
     ctx.fillText(text, x, y);
     if (stroke) ctx.strokeText(text, x, y);
     return ctx.measureText(text).width;
   }
+
+  if (!hasLetter && hasWord) {
+    // Word-by-word drawing preserves native kerning inside words while matching exact PDF inter-word gaps!
+    const spaceAdv = ctx.measureText(' ').width + wordSpacingPx;
+    const parts = text.split(/[ \u00A0]/);
+    let curX = x;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part.length > 0) {
+        ctx.fillText(part, curX, y);
+        if (stroke) ctx.strokeText(part, curX, y);
+        curX += ctx.measureText(part).width;
+      }
+      if (i < parts.length - 1) {
+        curX += spaceAdv;
+      }
+    }
+    return curX - x;
+  }
+
   let curX = x;
   for (const ch of text) {
     ctx.fillText(ch, curX, y);
     if (stroke) ctx.strokeText(ch, curX, y);
-    curX += ctx.measureText(ch).width + letterSpacingPx;
+    curX += ctx.measureText(ch).width + letterSpacingPx + (ch === ' ' || ch === '\u00A0' ? wordSpacingPx : 0);
   }
   return curX - x;
 }
@@ -2060,7 +2508,7 @@ function drawCanvasTextWithSpacing(
  * Guarantees 100.0% visual parity across live screen, Before/After slider, and exported files:
  *  - Embedded-covered characters render with `normal 400 "<embeddedFontName>"` (zero faux-bold!)
  *  - Missing-subset characters render with the independently pixel-calibrated fallback twin
- *    at its exact cap-height, baseline shift, horizontal scale, and true stroke weight!
+ *    at its exact cap-height, baseline shift, horizontal scale, word spacing, and true stroke weight!
  */
 export function drawPdfTextBlockToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -2103,6 +2551,10 @@ export function drawPdfTextBlockToCanvas(
   ctx.textBaseline = 'alphabetic';
 
   const spacingPx = (block.letterSpacing || 0) * scaleX;
+  const activeWordSpacing = userChangedFamily
+    ? Math.max(0, block.wordSpacing || 0)
+    : block.wordSpacing || 0;
+  const wordSpacingPx = activeWordSpacing * scaleX * sizeRatio;
   const lines = block.text.split('\n');
   const boxWidthLocal = (block.width * scaleX) / outerScaleX;
 
@@ -2126,6 +2578,7 @@ export function drawPdfTextBlockToCanvas(
         ? block.fallbackBaselineOffsetPx * sizeRatio * scaleY
         : (block.fallbackBaselineOffsetRatio ?? block.baselineOffsetRatio ?? 0) * scaledFontSize;
     const relFbScaleX = (block.fallbackScaleX || 1) / outerScaleX;
+    const fbWordSpacingPx = (block.fallbackWordSpacing ?? activeWordSpacing) * scaleX * sizeRatio;
     const fbStrokePx = block.strokeWeightRatio && block.strokeWeightRatio > 0 ? fbFontSize * block.strokeWeightRatio : 0;
 
     lines.forEach((line, lineIdx) => {
@@ -2154,7 +2607,12 @@ export function drawPdfTextBlockToCanvas(
         let totalW = 0;
         for (const run of runs) {
           ctx.font = run.covered ? embCss : fbCss;
-          const rawW = ctx.measureText(run.text).width + (Math.abs(spacingPx) >= 0.05 ? spacingPx * run.text.length : 0);
+          const rawW = measureCanvasTextWidthWithSpacing(
+            ctx,
+            run.text,
+            run.covered ? spacingPx : spacingPx / relFbScaleX,
+            run.covered ? wordSpacingPx : fbWordSpacingPx
+          );
           totalW += run.covered ? rawW : rawW * relFbScaleX;
         }
         if (block.textAlign === 'center') startX = Math.max(0, (boxWidthLocal - totalW) / 2);
@@ -2165,7 +2623,7 @@ export function drawPdfTextBlockToCanvas(
       for (const run of runs) {
         if (run.covered) {
           ctx.font = embCss;
-          const adv = drawCanvasTextWithSpacing(ctx, run.text, curX, lineY + embOffsetPx, spacingPx, false);
+          const adv = drawCanvasTextWithSpacing(ctx, run.text, curX, lineY + embOffsetPx, spacingPx, wordSpacingPx, false);
           curX += adv;
         } else {
           ctx.save();
@@ -2179,11 +2637,27 @@ export function drawPdfTextBlockToCanvas(
           if (Math.abs(relFbScaleX - 1) > 0.005) {
             ctx.translate(curX, 0);
             ctx.scale(relFbScaleX, 1);
-            const adv = drawCanvasTextWithSpacing(ctx, run.text, 0, lineY + fbOffsetPx, spacingPx / relFbScaleX, useStroke);
+            const adv = drawCanvasTextWithSpacing(
+              ctx,
+              run.text,
+              0,
+              lineY + fbOffsetPx,
+              spacingPx / relFbScaleX,
+              fbWordSpacingPx,
+              useStroke
+            );
             ctx.restore();
             curX += adv * relFbScaleX;
           } else {
-            const adv = drawCanvasTextWithSpacing(ctx, run.text, curX, lineY + fbOffsetPx, spacingPx, useStroke);
+            const adv = drawCanvasTextWithSpacing(
+              ctx,
+              run.text,
+              curX,
+              lineY + fbOffsetPx,
+              spacingPx,
+              fbWordSpacingPx,
+              useStroke
+            );
             ctx.restore();
             curX += adv;
           }
@@ -2218,12 +2692,12 @@ export function drawPdfTextBlockToCanvas(
       const lineY = lineIdx * scaledFontSize * 1.15 + baseOffsetPx;
       let startX = 0;
       if (block.textAlign === 'center' || block.textAlign === 'right') {
-        const totalW = ctx.measureText(line).width + (Math.abs(spacingPx) >= 0.05 ? spacingPx * line.length : 0);
+        const totalW = measureCanvasTextWidthWithSpacing(ctx, line, spacingPx, wordSpacingPx);
         if (block.textAlign === 'center') startX = Math.max(0, (boxWidthLocal - totalW) / 2);
         else if (block.textAlign === 'right') startX = Math.max(0, boxWidthLocal - totalW);
       }
 
-      const measuredW = drawCanvasTextWithSpacing(ctx, line, startX, lineY, spacingPx, useStroke);
+      const measuredW = drawCanvasTextWithSpacing(ctx, line, startX, lineY, spacingPx, wordSpacingPx, useStroke);
       if (block.textDecoration.includes('underline')) {
         ctx.fillRect(startX, lineY + scaledFontSize * 0.12, measuredW, Math.max(1, scaledFontSize * 0.06));
       }
