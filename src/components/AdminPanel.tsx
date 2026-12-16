@@ -56,6 +56,28 @@ import {
 } from '../utils/apiClient';
 
 type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'users' | 'files' | 'database';
+type DurationUnit = 'day' | 'month' | 'year';
+
+const durationToDays = (value: number, unit: DurationUnit): number => {
+  const v = Math.max(1, Math.round(Number(value) || 1));
+  if (unit === 'year') return Math.min(3650, v * 365);
+  if (unit === 'month') return Math.min(3650, v * 30);
+  return Math.min(3650, v);
+};
+
+const durationToLabel = (value: number, unit: DurationUnit): string => {
+  const v = Math.max(1, Math.round(Number(value) || 1));
+  if (unit === 'year') return `${v} Tahun`;
+  if (unit === 'month') return `${v} Bulan`;
+  return `${v} Hari`;
+};
+
+const daysToDurationParts = (days: number): { value: number; unit: DurationUnit } => {
+  const d = Math.max(1, Math.round(Number(days) || 1));
+  if (d >= 365 && d % 365 === 0) return { value: d / 365, unit: 'year' };
+  if (d >= 30 && d % 30 === 0) return { value: d / 30, unit: 'month' };
+  return { value: d, unit: 'day' };
+};
 
 interface AdminPanelProps {
   user: AppUser | null;
@@ -115,9 +137,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [pkgName, setPkgName] = useState('');
   const [pkgTagline, setPkgTagline] = useState('');
   const [pkgTier, setPkgTier] = useState<PlanTier>('premium');
-  const [pkgDurationDays, setPkgDurationDays] = useState(90);
-  const [pkgDurationLabel, setPkgDurationLabel] = useState('3 Bulan');
-  const [pkgPriceIdr, setPkgPriceIdr] = useState(119000);
+  const [pkgDurationValue, setPkgDurationValue] = useState(1);
+  const [pkgDurationUnit, setPkgDurationUnit] = useState<DurationUnit>('month');
+  const [pkgPriceIdr, setPkgPriceIdr] = useState(49000);
   const [pkgUseManualNormal, setPkgUseManualNormal] = useState(false);
   const [pkgNormalPriceIdr, setPkgNormalPriceIdr] = useState(0);
   const [pkgBadgeText, setPkgBadgeText] = useState('');
@@ -229,6 +251,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     [planPackages]
   );
 
+  const pkgDurationDays = useMemo(
+    () => (pkgTier === 'free' ? 0 : durationToDays(pkgDurationValue, pkgDurationUnit)),
+    [pkgTier, pkgDurationValue, pkgDurationUnit]
+  );
+
+  const pkgDurationLabel = useMemo(
+    () => (pkgTier === 'free' ? 'Selamanya' : durationToLabel(pkgDurationValue, pkgDurationUnit)),
+    [pkgTier, pkgDurationValue, pkgDurationUnit]
+  );
+
   const livePkgSavings = useMemo(
     () =>
       calculatePackageSavings(
@@ -299,16 +331,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const formatDurationLabel = (days: number): string => {
-    if (days <= 0) return 'Selamanya';
-    if (days === 365) return '1 Tahun';
-    if (days === 180) return '6 Bulan';
-    if (days === 90) return '3 Bulan';
-    if (days === 30) return '30 Hari';
-    if (days === 7) return '7 Hari';
-    return `${days} Hari`;
-  };
-
   const syncPlanSettingsFromPackages = async (nextPackages: PlanPackage[]) => {
     try {
       const lowest = getBaseReferencePackage(nextPackages, planForm.monthlyPriceIdr);
@@ -353,11 +375,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setPkgName('');
     setPkgTagline('');
     setPkgTier('premium');
-    const nextDays = baseRef.durationDays >= 30 ? 90 : 30;
-    setPkgDurationDays(nextDays);
-    setPkgDurationLabel(formatDurationLabel(nextDays));
-    const autoNormal = Math.round(baseRef.pricePerDayIdr * nextDays);
-    setPkgPriceIdr(Math.max(0, Math.round(autoNormal * 0.8)));
+    setPkgDurationValue(1);
+    setPkgDurationUnit('month');
+    const autoNormal = Math.round(baseRef.pricePerDayIdr * 30);
+    setPkgPriceIdr(Math.max(0, autoNormal));
     setPkgUseManualNormal(false);
     setPkgNormalPriceIdr(0);
     setPkgBadgeText('');
@@ -376,8 +397,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setPkgName(pkg.name);
     setPkgTagline(pkg.tagline);
     setPkgTier(pkg.tier);
-    setPkgDurationDays(pkg.durationDays);
-    setPkgDurationLabel(pkg.durationLabel);
+    const parts = daysToDurationParts(pkg.durationDays > 0 ? pkg.durationDays : 30);
+    setPkgDurationValue(parts.value);
+    setPkgDurationUnit(parts.unit);
     setPkgPriceIdr(pkg.priceIdr);
     setPkgUseManualNormal(pkg.normalPriceIdr > 0);
     setPkgNormalPriceIdr(pkg.normalPriceIdr);
@@ -417,8 +439,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       name: cleanName,
       tagline: pkgTagline.trim(),
       tier: pkgTier,
-      durationDays: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgDurationDays)),
-      durationLabel: pkgDurationLabel.trim() || formatDurationLabel(pkgDurationDays),
+      durationDays: pkgTier === 'free' ? 0 : Math.max(1, Math.round(pkgDurationDays)),
+      durationLabel: pkgDurationLabel,
       priceIdr: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgPriceIdr)),
       normalPriceIdr: pkgTier === 'free' || !pkgUseManualNormal ? 0 : Math.max(0, Math.round(pkgNormalPriceIdr)),
       badgeText: pkgBadgeText.trim(),
@@ -1124,15 +1146,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           setPkgPriceIdr(0);
                           setPkgNormalPriceIdr(0);
                           setPkgUseManualNormal(false);
-                          setPkgDurationDays(0);
-                          setPkgDurationLabel('Selamanya');
                           setPkgFeatureKeys(features.filter((f) => f.tier === 'free').map((f) => f.featureKey));
                         } else {
-                          const nextDays = pkgDurationDays > 0 ? pkgDurationDays : 90;
-                          setPkgDurationDays(nextDays);
-                          setPkgDurationLabel(formatDurationLabel(nextDays));
+                          const nextDays = durationToDays(pkgDurationValue, pkgDurationUnit);
                           if (pkgPriceIdr === 0) {
-                            setPkgPriceIdr(Math.round(baseRef.pricePerDayIdr * nextDays * 0.8));
+                            setPkgPriceIdr(Math.round(baseRef.pricePerDayIdr * nextDays));
                           }
                           setPkgFeatureKeys(features.map((f) => f.featureKey));
                         }
@@ -1186,63 +1204,87 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   {pkgTier === 'premium' && (
                     <>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Durasi (Hari)
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={3650}
-                          value={pkgDurationDays}
-                          onChange={(e) => {
-                            const d = Math.max(1, Number(e.target.value) || 1);
-                            setPkgDurationDays(d);
-                            if (d === 365) setPkgDurationLabel('1 Tahun');
-                            else if (d === 180) setPkgDurationLabel('6 Bulan');
-                            else if (d === 90) setPkgDurationLabel('3 Bulan');
-                            else if (d === 30) setPkgDurationLabel('30 Hari');
-                            else setPkgDurationLabel(`${d} Hari`);
-                          }}
-                          className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                        />
-                        <div className="flex flex-wrap gap-1 mt-1.5">
-                          {[
-                            { d: 7, l: '7 Hari' },
-                            { d: 30, l: '30 Hari' },
-                            { d: 90, l: '3 Bulan' },
-                            { d: 180, l: '6 Bulan' },
-                            { d: 365, l: '1 Tahun' },
-                          ].map((p) => (
-                            <button
-                              key={p.d}
-                              type="button"
-                              onClick={() => {
-                                setPkgDurationDays(p.d);
-                                setPkgDurationLabel(p.l);
-                                if (pkgUseManualNormal) {
-                                  setPkgNormalPriceIdr(Math.round(baseRef.pricePerDayIdr * p.d));
-                                }
-                              }}
-                              className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
-                            >
-                              {p.l}
-                            </button>
-                          ))}
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                            Durasi Paket
+                          </label>
+                          <span className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {pkgDurationLabel} ({pkgDurationDays} Hari)
+                          </span>
                         </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                          Label Durasi
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={40}
-                          value={pkgDurationLabel}
-                          onChange={(e) => setPkgDurationLabel(e.target.value)}
-                          placeholder="30 Hari / 3 Bulan / 1 Tahun"
-                          className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                        />
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={pkgDurationUnit === 'year' ? 10 : pkgDurationUnit === 'month' ? 120 : 3650}
+                            value={pkgDurationValue}
+                            onChange={(e) => {
+                              const nextVal = Math.max(1, Math.round(Number(e.target.value) || 1));
+                              setPkgDurationValue(nextVal);
+                              if (pkgUseManualNormal) {
+                                setPkgNormalPriceIdr(
+                                  Math.round(baseRef.pricePerDayIdr * durationToDays(nextVal, pkgDurationUnit))
+                                );
+                              }
+                            }}
+                            placeholder="1"
+                            className="w-28 sm:w-32 px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                          />
+                          <select
+                            value={pkgDurationUnit}
+                            onChange={(e) => {
+                              const nextUnit = e.target.value as DurationUnit;
+                              setPkgDurationUnit(nextUnit);
+                              if (pkgUseManualNormal) {
+                                setPkgNormalPriceIdr(
+                                  Math.round(baseRef.pricePerDayIdr * durationToDays(pkgDurationValue, nextUnit))
+                                );
+                              }
+                            }}
+                            className="flex-1 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                          >
+                            <option value="day">Hari</option>
+                            <option value="month">Bulan</option>
+                            <option value="year">Tahun</option>
+                          </select>
+                        </div>
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {(
+                            [
+                              { v: 1, u: 'day', l: '1 Hari' },
+                              { v: 7, u: 'day', l: '7 Hari' },
+                              { v: 1, u: 'month', l: '1 Bulan' },
+                              { v: 3, u: 'month', l: '3 Bulan' },
+                              { v: 6, u: 'month', l: '6 Bulan' },
+                              { v: 1, u: 'year', l: '1 Tahun' },
+                            ] as const
+                          ).map((p) => {
+                            const activePreset = pkgDurationValue === p.v && pkgDurationUnit === p.u;
+                            return (
+                              <button
+                                key={p.l}
+                                type="button"
+                                onClick={() => {
+                                  setPkgDurationValue(p.v);
+                                  setPkgDurationUnit(p.u);
+                                  if (pkgUseManualNormal) {
+                                    setPkgNormalPriceIdr(
+                                      Math.round(baseRef.pricePerDayIdr * durationToDays(p.v, p.u))
+                                    );
+                                  }
+                                }}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors ${
+                                  activePreset
+                                    ? 'bg-foxit-500 text-white'
+                                    : 'bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {p.l}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
