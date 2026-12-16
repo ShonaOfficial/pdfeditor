@@ -145,7 +145,11 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {user
                 ? `Akun Anda: ${user.email} · Paket ${isPremium ? 'Premium' : 'Free'}${
-                    user.planExpiresAt ? ` · Berlaku s/d ${formatDateId(user.planExpiresAt)}` : ''
+                    isPremium
+                      ? user.planExpiresAt
+                        ? ` · Berlaku s/d ${formatDateId(user.planExpiresAt)}`
+                        : ' · Permanen (Tanpa Batas Waktu)'
+                      : ''
                   }`
                 : 'Masuk untuk mengaktifkan paket Premium dengan kode voucher atau menyimpan PDF ke Cloud.'}
             </p>
@@ -423,7 +427,8 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
                     ) : isPremium ? (
                       <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                         <CheckCircle2 className="w-4 h-4" />
-                        Paket Premium Aktif{user?.planExpiresAt ? ` s/d ${formatDateId(user.planExpiresAt)}` : ''}
+                        Paket Premium Aktif
+                        {user?.planExpiresAt ? ` s/d ${formatDateId(user.planExpiresAt)}` : ' (Permanen)'}
                       </span>
                     ) : (
                       <button

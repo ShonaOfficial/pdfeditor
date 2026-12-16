@@ -941,14 +941,25 @@ async function validateVoucher(env: WorkerEnv, codeRaw: string, userId: string) 
     ),
   ]);
   const settings = mapPlanSettings(planRow);
-  const vDays = Math.max(1, Number(voucher.duration_days || 30));
-  const exactPkg = paidPackages.find((p) => Number(p.duration_days) === vDays);
+  const vDays = Math.max(0, Math.round(Number(voucher.duration_days ?? 30)));
+  const isPermanent = vDays === 0;
+  const formatDurText = (d: number) => {
+    if (d === 0) return 'Permanen (Tanpa Batas Waktu)';
+    if (d >= 365 && d % 365 === 0) return `${d / 365} Tahun`;
+    if (d >= 30 && d % 30 === 0) return `${d / 30} Bulan`;
+    return `${d} Hari`;
+  };
+  const durText = formatDurText(vDays);
+  const exactPkg = !isPermanent ? paidPackages.find((p) => Number(p.duration_days) === vDays) : null;
   const basePkg = paidPackages[0] || null;
-  const basePriceIdr = exactPkg
-    ? Number(exactPkg.price_idr)
-    : basePkg
-      ? Math.round((Number(basePkg.price_idr) / Math.max(1, Number(basePkg.duration_days))) * vDays)
-      : settings.monthlyPriceIdr;
+  const highestPkg = paidPackages.length > 0 ? paidPackages[paidPackages.length - 1] : null;
+  const basePriceIdr = isPermanent
+    ? Number(highestPkg?.price_idr || settings.yearlyPriceIdr || settings.monthlyPriceIdr)
+    : exactPkg
+      ? Number(exactPkg.price_idr)
+      : basePkg
+        ? Math.round((Number(basePkg.price_idr) / Math.max(1, Number(basePkg.duration_days))) * vDays)
+        : settings.monthlyPriceIdr;
 
   let discountAmountIdr = 0;
   let finalPriceIdr = basePriceIdr;
@@ -956,16 +967,18 @@ async function validateVoucher(env: WorkerEnv, codeRaw: string, userId: string) 
   if (voucher.voucher_type === 'free_premium') {
     discountAmountIdr = basePriceIdr;
     finalPriceIdr = 0;
-    benefitLabel = `Paket Premium Gratis ${vDays} Hari`;
+    benefitLabel = isPermanent
+      ? 'Paket Premium Permanen (Tanpa Batas Waktu)'
+      : `Paket Premium Gratis ${durText}`;
   } else if (voucher.voucher_type === 'discount_percent') {
     const pct = Math.max(0, Math.min(100, Number(voucher.discount_value)));
     discountAmountIdr = Math.round((basePriceIdr * pct) / 100);
     finalPriceIdr = Math.max(0, basePriceIdr - discountAmountIdr);
-    benefitLabel = `Potongan ${pct}% — Aktivasi Premium ${vDays} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
+    benefitLabel = `Potongan ${pct}% — Aktivasi Premium ${durText} (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
   } else {
     discountAmountIdr = Math.min(basePriceIdr, Math.max(0, Number(voucher.discount_value)));
     finalPriceIdr = Math.max(0, basePriceIdr - discountAmountIdr);
-    benefitLabel = `Potongan Rp ${discountAmountIdr.toLocaleString('id-ID')} — Aktivasi Premium ${vDays} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
+    benefitLabel = `Potongan Rp ${discountAmountIdr.toLocaleString('id-ID')} — Aktivasi Premium ${durText} (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
   }
 
   return {
@@ -1510,7 +1523,9 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       if (!check.ok) return jsonResponse({ error: check.error }, 400);
 
       const { voucher, benefitLabel, finalPriceIdr, discountAmountIdr } = check;
-      const nextExpiry = computeFutureIso(user.plan_expires_at, Number(voucher.duration_days || 30));
+      const vDays = Math.max(0, Math.round(Number(voucher.duration_days ?? 30)));
+      const alreadyPermanent = user.plan === 'premium' && !user.plan_expires_at;
+      const nextExpiry = vDays === 0 || alreadyPermanent ? null : computeFutureIso(user.plan_expires_at, vDays);
       const upd = await sqlExecute(
         env,
         `UPDATE vouchers SET used_count = used_count + 1 WHERE id = ? AND active = 1 AND used_count < max_uses`,
@@ -1839,7 +1854,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
                     r.applied_benefit, r.redeemed_at
              FROM voucher_redemptions r
              INNER JOIN users u ON u.id = r.user_id
-             ORDER BY r.redeemed_at DESC LIMIT 100`,
+             ORDER BY r.redeemed_at DESC LIMIT 500`,
           ),
         ]);
         return jsonResponse({
@@ -1857,6 +1872,13 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         });
       }
 
+      const parseValidIsoDate = (val: unknown): string | null => {
+        if (typeof val !== 'string' || !val.trim()) return null;
+        const parsed = Date.parse(val.trim());
+        if (!Number.isFinite(parsed)) return null;
+        return new Date(parsed).toISOString();
+      };
+
       if (method === 'POST' && path === '/api/admin/vouchers/generate') {
         const body = await readJsonBody(request);
         const prefix = typeof body.prefix === 'string' ? body.prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) : '';
@@ -1869,9 +1891,9 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         const rawDiscount = Number(body.discountValue ?? 0);
         const rawDuration = Number(body.durationDays ?? 30);
         const rawMaxUses = Number(body.maxUses ?? 1);
-        const durationDays = Math.max(1, Math.min(3650, Math.round(Number.isFinite(rawDuration) ? rawDuration : 30)));
+        const durationDays = Math.max(0, Math.min(3650, Math.round(Number.isFinite(rawDuration) ? rawDuration : 30)));
         const maxUses = Math.max(1, Math.min(100000, Math.round(Number.isFinite(rawMaxUses) ? rawMaxUses : 1)));
-        const expiresAt = typeof body.expiresAt === 'string' && body.expiresAt.trim() ? body.expiresAt.trim().slice(0, 40) : null;
+        const expiresAt = parseValidIsoDate(body.expiresAt);
 
         if (voucherType !== 'discount_percent' && voucherType !== 'discount_fixed' && voucherType !== 'free_premium') {
           return jsonResponse({ error: 'Tipe voucher tidak valid.' }, 400);
@@ -1926,15 +1948,22 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         const code = typeof body.code === 'string' ? body.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') : '';
         const description = typeof body.description === 'string' ? body.description.trim().slice(0, 240) : '';
         const voucherType = body.voucherType;
-        const discountValue = Math.max(0, Math.round(Number(body.discountValue ?? 0)));
-        const durationDays = Math.max(1, Math.min(3650, Math.round(Number(body.durationDays ?? 30))));
-        const maxUses = Math.max(1, Math.min(100000, Math.round(Number(body.maxUses ?? 100))));
-        const expiresAt = typeof body.expiresAt === 'string' && body.expiresAt.trim() ? body.expiresAt.trim() : null;
+        const rawDiscount = Number(body.discountValue ?? 0);
+        const rawDuration = Number(body.durationDays ?? 30);
+        const rawMaxUses = Number(body.maxUses ?? 100);
+        const durationDays = Math.max(0, Math.min(3650, Math.round(Number.isFinite(rawDuration) ? rawDuration : 30)));
+        const maxUses = Math.max(1, Math.min(100000, Math.round(Number.isFinite(rawMaxUses) ? rawMaxUses : 100)));
+        const expiresAt = parseValidIsoDate(body.expiresAt);
 
         if (code.length < 3 || code.length > 32) return jsonResponse({ error: 'Kode voucher harus 3–32 karakter.' }, 400);
         if (voucherType !== 'discount_percent' && voucherType !== 'discount_fixed' && voucherType !== 'free_premium') {
           return jsonResponse({ error: 'Tipe voucher tidak valid.' }, 400);
         }
+        const discountValue =
+          voucherType === 'discount_percent'
+            ? Math.max(1, Math.min(100, Math.round(Number.isFinite(rawDiscount) ? rawDiscount : 10)))
+            : Math.max(0, Math.min(1_000_000_000, Math.round(Number.isFinite(rawDiscount) ? rawDiscount : 0)));
+
         const dup = await sqlQueryOne<{ id: string }>(env, `SELECT id FROM vouchers WHERE code = ?`, [code]);
         if (dup) return jsonResponse({ error: `Kode voucher "${code}" sudah ada.` }, 409);
 
@@ -1957,8 +1986,22 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
           if (!existing) return jsonResponse({ error: 'Voucher tidak ditemukan.' }, 404);
           const body = await readJsonBody(request);
           const active = body.active === undefined ? existing.active : body.active ? 1 : 0;
-          const maxUses = body.maxUses === undefined ? existing.max_uses : Math.max(1, Math.min(100000, Math.round(Number(body.maxUses))));
-          await sqlExecute(env, `UPDATE vouchers SET active = ?, max_uses = ? WHERE id = ?`, [active, maxUses, id]);
+          const rawMax = Number(body.maxUses);
+          const maxUses =
+            body.maxUses === undefined || !Number.isFinite(rawMax)
+              ? existing.max_uses
+              : Math.max(1, Math.min(100000, Math.round(rawMax)));
+          const expiresAt =
+            body.expiresAt === undefined
+              ? existing.expires_at
+              : body.expiresAt === null || body.expiresAt === ''
+                ? null
+                : parseValidIsoDate(body.expiresAt) ?? existing.expires_at;
+          await sqlExecute(
+            env,
+            `UPDATE vouchers SET active = ?, max_uses = ?, expires_at = ? WHERE id = ?`,
+            [active, maxUses, expiresAt, id],
+          );
           const updated = await sqlQueryOne<VoucherRow>(env, `SELECT * FROM vouchers WHERE id = ?`, [id]);
           return jsonResponse({ voucher: updated ? mapVoucher(updated) : null });
         }

@@ -519,7 +519,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 {isPremium
                   ? user.planExpiresAt
                     ? `Aktif s/d ${formatDateId(user.planExpiresAt)}`
-                    : 'Akses penuh aktif'
+                    : 'Permanen (Tanpa Batas Waktu)'
                   : 'Upgrade atau tukar kode voucher'}
               </p>
             </div>
@@ -783,7 +783,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                     Kuota {maxFiles} file Cloud · Maksimal {maxFileMb} MB/file
-                    {isPremium && user.planExpiresAt ? ` · Aktif hingga ${formatDateId(user.planExpiresAt)}` : ''}
+                    {isPremium
+                      ? user.planExpiresAt
+                        ? ` · Aktif hingga ${formatDateId(user.planExpiresAt)}`
+                        : ' · Aktif Permanen (Tanpa Batas Waktu)'
+                      : ''}
                   </p>
                 </div>
                 <button

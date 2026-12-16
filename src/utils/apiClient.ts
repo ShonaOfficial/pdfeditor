@@ -434,6 +434,19 @@ export function formatDateId(iso: string | null | undefined): string {
   });
 }
 
+export function formatDateTimeId(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export const apiClient = {
   // Bootstrap & Auth
   getBootstrap(): Promise<BootstrapResponse> {
@@ -656,7 +669,7 @@ export const apiClient = {
 
   updateAdminVoucher(
     voucherId: string,
-    patch: { active?: boolean; maxUses?: number }
+    patch: { active?: boolean; maxUses?: number; expiresAt?: string | null }
   ): Promise<{ voucher: VoucherItem }> {
     return apiRequest<{ voucher: VoucherItem }>(`/api/admin/vouchers/${encodeURIComponent(voucherId)}`, {
       method: 'PATCH',

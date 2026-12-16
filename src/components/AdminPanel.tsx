@@ -1,16 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
   Calculator,
+  Calendar,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Crown,
   Database,
   ExternalLink,
   FileText,
   FolderOpen,
+  Infinity as InfinityIcon,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -18,6 +22,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Shield,
@@ -50,6 +55,7 @@ import {
   calculatePackageSavings,
   formatBytes,
   formatDateId,
+  formatDateTimeId,
   formatIdr,
   generateRandomVoucherCode,
   getBaseReferencePackage,
@@ -57,6 +63,7 @@ import {
 
 type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'users' | 'files' | 'database';
 type DurationUnit = 'day' | 'month' | 'year';
+type VoucherDurationUnit = DurationUnit | 'permanent';
 
 const durationToDays = (value: number, unit: DurationUnit): number => {
   const v = Math.max(1, Math.round(Number(value) || 1));
@@ -77,6 +84,31 @@ const daysToDurationParts = (days: number): { value: number; unit: DurationUnit 
   if (d >= 365 && d % 365 === 0) return { value: d / 365, unit: 'year' };
   if (d >= 30 && d % 30 === 0) return { value: d / 30, unit: 'month' };
   return { value: d, unit: 'day' };
+};
+
+const formatVoucherDuration = (days: number): string => {
+  if (!Number.isFinite(days) || days <= 0) return 'Permanen';
+  const parts = daysToDurationParts(days);
+  return durationToLabel(parts.value, parts.unit);
+};
+
+const toLocalDateTimeInput = (iso?: string | null): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+const buildFutureLocalDateTime = (hoursFromNow: number): string => {
+  const d = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+  return toLocalDateTimeInput(d.toISOString());
+};
+
+const isVoucherExpired = (v: VoucherItem): boolean => {
+  if (!v.expiresAt) return false;
+  const parsed = Date.parse(v.expiresAt);
+  return !Number.isNaN(parsed) && parsed <= Date.now();
 };
 
 interface AdminPanelProps {
@@ -172,14 +204,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [vDesc, setVDesc] = useState('');
   const [vType, setVType] = useState<VoucherType>('free_premium');
   const [vDiscount, setVDiscount] = useState(50);
-  const [vDays, setVDays] = useState(30);
+  const [vDurationValue, setVDurationValue] = useState(1);
+  const [vDurationUnit, setVDurationUnit] = useState<VoucherDurationUnit>('month');
   const [vMaxUses, setVMaxUses] = useState(100);
+  const [vExpiryMode, setVExpiryMode] = useState<'permanent' | 'scheduled'>('permanent');
   const [vExpiresAt, setVExpiresAt] = useState('');
   const [creatingVoucher, setCreatingVoucher] = useState(false);
   const [lastGeneratedVouchers, setLastGeneratedVouchers] = useState<VoucherItem[]>([]);
   const [voucherSearch, setVoucherSearch] = useState('');
   const [busyVoucherId, setBusyVoucherId] = useState<string | null>(null);
   const [confirmDeleteVoucherId, setConfirmDeleteVoucherId] = useState<string | null>(null);
+  const [editingExpiryVoucherId, setEditingExpiryVoucherId] = useState<string | null>(null);
+  const [editingExpiryValue, setEditingExpiryValue] = useState('');
+  const [redemptionSearch, setRedemptionSearch] = useState('');
+  const [redemptionVoucherFilter, setRedemptionVoucherFilter] = useState('all');
+  const redemptionsSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Files delete
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
@@ -276,6 +315,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     [editingPkgId, pkgTier, pkgPriceIdr, pkgUseManualNormal, pkgNormalPriceIdr, pkgDurationDays, baseRef]
   );
 
+  const vDurationDays = useMemo(
+    () => (vDurationUnit === 'permanent' ? 0 : durationToDays(vDurationValue, vDurationUnit)),
+    [vDurationValue, vDurationUnit]
+  );
+
+  const vDurationLabel = useMemo(
+    () => (vDurationUnit === 'permanent' ? 'Permanen (Tanpa Batas Waktu)' : durationToLabel(vDurationValue, vDurationUnit)),
+    [vDurationValue, vDurationUnit]
+  );
+
   const filteredVouchers = useMemo(() => {
     const q = voucherSearch.trim().toLowerCase();
     if (!q) return vouchers;
@@ -283,6 +332,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       (v) => v.code.toLowerCase().includes(q) || v.description.toLowerCase().includes(q)
     );
   }, [vouchers, voucherSearch]);
+
+  const voucherFilterOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const v of vouchers) {
+      counts.set(v.code, 0);
+    }
+    for (const r of redemptions) {
+      counts.set(r.voucherCode, (counts.get(r.voucherCode) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [vouchers, redemptions]);
+
+  const filteredRedemptions = useMemo(() => {
+    const q = redemptionSearch.trim().toLowerCase();
+    return redemptions.filter((r) => {
+      if (redemptionVoucherFilter !== 'all' && r.voucherCode !== redemptionVoucherFilter) return false;
+      if (!q) return true;
+      return (
+        (r.userName || '').toLowerCase().includes(q) ||
+        (r.userEmail || '').toLowerCase().includes(q) ||
+        r.voucherCode.toLowerCase().includes(q) ||
+        (r.appliedBenefit || '').toLowerCase().includes(q)
+      );
+    });
+  }, [redemptions, redemptionSearch, redemptionVoucherFilter]);
 
   const autoVoucherPreviewCode = useMemo(() => {
     const cleanPrefix = vPrefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -564,6 +638,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleCreateVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
+    let resolvedExpiresAt: string | null = null;
+    if (vExpiryMode === 'scheduled') {
+      if (!vExpiresAt.trim() || Number.isNaN(Date.parse(vExpiresAt))) {
+        onToast('Pilih tanggal & jam kadaluarsa yang valid, atau ubah ke Permanen (s/d kuota habis).', 'warning');
+        return;
+      }
+      resolvedExpiresAt = new Date(vExpiresAt).toISOString();
+    }
+
     setCreatingVoucher(true);
     try {
       if (voucherMode === 'auto') {
@@ -572,12 +655,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           prefix: vPrefix.trim(),
           codeLength: vCodeLength,
           quantity: qty,
-          description: vDesc.trim() || `Voucher Promo ${vDays} Hari`,
+          description: vDesc.trim() || `Voucher Promo ${vDurationLabel}`,
           voucherType: vType,
           discountValue: vType === 'free_premium' ? 100 : vDiscount,
-          durationDays: vDays,
+          durationDays: vDurationDays,
           maxUses: vMaxUses,
-          expiresAt: vExpiresAt.trim() ? new Date(vExpiresAt).toISOString() : null,
+          expiresAt: resolvedExpiresAt,
         });
         if (res.vouchers?.length) {
           setVouchers((prev) => [...res.vouchers, ...prev]);
@@ -585,6 +668,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         }
         setVDesc('');
         setVExpiresAt('');
+        setVExpiryMode('permanent');
         onToast(`${res.count} kode voucher otomatis berhasil dibuat!`, 'success');
       } else {
         const cleanCode = vCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
@@ -595,12 +679,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         }
         const res = await apiClient.createAdminVoucher({
           code: cleanCode,
-          description: vDesc.trim() || `Voucher ${cleanCode}`,
+          description: vDesc.trim() || `Voucher ${cleanCode} (${vDurationLabel})`,
           voucherType: vType,
           discountValue: vType === 'free_premium' ? 100 : vDiscount,
-          durationDays: vDays,
+          durationDays: vDurationDays,
           maxUses: vMaxUses,
-          expiresAt: vExpiresAt.trim() ? new Date(vExpiresAt).toISOString() : null,
+          expiresAt: resolvedExpiresAt,
         });
         if (res.voucher) {
           setVouchers((prev) => [res.voucher, ...prev]);
@@ -608,6 +692,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         setVCode('');
         setVDesc('');
         setVExpiresAt('');
+        setVExpiryMode('permanent');
         onToast(`Voucher "${cleanCode}" berhasil dibuat!`, 'success');
       }
     } catch (err) {
@@ -639,6 +724,88 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } finally {
       setBusyVoucherId(null);
     }
+  };
+
+  const handleExpireVoucherNow = async (v: VoucherItem) => {
+    setBusyVoucherId(v.id);
+    try {
+      const res = await apiClient.updateAdminVoucher(v.id, {
+        active: false,
+        expiresAt: new Date().toISOString(),
+      });
+      if (res.voucher) {
+        setVouchers((prev) => prev.map((x) => (x.id === v.id ? res.voucher : x)));
+        if (editingExpiryVoucherId === v.id) setEditingExpiryVoucherId(null);
+        onToast(`Voucher ${v.code} langsung dikadaluarsakan.`, 'warning');
+      }
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal mengkadaluarsakan voucher.', 'error');
+    } finally {
+      setBusyVoucherId(null);
+    }
+  };
+
+  const handleMakeVoucherPermanent = async (v: VoucherItem) => {
+    setBusyVoucherId(v.id);
+    try {
+      const res = await apiClient.updateAdminVoucher(v.id, {
+        active: true,
+        expiresAt: null,
+      });
+      if (res.voucher) {
+        setVouchers((prev) => prev.map((x) => (x.id === v.id ? res.voucher : x)));
+        if (editingExpiryVoucherId === v.id) setEditingExpiryVoucherId(null);
+        onToast(`Voucher ${v.code} diaktifkan permanen hingga kuota habis.`, 'success');
+      }
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal memperbarui masa berlaku voucher.', 'error');
+    } finally {
+      setBusyVoucherId(null);
+    }
+  };
+
+  const handleStartEditVoucherExpiry = (v: VoucherItem) => {
+    setEditingExpiryVoucherId(v.id);
+    setEditingExpiryValue(v.expiresAt ? toLocalDateTimeInput(v.expiresAt) : buildFutureLocalDateTime(24 * 7));
+  };
+
+  const handleSaveVoucherExpiry = async (v: VoucherItem, nextValue: string | null) => {
+    let iso: string | null = null;
+    if (nextValue !== null) {
+      if (!nextValue.trim() || Number.isNaN(Date.parse(nextValue))) {
+        onToast('Tanggal & jam kadaluarsa tidak valid.', 'warning');
+        return;
+      }
+      iso = new Date(nextValue).toISOString();
+    }
+    setBusyVoucherId(v.id);
+    try {
+      const isFuture = !iso || Date.parse(iso) > Date.now();
+      const res = await apiClient.updateAdminVoucher(v.id, {
+        expiresAt: iso,
+        active: isFuture ? true : false,
+      });
+      if (res.voucher) {
+        setVouchers((prev) => prev.map((x) => (x.id === v.id ? res.voucher : x)));
+        setEditingExpiryVoucherId(null);
+        onToast(
+          iso
+            ? `Masa berlaku voucher ${v.code} diatur hingga ${formatDateTimeId(iso)}.`
+            : `Voucher ${v.code} diubah menjadi permanen sampai kuota habis.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menyimpan kadaluarsa voucher.', 'error');
+    } finally {
+      setBusyVoucherId(null);
+    }
+  };
+
+  const handleViewVoucherUsers = (voucherCode: string) => {
+    setRedemptionVoucherFilter(voucherCode);
+    setRedemptionSearch('');
+    redemptionsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleDeleteVoucher = async (voucherId: string) => {
@@ -1992,39 +2159,89 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 )}
 
                 {/* Shared Voucher Fields */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5">
+                  {/* Durasi Akses Premium ([angka] + [Hari | Bulan | Tahun | Permanen]) */}
+                  <div className="sm:col-span-2 lg:col-span-5">
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Durasi Premium (Hari)
+                      Durasi Akses Premium
                     </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={3650}
-                      value={vDays}
-                      onChange={(e) => setVDays(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                    />
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {planPackages
-                        .filter((p) => p.tier === 'premium' && p.durationDays > 0)
-                        .slice(0, 4)
-                        .map((p) => (
+                    <div className="flex items-stretch gap-1.5">
+                      {vDurationUnit === 'permanent' ? (
+                        <div className="flex-1 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
+                          <InfinityIcon className="w-4 h-4 shrink-0" />
+                          <span>Tanpa Batas Waktu</span>
+                        </div>
+                      ) : (
+                        <input
+                          type="number"
+                          min={1}
+                          max={vDurationUnit === 'year' ? 10 : vDurationUnit === 'month' ? 120 : 3650}
+                          value={vDurationValue}
+                          onChange={(e) => setVDurationValue(Math.max(1, Number(e.target.value) || 1))}
+                          aria-label="Jumlah durasi voucher"
+                          className="w-24 px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                      )}
+                      <select
+                        value={vDurationUnit}
+                        onChange={(e) => {
+                          const nextUnit = e.target.value as VoucherDurationUnit;
+                          setVDurationUnit(nextUnit);
+                          if (nextUnit === 'year' && vDurationValue > 10) setVDurationValue(1);
+                          if (nextUnit === 'month' && vDurationValue > 120) setVDurationValue(1);
+                        }}
+                        aria-label="Satuan durasi voucher"
+                        className="flex-1 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      >
+                        <option value="day">Hari</option>
+                        <option value="month">Bulan</option>
+                        <option value="year">Tahun</option>
+                        <option value="permanent">Permanen (Tanpa Batas Waktu)</option>
+                      </select>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                      {(
+                        [
+                          { label: '1 Hari', value: 1, unit: 'day' },
+                          { label: '7 Hari', value: 7, unit: 'day' },
+                          { label: '1 Bulan', value: 1, unit: 'month' },
+                          { label: '3 Bulan', value: 3, unit: 'month' },
+                          { label: '1 Tahun', value: 1, unit: 'year' },
+                          { label: 'Permanen', value: 1, unit: 'permanent' },
+                        ] as const
+                      ).map((preset) => {
+                        const isSelected =
+                          preset.unit === 'permanent'
+                            ? vDurationUnit === 'permanent'
+                            : vDurationUnit === preset.unit && vDurationValue === preset.value;
+                        return (
                           <button
-                            key={p.id}
+                            key={preset.label}
                             type="button"
                             onClick={() => {
-                              setVDays(p.durationDays);
-                              if (!vDesc.trim()) setVDesc(`Voucher ${p.name}`);
+                              setVDurationUnit(preset.unit);
+                              if (preset.unit !== 'permanent') setVDurationValue(preset.value);
                             }}
-                            className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors ${
+                              isSelected
+                                ? preset.unit === 'permanent'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-foxit-500 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 text-slate-600 dark:text-slate-300'
+                            }`}
                           >
-                            {p.durationDays}hr
+                            {preset.label}
                           </button>
-                        ))}
+                        );
+                      })}
+                      <span className="text-[10px] text-slate-400 ml-auto font-mono tabular-nums">
+                        {vDurationUnit === 'permanent' ? 'Selamanya' : `= ${vDurationDays} hari`}
+                      </span>
                     </div>
                   </div>
-                  <div>
+
+                  {/* Kuota Pakai */}
+                  <div className="lg:col-span-2">
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                       Kuota Pakai / Kode
                     </label>
@@ -2033,11 +2250,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       min={1}
                       max={100000}
                       value={vMaxUses}
-                      onChange={(e) => setVMaxUses(Number(e.target.value))}
+                      onChange={(e) => setVMaxUses(Math.max(1, Number(e.target.value) || 1))}
                       className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                     />
+                    <p className="text-[10px] text-slate-400 mt-1">Batas total user penukar</p>
                   </div>
-                  <div>
+
+                  {/* Deskripsi Singkat */}
+                  <div className="lg:col-span-5">
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                       Deskripsi Singkat
                     </label>
@@ -2046,20 +2266,82 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       maxLength={240}
                       value={vDesc}
                       onChange={(e) => setVDesc(e.target.value)}
-                      placeholder="Voucher promo pengguna baru"
+                      placeholder="Mis. Voucher VIP Permanen / Promo Akhir Tahun"
                       className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Kedaluwarsa (Opsional)
-                    </label>
-                    <input
-                      type="date"
-                      value={vExpiresAt}
-                      onChange={(e) => setVExpiresAt(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                    />
+
+                  {/* Masa Berlaku / Kadaluarsa Kode Voucher */}
+                  <div className="sm:col-span-2 lg:col-span-12 p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        <Clock className="w-3.5 h-3.5 text-foxit-500" />
+                        <span>Masa Berlaku Kode Voucher (Kadaluarsa)</span>
+                      </div>
+                      <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVExpiryMode('permanent');
+                            setVExpiresAt('');
+                          }}
+                          className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                            vExpiryMode === 'permanent'
+                              ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Permanen (Sampai Kuota Habis)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVExpiryMode('scheduled');
+                            if (!vExpiresAt) setVExpiresAt(buildFutureLocalDateTime(24 * 7));
+                          }}
+                          className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                            vExpiryMode === 'scheduled'
+                              ? 'bg-white dark:bg-slate-900 text-foxit-600 dark:text-foxit-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Atur Tanggal &amp; Jam Kadaluarsa
+                        </button>
+                      </div>
+                    </div>
+
+                    {vExpiryMode === 'permanent' ? (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Kode tetap berlaku selamanya sampai kuota <strong className="text-slate-700 dark:text-slate-200">{vMaxUses}x</strong> habis, dan Anda tetap bisa mengkadaluarsakannya sewaktu-waktu dari daftar voucher di bawah.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="datetime-local"
+                          required
+                          value={vExpiresAt}
+                          onChange={(e) => setVExpiresAt(e.target.value)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                        />
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[
+                            { label: '+1 Jam', hours: 1 },
+                            { label: '+24 Jam', hours: 24 },
+                            { label: '+7 Hari', hours: 24 * 7 },
+                            { label: '+30 Hari', hours: 24 * 30 },
+                          ].map((p) => (
+                            <button
+                              key={p.label}
+                              type="button"
+                              onClick={() => setVExpiresAt(buildFutureLocalDateTime(p.hours))}
+                              className="px-2 py-1 rounded-md text-[10px] font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-foxit-500 hover:text-foxit-600 dark:hover:text-foxit-400"
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex justify-end">
@@ -2135,7 +2417,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               {/* Voucher List */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-sm font-bold">Daftar Voucher ({filteredVouchers.length})</h3>
+                  <div>
+                    <h3 className="text-sm font-bold">Daftar Voucher ({filteredVouchers.length})</h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Anda dapat mengkadaluarsakan, mengatur tanggal batas, atau mengaktifkan permanen kapan saja.
+                    </p>
+                  </div>
                   <div className="relative w-full sm:w-64">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
@@ -2153,8 +2440,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/40">
                         <th className="py-3 px-4">Kode &amp; Deskripsi</th>
                         <th className="py-3 px-3">Nilai</th>
-                        <th className="py-3 px-3 text-right">Durasi</th>
-                        <th className="py-3 px-3 text-right">Terpakai</th>
+                        <th className="py-3 px-3">Durasi Akses</th>
+                        <th className="py-3 px-3">Masa Berlaku</th>
+                        <th className="py-3 px-3 text-right">Pemakai</th>
                         <th className="py-3 px-3">Status</th>
                         <th className="py-3 px-4 text-right">Aksi</th>
                       </tr>
@@ -2162,8 +2450,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {filteredVouchers.map((v) => {
                         const busy = busyVoucherId === v.id;
+                        const expired = isVoucherExpired(v);
+                        const exhausted = v.usedCount >= v.maxUses;
+                        const editingExpiry = editingExpiryVoucherId === v.id;
                         return (
-                          <tr key={v.id}>
+                          <tr key={v.id} className={expired ? 'bg-slate-50/60 dark:bg-slate-950/30' : ''}>
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-1.5">
                                 <span className="font-mono font-bold text-slate-900 dark:text-white">{v.code}</span>
@@ -2185,44 +2476,170 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   ? `Diskon ${v.discountValue}%`
                                   : `Potongan ${formatIdr(v.discountValue)}`}
                             </td>
-                            <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                              {v.durationDays} hr
-                            </td>
-                            <td className="py-3 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                              {v.usedCount} / {v.maxUses}
-                            </td>
                             <td className="py-3 px-3 whitespace-nowrap">
+                              {v.durationDays <= 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  <InfinityIcon className="w-3 h-3" />
+                                  <span>Permanen</span>
+                                </span>
+                              ) : (
+                                <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">
+                                  {formatVoucherDuration(v.durationDays)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3">
+                              {editingExpiry ? (
+                                <div className="flex flex-col gap-1.5 min-w-[200px]">
+                                  <input
+                                    type="datetime-local"
+                                    value={editingExpiryValue}
+                                    onChange={(e) => setEditingExpiryValue(e.target.value)}
+                                    className="px-2 py-1 rounded-lg text-[11px] font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700"
+                                  />
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleSaveVoucherExpiry(v, editingExpiryValue)}
+                                      className="px-2 py-0.5 rounded bg-foxit-500 hover:bg-foxit-600 text-white text-[10px] font-semibold"
+                                    >
+                                      Simpan
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleSaveVoucherExpiry(v, null)}
+                                      className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold"
+                                    >
+                                      Permanen
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingExpiryVoucherId(null)}
+                                      className="px-1.5 py-0.5 rounded text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 text-[10px]"
+                                    >
+                                      Batal
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : v.expiresAt ? (
+                                <div className="whitespace-nowrap">
+                                  <p
+                                    className={`text-[11px] font-mono tabular-nums font-medium ${
+                                      expired
+                                        ? 'text-red-600 dark:text-red-400'
+                                        : 'text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    {formatDateTimeId(v.expiresAt)}
+                                  </p>
+                                  <p className="text-[10px] text-slate-400">
+                                    {expired ? 'Sudah lewat batas' : 'Batas waktu aktif'}
+                                  </p>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap">
+                                  Permanen (s/d kuota habis)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-right whitespace-nowrap">
                               <button
                                 type="button"
-                                disabled={busy}
-                                onClick={() => void handleToggleVoucherActive(v)}
-                                className={`font-semibold hover:underline ${
-                                  v.active ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                                onClick={() => handleViewVoucherUsers(v.code)}
+                                title={`Lihat daftar pengguna voucher ${v.code}`}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-mono tabular-nums text-[11px] font-semibold transition-colors ${
+                                  v.usedCount > 0
+                                    ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200/80 dark:border-blue-800/70'
+                                    : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                                 }`}
                               >
-                                {v.active ? 'Aktif' : 'Nonaktif'}
+                                <Users className="w-3 h-3" />
+                                <span>
+                                  {v.usedCount} / {v.maxUses}
+                                </span>
                               </button>
                             </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              {confirmDeleteVoucherId === v.id ? (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void handleDeleteVoucher(v.id)}
-                                  className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-semibold"
-                                >
-                                  Hapus?
-                                </button>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              {expired ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                                  Kadaluarsa
+                                </span>
+                              ) : exhausted ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                  Kuota Habis
+                                </span>
                               ) : (
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => setConfirmDeleteVoucherId(v.id)}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                                  onClick={() => void handleToggleVoucherActive(v)}
+                                  className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold transition-colors ${
+                                    v.active
+                                      ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                                      : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500'
+                                  }`}
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  {v.active ? 'Aktif' : 'Nonaktif'}
                                 </button>
                               )}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleStartEditVoucherExpiry(v)}
+                                  title="Atur tanggal & jam kadaluarsa"
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-foxit-600 hover:bg-foxit-50 dark:hover:bg-foxit-500/15"
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                </button>
+                                {expired ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleMakeVoucherPermanent(v)}
+                                    title="Aktifkan lagi permanen sampai kuota habis"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Aktifkan</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleExpireVoucherNow(v)}
+                                    title="Kadaluarsakan kode voucher ini sekarang juga"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50"
+                                  >
+                                    <Ban className="w-3 h-3" />
+                                    <span>Kadaluarsakan</span>
+                                  </button>
+                                )}
+                                {confirmDeleteVoucherId === v.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteVoucher(v.id)}
+                                    className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-semibold"
+                                  >
+                                    Hapus?
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setConfirmDeleteVoucherId(v.id)}
+                                    title="Hapus voucher"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -2232,35 +2649,105 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Redemption History */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                  <h3 className="text-sm font-bold">Riwayat Penukaran Voucher ({redemptions.length})</h3>
+              {/* Redemption History (Who used which voucher) */}
+              <div
+                ref={redemptionsSectionRef}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+              >
+                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-foxit-500" />
+                      <span>
+                        Riwayat Pengguna Voucher ({filteredRedemptions.length}
+                        {filteredRedemptions.length !== redemptions.length ? ` dari ${redemptions.length}` : ''})
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Pantau siapa saja pengguna yang menukarkan kode voucher dan kode apa yang dipakai.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <div className="relative flex-1 sm:w-56">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={redemptionSearch}
+                        onChange={(e) => setRedemptionSearch(e.target.value)}
+                        placeholder="Cari nama, email, atau kode..."
+                        className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      />
+                    </div>
+                    <select
+                      value={redemptionVoucherFilter}
+                      onChange={(e) => setRedemptionVoucherFilter(e.target.value)}
+                      aria-label="Filter berdasarkan kode voucher"
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    >
+                      <option value="all">Semua Voucher ({redemptions.length})</option>
+                      {voucherFilterOptions.map(([code, count]) => (
+                        <option key={code} value={code}>
+                          {code} ({count} user)
+                        </option>
+                      ))}
+                    </select>
+                    {(redemptionVoucherFilter !== 'all' || redemptionSearch.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRedemptionVoucherFilter('all');
+                          setRedemptionSearch('');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {redemptions.length === 0 ? (
-                  <p className="p-5 text-xs text-slate-500 dark:text-slate-400">Belum ada penukaran voucher.</p>
+                  <p className="p-5 text-xs text-slate-500 dark:text-slate-400">
+                    Belum ada pengguna yang menukarkan voucher.
+                  </p>
+                ) : filteredRedemptions.length === 0 ? (
+                  <p className="p-5 text-xs text-slate-500 dark:text-slate-400">
+                    Tidak ditemukan riwayat penukaran untuk filter{' '}
+                    <strong className="font-mono text-slate-700 dark:text-slate-200">
+                      {redemptionVoucherFilter !== 'all' ? redemptionVoucherFilter : redemptionSearch}
+                    </strong>
+                    .
+                  </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/40">
                           <th className="py-3 px-4">Pengguna</th>
-                          <th className="py-3 px-3">Kode</th>
-                          <th className="py-3 px-3">Manfaat</th>
-                          <th className="py-3 px-4 text-right">Tanggal</th>
+                          <th className="py-3 px-3">Voucher Dipakai</th>
+                          <th className="py-3 px-3">Manfaat &amp; Durasi</th>
+                          <th className="py-3 px-4 text-right">Waktu Penukaran</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                        {redemptions.map((r) => (
-                          <tr key={r.id}>
+                        {filteredRedemptions.map((r) => (
+                          <tr key={r.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
                             <td className="py-3 px-4">
                               <p className="font-semibold text-slate-900 dark:text-white">{r.userName || '—'}</p>
                               <p className="text-[11px] text-slate-500 dark:text-slate-400">{r.userEmail || ''}</p>
                             </td>
-                            <td className="py-3 px-3 font-mono font-bold">{r.voucherCode}</td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setRedemptionVoucherFilter(r.voucherCode)}
+                                title={`Filter pengguna voucher ${r.voucherCode}`}
+                                className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 font-mono font-bold text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700"
+                              >
+                                {r.voucherCode}
+                              </button>
+                            </td>
                             <td className="py-3 px-3 text-slate-600 dark:text-slate-300">{r.appliedBenefit}</td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-500">
-                              {formatDateId(r.redeemedAt)}
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {formatDateTimeId(r.redeemedAt)}
                             </td>
                           </tr>
                         ))}
@@ -2366,7 +2853,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             </select>
                           </td>
                           <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                            {u.role === 'admin' ? 'Selamanya' : formatDateId(u.planExpiresAt)}
+                            {u.role === 'admin'
+                              ? 'Selamanya'
+                              : u.plan === 'premium' && !u.planExpiresAt
+                                ? 'Permanen'
+                                : formatDateId(u.planExpiresAt)}
                           </td>
                         </tr>
                       );
