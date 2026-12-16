@@ -438,7 +438,7 @@ function parseCookies(cookieHeader: string | null): Record<string, string> {
 }
 
 function buildCookie(name: string, value: string, opts: { maxAge?: number; path?: string } = {}): string {
-  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${opts.path || '/'}`, 'HttpOnly', 'Secure', 'SameSite=None'];
+  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${opts.path || '/'}`, 'HttpOnly', 'Secure', 'SameSite=None', 'Partitioned'];
   if (opts.maxAge !== undefined) parts.push(`Max-Age=${opts.maxAge}`);
   return parts.join('; ');
 }
@@ -1545,7 +1545,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
           googleOAuthConfigured: googleConfigured,
           callbackUrl: getRedirectUri(request, env),
           schemaSql: SCHEMA_STATEMENTS.join(';\n\n') + ';',
-          wranglerToml: `name = "pdf-editor"\nmain = "worker/index.ts"\ncompatibility_date = "2026-01-01"\n`,
+          wranglerToml: `name = "pdf-editor"\nmain = "worker/index.ts"\ncompatibility_date = "2026-01-01"\nkeep_vars = true\n`,
           tables,
         });
       }

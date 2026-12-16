@@ -706,3 +706,78 @@ export async function exportDocumentToRealPdf(
   );
   return res.exportedFiles[0] || doc.name;
 }
+
+/**
+ * Render the active PdfDocument into a base64 PDF payload + compact JPEG thumbnail
+ * for saving directly to the user's Cloud Dashboard (/api/files).
+ */
+export async function exportDocumentToBase64(
+  doc: PdfDocument,
+  onProgress?: (percent: number, status: string) => void
+): Promise<{ pdfDataBase64: string; thumbnailDataUrl: string; pageCount: number; fileName: string }> {
+  const baseName = sanitizeBaseName(doc.name);
+  let pdf: jsPDF | null = null;
+  let thumbnailDataUrl = '';
+
+  for (let pageIndex = 0; pageIndex < doc.pages.length; pageIndex++) {
+    const page = doc.pages[pageIndex];
+    onProgress?.(
+      Math.round(10 + ((pageIndex + 1) / Math.max(1, doc.pages.length)) * 80),
+      `Menyiapkan halaman ${pageIndex + 1}/${doc.pages.length} untuk Cloud...`
+    );
+
+    const { canvas: finalCanvas, outW, outH } = await renderPageToExportCanvas(
+      page,
+      pageIndex,
+      doc.pages.length,
+      doc.watermark,
+      doc.headerFooter,
+      0.85
+    );
+
+    if (pageIndex === 0) {
+      const thumbCanvas = document.createElement('canvas');
+      const thumbW = 240;
+      const thumbH = Math.max(120, Math.round((finalCanvas.height / Math.max(1, finalCanvas.width)) * thumbW));
+      thumbCanvas.width = thumbW;
+      thumbCanvas.height = thumbH;
+      const tCtx = thumbCanvas.getContext('2d');
+      if (tCtx) {
+        tCtx.fillStyle = '#ffffff';
+        tCtx.fillRect(0, 0, thumbW, thumbH);
+        tCtx.drawImage(finalCanvas, 0, 0, thumbW, thumbH);
+        thumbnailDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.72);
+      }
+    }
+
+    const imgData = finalCanvas.toDataURL('image/jpeg', 0.88);
+    const orient = outW > outH ? 'l' : 'p';
+
+    if (pageIndex === 0) {
+      pdf = new jsPDF({
+        orientation: orient,
+        unit: 'px',
+        format: [outW, outH],
+        hotfixes: ['px_scaling'],
+      });
+    } else {
+      pdf!.addPage([outW, outH], orient);
+    }
+
+    pdf!.addImage(imgData, 'JPEG', 0, 0, outW, outH, undefined, 'FAST');
+  }
+
+  onProgress?.(95, 'Mengompresi payload PDF...');
+  const dataUri = pdf ? pdf.output('datauristring') : '';
+  const commaIdx = dataUri.indexOf(',');
+  const pdfDataBase64 = commaIdx >= 0 ? dataUri.slice(commaIdx + 1) : '';
+  onProgress?.(100, 'Siap disimpan ke Cloud');
+
+  return {
+    pdfDataBase64,
+    thumbnailDataUrl,
+    pageCount: doc.pages.length,
+    fileName: `${baseName}.pdf`,
+  };
+}
+

@@ -1,0 +1,145 @@
+export type UserRole = 'user' | 'admin';
+export type PlanTier = 'free' | 'premium';
+export type VoucherType = 'discount_percent' | 'discount_fixed' | 'free_premium';
+
+export interface AppUser {
+  id: string;
+  email: string;
+  name: string;
+  avatarUrl: string;
+  role: UserRole;
+  plan: PlanTier;
+  planExpiresAt: string | null;
+  googleLinked: boolean;
+  createdAt: string;
+  fileCount?: number;
+}
+
+export interface FeatureFlag {
+  featureKey: string;
+  label: string;
+  description: string;
+  category: string;
+  tier: PlanTier;
+  enabled: boolean;
+  sortOrder: number;
+  updatedAt?: string;
+}
+
+export interface PlanSettings {
+  monthlyPriceIdr: number;
+  yearlyPriceIdr: number;
+  freeMaxFiles: number;
+  premiumMaxFiles: number;
+  freeMaxFileMb: number;
+  premiumMaxFileMb: number;
+}
+
+export interface CloudPdfFile {
+  id: string;
+  userId: string;
+  ownerName?: string;
+  ownerEmail?: string;
+  title: string;
+  fileName: string;
+  pageCount: number;
+  sizeBytes: number;
+  thumbnailDataUrl: string;
+  shareToken: string;
+  isPublic: boolean;
+  allowDownload: boolean;
+  shareViews: number;
+  createdAt: string;
+  updatedAt: string;
+  pdfDataBase64?: string;
+}
+
+export interface SharedPdfFile {
+  id: string;
+  title: string;
+  fileName: string;
+  ownerName: string;
+  pageCount: number;
+  sizeBytes: number;
+  allowDownload: boolean;
+  shareViews: number;
+  createdAt: string;
+  updatedAt: string;
+  pdfDataBase64: string;
+}
+
+export interface VoucherItem {
+  id: string;
+  code: string;
+  description: string;
+  voucherType: VoucherType;
+  discountValue: number;
+  durationDays: number;
+  maxUses: number;
+  usedCount: number;
+  active: boolean;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface VoucherRedemption {
+  id: string;
+  voucherId: string;
+  voucherCode: string;
+  userId?: string;
+  userEmail?: string;
+  userName?: string;
+  appliedBenefit: string;
+  redeemedAt: string;
+}
+
+export interface VoucherPreview {
+  voucher: VoucherItem;
+  originalPriceIdr: number;
+  discountAmountIdr: number;
+  finalPriceIdr: number;
+  benefitLabel: string;
+}
+
+export interface AdminOverviewStats {
+  totalUsers: number;
+  premiumUsers: number;
+  freeUsers: number;
+  totalFiles: number;
+  sharedFiles: number;
+  totalShareViews: number;
+  totalVouchers: number;
+  activeVouchers: number;
+  totalRedemptions: number;
+}
+
+export interface AdminDatabaseInfo {
+  driver: string;
+  cloudflareConfigured: boolean;
+  cloudflareConnected: boolean;
+  cloudflareError: string | null;
+  cloudflareDashboardUrl: string;
+  cloudflareDocsUrl: string;
+  googleConsoleUrl: string;
+  googleOAuthConfigured: boolean;
+  callbackUrl: string;
+  schemaSql: string;
+  wranglerToml: string;
+  tables: Array<{ name: string; count: number }>;
+}
+
+export interface BootstrapResponse {
+  user: AppUser | null;
+  features: FeatureFlag[];
+  planSettings: PlanSettings;
+  googleOAuthConfigured: boolean;
+  hasAdmin: boolean;
+  adminPasscodeConfigured: boolean;
+  callbackUrl: string;
+}
+
+export type AppViewRoute =
+  | { view: 'editor' }
+  | { view: 'dashboard' }
+  | { view: 'admin' }
+  | { view: 'share'; token: string };

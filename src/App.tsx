@@ -36,11 +36,26 @@ import {
   rescanPageQrCodes,
 } from './utils/pdfImporter';
 import {
+  exportDocumentToBase64,
   exportDocumentWithOptions,
   exportPageCropToImage,
   parsePageRange,
 } from './utils/pdfExporter';
 import { classifyQrKind, generateQrDataUrl } from './utils/qrScanner';
+import type {
+  AppUser,
+  AppViewRoute,
+  CloudPdfFile,
+  FeatureFlag,
+  PlanSettings,
+  SharedPdfFile,
+} from './types/account';
+import {
+  apiClient,
+  ApiError,
+  DEFAULT_FEATURE_FLAGS,
+  DEFAULT_PLAN_SETTINGS,
+} from './utils/apiClient';
 import { HeaderBar } from './components/HeaderBar';
 import { RibbonBar } from './components/RibbonBar';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -65,6 +80,29 @@ import {
   SplitPdfModal,
   type MergeQueueItem,
 } from './components/WorkspaceModals';
+import { AuthModal } from './components/AuthModal';
+import { PremiumVoucherModal } from './components/PremiumVoucherModal';
+import { CloudSaveModal } from './components/CloudSaveModal';
+import { UserDashboard } from './components/UserDashboard';
+import { AdminPanel } from './components/AdminPanel';
+import { ShareViewer } from './components/ShareViewer';
+
+function parseRouteFromPath(pathname: string): AppViewRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/dashboard') return { view: 'dashboard' };
+  if (clean === '/admin') return { view: 'admin' };
+  const shareMatch = clean.match(/^\/share\/([^/]+)$/);
+  if (shareMatch) return { view: 'share', token: decodeURIComponent(shareMatch[1]) };
+  return { view: 'editor' };
+}
+
+function base64ToPdfFile(base64: string, fileName: string): File {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const safeName = fileName.toLowerCase().endsWith('.pdf') ? fileName : `${fileName}.pdf`;
+  return new File([bytes], safeName, { type: 'application/pdf' });
+}
 
 const STORAGE_SIGS_KEY = 'pdf-studio-pro-signatures';
 const STORAGE_THEME_KEY = 'pdf-studio-pro-theme';
@@ -208,6 +246,27 @@ export default function App() {
   const [saveStatusText, setSaveStatusText] = useState<string>('Siap — Kalibrasi Font 100% & Deteksi QR Aktif');
   const [dragOver, setDragOver] = useState<boolean>(false);
 
+  // Account, Plan, Feature Flags, Voucher & SPA Routing state
+  const [route, setRoute] = useState<AppViewRoute>(() =>
+    typeof window !== 'undefined' ? parseRouteFromPath(window.location.pathname) : { view: 'editor' }
+  );
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
+  const [features, setFeatures] = useState<FeatureFlag[]>(DEFAULT_FEATURE_FLAGS);
+  const [planSettings, setPlanSettings] = useState<PlanSettings>(DEFAULT_PLAN_SETTINGS);
+  const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState<boolean>(false);
+  const [hasAdmin, setHasAdmin] = useState<boolean>(false);
+  const [adminPasscodeConfigured, setAdminPasscodeConfigured] = useState<boolean>(false);
+
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [authInitialTab, setAuthInitialTab] = useState<'login' | 'register' | 'admin'>('login');
+  const [premiumModalOpen, setPremiumModalOpen] = useState<boolean>(false);
+  const [blockedFeatureKey, setBlockedFeatureKey] = useState<string | null>(null);
+
+  const [cloudSaveModalOpen, setCloudSaveModalOpen] = useState<boolean>(false);
+  const [cloudSaving, setCloudSaving] = useState<boolean>(false);
+  const [cloudSavedFile, setCloudSavedFile] = useState<CloudPdfFile | null>(null);
+  const [cloudSaveError, setCloudSaveError] = useState<string | null>(null);
+
   // Refs
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const pagesContainerRef = useRef<HTMLDivElement | null>(null);
@@ -293,6 +352,86 @@ export default function App() {
       // Ignore storage failures
     }
   }, [darkMode]);
+
+  // SPA navigation helper & browser popstate sync
+  const navigateTo = useCallback((path: string) => {
+    const nextRoute = parseRouteFromPath(path);
+    setRoute(nextRoute);
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(parseRouteFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Load account session, feature flags, and plan settings from Cloudflare Worker D1
+  const refreshBootstrap = useCallback(async (): Promise<AppUser | null> => {
+    try {
+      const data = await apiClient.getBootstrap();
+      setCurrentUser(data.user || null);
+      if (Array.isArray(data.features) && data.features.length > 0) {
+        setFeatures(data.features);
+      }
+      if (data.planSettings) {
+        setPlanSettings(data.planSettings);
+      }
+      setGoogleOAuthConfigured(Boolean(data.googleOAuthConfigured));
+      setHasAdmin(Boolean(data.hasAdmin));
+      setAdminPasscodeConfigured(Boolean(data.adminPasscodeConfigured));
+      return data.user || null;
+    } catch {
+      // Offline / local Vite preview fallback keeps defaults active
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshBootstrap();
+  }, [refreshBootstrap]);
+
+  // Feature gating check (Free vs Premium & Admin feature toggle)
+  const checkFeatureAccess = useCallback(
+    (featureKey: string): boolean => {
+      if (currentUser?.role === 'admin') return true;
+      const flag = features.find((f) => f.featureKey === featureKey);
+      if (!flag) return true;
+      if (!flag.enabled) {
+        addToast(`Fitur "${flag.label}" sedang dinonaktifkan oleh Admin.`, 'warning');
+        return false;
+      }
+      if (flag.tier === 'premium' && currentUser?.plan !== 'premium') {
+        setBlockedFeatureKey(featureKey);
+        setPremiumModalOpen(true);
+        return false;
+      }
+      return true;
+    },
+    [currentUser, features, addToast]
+  );
+
+  const handleOpenAuthModal = useCallback((tab: 'login' | 'register' | 'admin' = 'login') => {
+    setAuthInitialTab(tab);
+    setAuthModalOpen(true);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await apiClient.logout();
+    } catch {
+      // Ignore network error on logout
+    }
+    setCurrentUser(null);
+    if (route.view === 'admin') {
+      navigateTo('/');
+    }
+    addToast('Anda telah keluar dari akun.', 'info');
+  }, [route.view, navigateTo, addToast]);
 
   // Snapshot documents before mutating
   const pushUndoSnapshot = useCallback(
@@ -441,6 +580,7 @@ export default function App() {
   // On-demand QR Rescan across all pages of active document
   const handleScanQrCodes = useCallback(() => {
     if (!activeDoc) return;
+    if (!checkFeatureAccess('qr_tools')) return;
     let totalFound = 0;
     const updatedPages = activeDoc.pages.map((p, idx) => {
       if (!p.isImportedPdf || !pdfCanvasStore[p.id]) {
@@ -469,7 +609,7 @@ export default function App() {
     } else {
       addToast('Tidak ditemukan QR Code pada halaman PDF ini. Anda dapat menyisipkan QR baru lewat "Tambah QR".', 'info');
     }
-  }, [activeDoc, updateActiveDoc, addToast]);
+  }, [activeDoc, checkFeatureAccess, updateActiveDoc, addToast]);
 
   // Select a detected QR code -> scroll to it & open inspector
   const handleSelectQrCode = useCallback(
@@ -576,6 +716,7 @@ export default function App() {
   // Toggle Before / After Comparison Mode
   const handleToggleCompareMode = useCallback(() => {
     if (!activeDoc) return;
+    if (!compareMode && !checkFeatureAccess('compare_mode')) return;
     const hasImported = activeDoc.pages.some((p) => p.isImportedPdf && pdfCanvasStore[p.id]);
     if (!compareMode && !hasImported) {
       addToast('Mode Bandingkan Asli tersedia untuk dokumen PDF yang diimpor.', 'info');
@@ -590,7 +731,7 @@ export default function App() {
       }
       return next;
     });
-  }, [activeDoc, compareMode, activeTool, addToast]);
+  }, [activeDoc, compareMode, activeTool, checkFeatureAccess, addToast]);
 
   // Apply Interactive Page Area Crop (100% lossless undo + exact font coordinate shift)
   const handleApplyCrop = useCallback(
@@ -730,6 +871,8 @@ export default function App() {
   const handleExecuteExport = useCallback(
     async (options: ExportOptions) => {
       if (!activeDoc) return;
+      const exportFeatKey = options.format === 'pdf' ? 'export_pdf' : 'export_image';
+      if (!checkFeatureAccess(exportFeatKey)) return;
       setExportModalOpen(false);
       setFloatingToolbarVisible(false);
 
@@ -801,7 +944,7 @@ export default function App() {
         setProgress((p) => ({ ...p, visible: false }));
       }
     },
-    [activeDoc, updateActiveDoc, addToast]
+    [activeDoc, checkFeatureAccess, updateActiveDoc, addToast]
   );
 
   // Merge PDFs (external files and/or existing open tabs)
@@ -1828,8 +1971,88 @@ export default function App() {
   // Text Extractor & Direct Inline Editor
   const handleOpenTextExtractor = useCallback(() => {
     if (!activeDoc) return;
+    if (!checkFeatureAccess('extract_text')) return;
     setTextExtractorOpen(true);
-  }, [activeDoc]);
+  }, [activeDoc, checkFeatureAccess]);
+
+  // Cloud Save & Cloud Open handlers
+  const handleOpenCloudSave = useCallback(() => {
+    if (!activeDoc) return;
+    if (!currentUser) {
+      addToast('Silakan masuk atau daftar akun untuk menyimpan dokumen ke Cloud.', 'info');
+      handleOpenAuthModal('login');
+      return;
+    }
+    if (!checkFeatureAccess('cloud_save')) return;
+    setCloudSavedFile(null);
+    setCloudSaveError(null);
+    setCloudSaveModalOpen(true);
+  }, [activeDoc, currentUser, checkFeatureAccess, handleOpenAuthModal, addToast]);
+
+  const handleExecuteCloudSave = useCallback(
+    async (opts: { title: string; isPublic: boolean; allowDownload: boolean }) => {
+      if (!activeDoc) return;
+      if (opts.isPublic && !checkFeatureAccess('share_pdf')) return;
+      setCloudSaving(true);
+      setCloudSaveError(null);
+      try {
+        const exported = await exportDocumentToBase64(activeDoc);
+        const res = await apiClient.saveCloudFile({
+          title: opts.title,
+          fileName: exported.fileName,
+          pageCount: exported.pageCount,
+          pdfDataBase64: exported.pdfDataBase64,
+          thumbnailDataUrl: exported.thumbnailDataUrl,
+          isPublic: opts.isPublic,
+          allowDownload: opts.allowDownload,
+        });
+        setCloudSavedFile(res.file);
+        setSaveStatusText(`Tersimpan ke Cloud (${new Date().toLocaleTimeString('id-ID')})`);
+        addToast(`"${res.file.title}" berhasil disimpan ke Cloud Dashboard!`, 'success');
+      } catch (err) {
+        if (err instanceof ApiError && err.requiresPremium) {
+          setCloudSaveModalOpen(false);
+          setBlockedFeatureKey(err.featureKey || 'cloud_save');
+          setPremiumModalOpen(true);
+        }
+        setCloudSaveError(err instanceof ApiError ? err.message : 'Gagal menyimpan PDF ke Cloud.');
+      } finally {
+        setCloudSaving(false);
+      }
+    },
+    [activeDoc, checkFeatureAccess, addToast]
+  );
+
+  const handleOpenCloudFileInEditor = useCallback(
+    async (file: CloudPdfFile) => {
+      try {
+        const res = await apiClient.getFileWithData(file.id);
+        if (!res.file.pdfDataBase64) {
+          addToast('Data PDF Cloud kosong atau rusak.', 'error');
+          return;
+        }
+        const pdfFile = base64ToPdfFile(res.file.pdfDataBase64, res.file.fileName || `${res.file.title}.pdf`);
+        navigateTo('/');
+        await handleImportPdfFile(pdfFile);
+      } catch (err) {
+        addToast(err instanceof ApiError ? err.message : 'Gagal membuka file dari Cloud.', 'error');
+      }
+    },
+    [navigateTo, handleImportPdfFile, addToast]
+  );
+
+  const handleEditSharedFile = useCallback(
+    async (file: SharedPdfFile) => {
+      try {
+        const pdfFile = base64ToPdfFile(file.pdfDataBase64, file.fileName || `${file.title}.pdf`);
+        navigateTo('/');
+        await handleImportPdfFile(pdfFile);
+      } catch {
+        addToast('Gagal memuat dokumen berbagi ke Editor.', 'error');
+      }
+    },
+    [navigateTo, handleImportPdfFile, addToast]
+  );
 
   const handleApplyExtractedEdits = useCallback(
     async (edits: ExtractedTextBatchEdit) => {
@@ -2426,6 +2649,158 @@ export default function App() {
         ? 'cursor-crosshair'
         : 'cursor-default';
 
+  const sharedModalsAndToasts = (
+    <>
+      <AuthModal
+        open={authModalOpen}
+        initialTab={authInitialTab}
+        currentUser={currentUser}
+        googleOAuthConfigured={googleOAuthConfigured}
+        hasAdmin={hasAdmin}
+        adminPasscodeConfigured={adminPasscodeConfigured}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(user, msg) => {
+          setCurrentUser(user);
+          if (user.role === 'admin') setHasAdmin(true);
+          setAuthModalOpen(false);
+          addToast(msg, 'success');
+          void refreshBootstrap();
+        }}
+        onRefreshBootstrap={refreshBootstrap}
+      />
+
+      <PremiumVoucherModal
+        open={premiumModalOpen}
+        user={currentUser}
+        features={features}
+        planSettings={planSettings}
+        blockedFeatureKey={blockedFeatureKey}
+        onClose={() => {
+          setPremiumModalOpen(false);
+          setBlockedFeatureKey(null);
+        }}
+        onOpenLogin={() => {
+          setPremiumModalOpen(false);
+          handleOpenAuthModal('login');
+        }}
+        onUserUpdated={(user, msg) => {
+          setCurrentUser(user);
+          addToast(msg, 'success');
+        }}
+      />
+
+      <CloudSaveModal
+        open={cloudSaveModalOpen}
+        defaultTitle={activeDoc?.name || 'Dokumen PDF'}
+        pageCount={activeDoc?.pages.length || 1}
+        saving={cloudSaving}
+        savedFile={cloudSavedFile}
+        error={cloudSaveError}
+        onClose={() => setCloudSaveModalOpen(false)}
+        onSave={(opts) => void handleExecuteCloudSave(opts)}
+        onOpenDashboard={() => {
+          setCloudSaveModalOpen(false);
+          navigateTo('/dashboard');
+        }}
+      />
+
+      {/* Toast Stack */}
+      <div className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-12 left-3 right-3 sm:left-auto sm:right-4 z-[60] flex flex-col gap-2 pointer-events-none sm:max-w-sm">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`pointer-events-auto flex items-start gap-2 px-3.5 py-2.5 rounded-2xl shadow-lg text-xs font-medium border backdrop-blur-md ${
+              t.type === 'success'
+                ? 'bg-emerald-950/95 text-emerald-50 border-emerald-800'
+                : t.type === 'error'
+                  ? 'bg-red-950/95 text-red-50 border-red-800'
+                  : 'bg-slate-900/95 text-slate-50 border-slate-700'
+            }`}
+          >
+            {t.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            ) : (
+              <Info className="w-4 h-4 text-foxit-400 shrink-0 mt-0.5" />
+            )}
+            <span className="leading-snug flex-1">{t.message}</span>
+            <button
+              type="button"
+              onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+              className="text-slate-400 hover:text-white shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+
+  if (route.view === 'share') {
+    return (
+      <>
+        <ShareViewer
+          token={route.token}
+          onBackToEditor={() => navigateTo('/')}
+          onEditSharedFile={handleEditSharedFile}
+        />
+        {sharedModalsAndToasts}
+      </>
+    );
+  }
+
+  if (route.view === 'dashboard') {
+    return (
+      <>
+        <UserDashboard
+          user={currentUser}
+          features={features}
+          planSettings={planSettings}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onNavigateEditor={() => navigateTo('/')}
+          onNavigateAdmin={() => navigateTo('/admin')}
+          onOpenLogin={() => handleOpenAuthModal('login')}
+          onOpenPremiumModal={() => {
+            setBlockedFeatureKey(null);
+            setPremiumModalOpen(true);
+          }}
+          onOpenCloudSave={handleOpenCloudSave}
+          onOpenCloudFileInEditor={handleOpenCloudFileInEditor}
+          onUserUpdated={(u, msg) => {
+            setCurrentUser(u);
+            addToast(msg, 'success');
+          }}
+          onLogout={handleLogout}
+          onToast={addToast}
+        />
+        {sharedModalsAndToasts}
+      </>
+    );
+  }
+
+  if (route.view === 'admin') {
+    return (
+      <>
+        <AdminPanel
+          user={currentUser}
+          features={features}
+          planSettings={planSettings}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onNavigateEditor={() => navigateTo('/')}
+          onNavigateDashboard={() => navigateTo('/dashboard')}
+          onOpenAdminLogin={() => handleOpenAuthModal('admin')}
+          onFeaturesUpdated={setFeatures}
+          onPlanSettingsUpdated={setPlanSettings}
+          onLogout={handleLogout}
+          onToast={addToast}
+        />
+        {sharedModalsAndToasts}
+      </>
+    );
+  }
+
   return (
     <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
       {/* Hidden File Inputs */}
@@ -2460,6 +2835,9 @@ export default function App() {
           canUndo={undoStack.length > 0}
           canRedo={redoStack.length > 0}
           darkMode={darkMode}
+          user={currentUser}
+          hasAdmin={hasAdmin}
+          adminPasscodeConfigured={adminPasscodeConfigured}
           onToggleLeftSidebar={() => {
             setLeftSidebarOpen((o) => !o);
             if (window.innerWidth < 1024) setRightSidebarOpen(false);
@@ -2490,6 +2868,15 @@ export default function App() {
           onCloseDoc={handleCloseDoc}
           onCreateNewDoc={handleCreateNewDoc}
           onExportPdf={() => setExportModalOpen(true)}
+          onOpenCloudSave={handleOpenCloudSave}
+          onOpenPremium={() => {
+            setBlockedFeatureKey(null);
+            setPremiumModalOpen(true);
+          }}
+          onOpenLogin={handleOpenAuthModal}
+          onOpenDashboard={() => navigateTo('/dashboard')}
+          onOpenAdmin={() => navigateTo('/admin')}
+          onLogout={() => void handleLogout()}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
         />
 
@@ -2579,6 +2966,7 @@ export default function App() {
           saveStatusText={saveStatusText}
           onSwitchRibbon={setActiveRibbon}
           onSetTool={(tool) => {
+            if ((tool === 'redact' || tool === 'crop') && !checkFeatureAccess('redact_crop')) return;
             setActiveTool(tool);
             setFloatingToolbarVisible(false);
             if (tool === 'crop') {
@@ -2600,9 +2988,15 @@ export default function App() {
           onOpenExportModal={() => setExportModalOpen(true)}
           onToggleCompareMode={handleToggleCompareMode}
           onToggleGlobalFontLock={handleToggleGlobalFontLock}
-          onOpenSignature={() => setSigModalOpen(true)}
+          onOpenSignature={() => {
+            if (!checkFeatureAccess('signature')) return;
+            setSigModalOpen(true);
+          }}
           onScanQrCodes={handleScanQrCodes}
-          onOpenQrGenerator={() => setQrModalOpen(true)}
+          onOpenQrGenerator={() => {
+            if (!checkFeatureAccess('qr_tools')) return;
+            setQrModalOpen(true);
+          }}
           onToggleQrOverlays={() => setShowQrOverlays((v) => !v)}
           onToggleFind={() => {
             setFindOpen((prev) => {
@@ -2615,14 +3009,26 @@ export default function App() {
           onClearCanvas={handleClearCanvas}
           onAddPage={handleAddPage}
           onDuplicatePage={handleDuplicatePage}
-          onOpenMergeModal={() => setMergeModalOpen(true)}
-          onOpenSplitModal={() => setSplitModalOpen(true)}
+          onOpenMergeModal={() => {
+            if (!checkFeatureAccess('merge_split')) return;
+            setMergeModalOpen(true);
+          }}
+          onOpenSplitModal={() => {
+            if (!checkFeatureAccess('merge_split')) return;
+            setSplitModalOpen(true);
+          }}
           onRotatePage={handleRotatePage}
           onMovePage={(dir) => handleMovePageByIndex(currentPage - 1, dir)}
           onOpenHeaderFooter={() => setHeaderFooterModalOpen(true)}
           onDeletePage={handleDeletePage}
-          onOpenWatermark={() => setWatermarkModalOpen(true)}
-          onOpenSecurityModal={() => setSecurityModalOpen(true)}
+          onOpenWatermark={() => {
+            if (!checkFeatureAccess('watermark')) return;
+            setWatermarkModalOpen(true);
+          }}
+          onOpenSecurityModal={() => {
+            if (!checkFeatureAccess('security_encrypt')) return;
+            setSecurityModalOpen(true);
+          }}
           onFitWidth={handleFitWidth}
           onFitPage={handleFitPage}
           onSetZoom={(z) => setZoom(Math.max(30, Math.min(350, z)))}
@@ -3085,35 +3491,7 @@ export default function App() {
 
       <ProgressModal progress={progress} />
 
-      {/* Toast Stack */}
-      <div className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-12 left-3 right-3 sm:left-auto sm:right-4 z-50 flex flex-col gap-2 pointer-events-none sm:max-w-sm">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={`pointer-events-auto flex items-start gap-2 px-3.5 py-2.5 rounded-2xl shadow-lg text-xs font-medium border backdrop-blur-md ${
-              t.type === 'success'
-                ? 'bg-emerald-950/95 text-emerald-50 border-emerald-800'
-                : t.type === 'error'
-                  ? 'bg-red-950/95 text-red-50 border-red-800'
-                  : 'bg-slate-900/95 text-slate-50 border-slate-700'
-            }`}
-          >
-            {t.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            ) : (
-              <Info className="w-4 h-4 text-foxit-400 shrink-0 mt-0.5" />
-            )}
-            <span className="leading-snug flex-1">{t.message}</span>
-            <button
-              type="button"
-              onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-              className="text-slate-400 hover:text-white shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ))}
-      </div>
+      {sharedModalsAndToasts}
     </div>
   );
 }

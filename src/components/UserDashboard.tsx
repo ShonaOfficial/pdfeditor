@@ -1,0 +1,924 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  CloudUpload,
+  Copy,
+  Crown,
+  Download,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Globe,
+  Loader2,
+  Lock,
+  LogOut,
+  Moon,
+  RefreshCw,
+  Search,
+  Shield,
+  Sun,
+  Ticket,
+  Trash2,
+} from 'lucide-react';
+import type {
+  AppUser,
+  CloudPdfFile,
+  FeatureFlag,
+  PlanSettings,
+  VoucherPreview,
+  VoucherRedemption,
+} from '../types/account';
+import { apiClient, ApiError, formatBytes, formatDateId, formatIdr } from '../utils/apiClient';
+
+type DashboardTab = 'files' | 'plan' | 'vouchers';
+
+interface UserDashboardProps {
+  user: AppUser | null;
+  features: FeatureFlag[];
+  planSettings: PlanSettings;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  onNavigateEditor: () => void;
+  onNavigateAdmin: () => void;
+  onOpenLogin: () => void;
+  onOpenPremiumModal: () => void;
+  onOpenCloudSave: () => void;
+  onOpenCloudFileInEditor: (file: CloudPdfFile) => Promise<void>;
+  onUserUpdated: (user: AppUser, message: string) => void;
+  onLogout: () => Promise<void>;
+  onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+export const UserDashboard: React.FC<UserDashboardProps> = ({
+  user,
+  features,
+  planSettings,
+  darkMode,
+  onToggleDarkMode,
+  onNavigateEditor,
+  onNavigateAdmin,
+  onOpenLogin,
+  onOpenPremiumModal,
+  onOpenCloudSave,
+  onOpenCloudFileInEditor,
+  onUserUpdated,
+  onLogout,
+  onToast,
+}) => {
+  const [activeTab, setActiveTab] = useState<DashboardTab>('files');
+  const [files, setFiles] = useState<CloudPdfFile[]>([]);
+  const [redemptions, setRedemptions] = useState<VoucherRedemption[]>([]);
+  const [loadingFiles, setLoadingFiles] = useState(false);
+  const [loadingRedemptions, setLoadingRedemptions] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'private'>('all');
+  const [busyFileId, setBusyFileId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Voucher redeem form inside dashboard
+  const [voucherCode, setVoucherCode] = useState('');
+  const [voucherPreview, setVoucherPreview] = useState<VoucherPreview | null>(null);
+  const [voucherBusy, setVoucherBusy] = useState(false);
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+
+  const loadFiles = useCallback(async () => {
+    if (!user) return;
+    setLoadingFiles(true);
+    setError(null);
+    try {
+      const res = await apiClient.listMyFiles();
+      setFiles(res.files || []);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Gagal memuat daftar dokumen Cloud.');
+    } finally {
+      setLoadingFiles(false);
+    }
+  }, [user]);
+
+  const loadRedemptions = useCallback(async () => {
+    if (!user) return;
+    setLoadingRedemptions(true);
+    try {
+      const res = await apiClient.getMyRedemptions();
+      setRedemptions(res.redemptions || []);
+    } catch {
+      // Keep quiet if unavailable
+    } finally {
+      setLoadingRedemptions(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) {
+      void loadFiles();
+      void loadRedemptions();
+    } else {
+      setFiles([]);
+      setRedemptions([]);
+    }
+  }, [user, loadFiles, loadRedemptions]);
+
+  const isPremium = user?.plan === 'premium' || user?.role === 'admin';
+  const maxFiles = isPremium ? planSettings.premiumMaxFiles : planSettings.freeMaxFiles;
+  const maxFileMb = isPremium ? planSettings.premiumMaxFileMb : planSettings.freeMaxFileMb;
+
+  const filteredFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return files.filter((f) => {
+      if (visibilityFilter === 'public' && !f.isPublic) return false;
+      if (visibilityFilter === 'private' && f.isPublic) return false;
+      if (!q) return true;
+      return f.title.toLowerCase().includes(q) || f.fileName.toLowerCase().includes(q);
+    });
+  }, [files, searchQuery, visibilityFilter]);
+
+  const totalViews = useMemo(() => files.reduce((s, f) => s + f.shareViews, 0), [files]);
+  const sharedCount = useMemo(() => files.filter((f) => f.isPublic).length, [files]);
+
+  const handleTogglePublic = async (file: CloudPdfFile) => {
+    setBusyFileId(file.id);
+    try {
+      const res = await apiClient.updateCloudFile(file.id, { isPublic: !file.isPublic });
+      setFiles((prev) => prev.map((x) => (x.id === file.id ? res.file : x)));
+      onToast(
+        res.file.isPublic ? 'Tautan berbagi publik diaktifkan.' : 'Dokumen diubah menjadi privat.',
+        'success'
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.requiresPremium) {
+        onOpenPremiumModal();
+      }
+      onToast(err instanceof ApiError ? err.message : 'Gagal memperbarui status berbagi.', 'error');
+    } finally {
+      setBusyFileId(null);
+    }
+  };
+
+  const handleToggleDownload = async (file: CloudPdfFile) => {
+    setBusyFileId(file.id);
+    try {
+      const res = await apiClient.updateCloudFile(file.id, { allowDownload: !file.allowDownload });
+      setFiles((prev) => prev.map((x) => (x.id === file.id ? res.file : x)));
+      onToast(
+        res.file.allowDownload ? 'Izin unduh publik diaktifkan.' : 'Izin unduh publik dinonaktifkan.',
+        'info'
+      );
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal mengubah izin unduh.', 'error');
+    } finally {
+      setBusyFileId(null);
+    }
+  };
+
+  const handleCopyShareLink = async (file: CloudPdfFile) => {
+    const url = `${window.location.origin}/share/${file.shareToken}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      onToast('Tautan berbagi berhasil disalin ke clipboard.', 'success');
+    } catch {
+      onToast(url, 'info');
+    }
+  };
+
+  const handleDeleteFile = async (fileId: string) => {
+    setBusyFileId(fileId);
+    try {
+      await apiClient.deleteCloudFile(fileId);
+      setFiles((prev) => prev.filter((x) => x.id !== fileId));
+      setConfirmDeleteId(null);
+      onToast('Dokumen dihapus dari Cloud.', 'success');
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menghapus dokumen.', 'error');
+    } finally {
+      setBusyFileId(null);
+    }
+  };
+
+  const handleOpenInEditor = async (file: CloudPdfFile) => {
+    setBusyFileId(file.id);
+    try {
+      await onOpenCloudFileInEditor(file);
+    } finally {
+      setBusyFileId(null);
+    }
+  };
+
+  const handlePreviewVoucher = async () => {
+    const code = voucherCode.trim().toUpperCase();
+    if (!code) {
+      setVoucherError('Masukkan kode voucher terlebih dahulu.');
+      return;
+    }
+    setVoucherBusy(true);
+    setVoucherError(null);
+    try {
+      const res = await apiClient.previewVoucher(code);
+      setVoucherCode(code);
+      setVoucherPreview(res);
+    } catch (err) {
+      setVoucherPreview(null);
+      setVoucherError(err instanceof ApiError ? err.message : 'Kode voucher tidak valid.');
+    } finally {
+      setVoucherBusy(false);
+    }
+  };
+
+  const handleRedeemVoucher = async () => {
+    const code = voucherCode.trim().toUpperCase();
+    if (!code) {
+      setVoucherError('Masukkan kode voucher terlebih dahulu.');
+      return;
+    }
+    setVoucherBusy(true);
+    setVoucherError(null);
+    try {
+      const res = await apiClient.redeemVoucher(code);
+      setVoucherCode('');
+      setVoucherPreview(null);
+      onUserUpdated(res.user, res.message);
+      void loadRedemptions();
+    } catch (err) {
+      setVoucherError(err instanceof ApiError ? err.message : 'Gagal menukarkan voucher.');
+    } finally {
+      setVoucherBusy(false);
+    }
+  };
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+        <header className="h-14 px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={onNavigateEditor}
+            className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4 text-slate-500" />
+            <span>PDF Studio Pro</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenLogin}
+            className="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            Masuk / Daftar
+          </button>
+        </header>
+        <main className="flex-1 flex items-center justify-center p-6">
+          <div className="w-full max-w-md p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-foxit-500/12 text-foxit-600 dark:text-foxit-400 flex items-center justify-center mx-auto">
+              <FileText className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-lg font-bold">Dashboard Akun &amp; Cloud PDF</h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Masuk dengan email atau akun Google untuk menyimpan dokumen PDF ke Cloud, membagikan tautan, dan mengaktifkan paket Premium atau voucher.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="px-5 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold"
+              >
+                Masuk Sekarang
+              </button>
+              <button
+                type="button"
+                onClick={onNavigateEditor}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Kembali ke Editor
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const navItems: Array<{ id: DashboardTab; label: string; icon: React.ReactNode }> = [
+    { id: 'files', label: 'Dokumen Cloud', icon: <FolderOpen className="w-4 h-4" /> },
+    { id: 'plan', label: 'Paket & Fitur', icon: <Crown className="w-4 h-4" /> },
+    { id: 'vouchers', label: 'Voucher & Riwayat', icon: <Ticket className="w-4 h-4" /> },
+  ];
+
+  const activeTabLabel = navItems.find((n) => n.id === activeTab)?.label || 'Dashboard';
+
+  return (
+    <div className="h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden">
+      {/* Left Sidebar Navigation */}
+      <aside className="hidden md:flex w-64 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
+          <div className="w-8 h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
+            <FileText className="w-4 h-4" />
+          </div>
+          <span className="font-extrabold text-sm tracking-tight whitespace-nowrap">PDF Studio Pro</span>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {navItems.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-foxit-50 dark:bg-foxit-500/15 text-foxit-700 dark:text-foxit-300'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+
+          <div className="my-3 border-t border-slate-200 dark:border-slate-800" />
+
+          <button
+            type="button"
+            onClick={onNavigateEditor}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Kembali ke Editor PDF</span>
+          </button>
+
+          {user.role === 'admin' && (
+            <button
+              type="button"
+              onClick={onNavigateAdmin}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+            >
+              <Shield className="w-4 h-4 text-foxit-500" />
+              <span>Buka Panel Admin</span>
+            </button>
+          )}
+        </nav>
+
+        {/* Account Footer */}
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{user.name}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user.email}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              Paket {isPremium ? 'Premium' : 'Free'} · {user.role === 'admin' ? 'Admin' : 'Pengguna'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onLogout()}
+            className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Keluar</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Top Bar */}
+        <header className="h-14 px-4 sm:px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 text-xs sm:text-sm">
+            <button
+              type="button"
+              onClick={onNavigateEditor}
+              className="md:hidden p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+              title="Kembali ke Editor"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <span className="text-slate-400 hidden sm:inline">Dashboard</span>
+            <span className="text-slate-400 hidden sm:inline">/</span>
+            <h1 className="font-bold text-slate-900 dark:text-white truncate">{activeTabLabel}</h1>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenCloudSave}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <CloudUpload className="w-3.5 h-3.5" />
+              <span>Simpan PDF Aktif</span>
+            </button>
+            {user.role === 'admin' && (
+              <button
+                type="button"
+                onClick={onNavigateAdmin}
+                className="md:hidden px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
+              >
+                Admin
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleDarkMode}
+              aria-label="Ubah tema"
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Tab Strip */}
+        <div className="md:hidden px-4 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                activeTab === item.id
+                  ? 'bg-foxit-500 text-white'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Body */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6">
+          {/* KPI Summary Strip */}
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Dokumen Cloud</p>
+              <p className="text-2xl font-bold font-mono tabular-nums mt-1 text-slate-900 dark:text-white">
+                {files.length} <span className="text-sm font-normal text-slate-400">/ {maxFiles}</span>
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                Maks. {maxFileMb} MB per file
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Status Paket</p>
+              <p className="text-2xl font-bold mt-1 text-slate-900 dark:text-white">
+                {isPremium ? 'Premium' : 'Free'}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                {isPremium
+                  ? user.planExpiresAt
+                    ? `Aktif s/d ${formatDateId(user.planExpiresAt)}`
+                    : 'Akses penuh aktif'
+                  : 'Upgrade atau tukar kode voucher'}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Tautan Publik</p>
+              <p className="text-2xl font-bold font-mono tabular-nums mt-1 text-slate-900 dark:text-white">
+                {sharedCount}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                Dari {files.length} dokumen tersimpan
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Total Tayangan Share</p>
+              <p className="text-2xl font-bold font-mono tabular-nums mt-1 text-slate-900 dark:text-white">
+                {totalViews}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                Kunjungan halaman /share
+              </p>
+            </div>
+          </section>
+
+          {/* TAB 1: CLOUD FILES */}
+          {activeTab === 'files' && (
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari judul atau nama file PDF..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-foxit-500/40"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                    {(['all', 'public', 'private'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setVisibilityFilter(f)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          visibilityFilter === f
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {f === 'all' ? 'Semua' : f === 'public' ? 'Publik' : 'Privat'}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadFiles()}
+                    title="Muat ulang"
+                    className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${loadingFiles ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              {error && (
+                <div className="m-4 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 flex items-center gap-2 text-xs text-red-700 dark:text-red-300">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {loadingFiles && files.length === 0 ? (
+                <div className="p-6 space-y-3">
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className="h-12 rounded-xl bg-slate-100 dark:bg-slate-800/70 animate-pulse" />
+                  ))}
+                </div>
+              ) : filteredFiles.length === 0 ? (
+                <div className="p-12 text-center space-y-3">
+                  <FileText className="w-8 h-8 text-slate-400 mx-auto" />
+                  <div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      {files.length === 0 ? 'Belum ada dokumen PDF di Cloud' : 'Tidak ada dokumen yang cocok'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Simpan hasil edit PDF Anda ke Cloud agar mudah diakses dari perangkat mana saja dan dibagikan lewat tautan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenCloudSave}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    <span>Simpan Dokumen Aktif</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/40">
+                        <th className="py-3 px-4">Dokumen</th>
+                        <th className="py-3 px-3 text-right">Halaman</th>
+                        <th className="py-3 px-3 text-right">Ukuran</th>
+                        <th className="py-3 px-3">Visibilitas</th>
+                        <th className="py-3 px-3 text-right">Dilihat</th>
+                        <th className="py-3 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                      {filteredFiles.map((file) => {
+                        const busy = busyFileId === file.id;
+                        return (
+                          <tr
+                            key={file.id}
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                          >
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3 min-w-0">
+                                {file.thumbnailDataUrl ? (
+                                  <img
+                                    src={file.thumbnailDataUrl}
+                                    alt={file.title}
+                                    referrerPolicy="no-referrer"
+                                    className="w-9 h-11 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0 bg-white"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-11 rounded bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+                                    <FileText className="w-4 h-4" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-900 dark:text-white truncate max-w-[240px]">
+                                    {file.title}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
+                                    {file.fileName} · Diperbarui {formatDateId(file.updatedAt)}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {file.pageCount}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                              {formatBytes(file.sizeBytes)}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <div className="flex items-center gap-2 text-xs">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleTogglePublic(file)}
+                                  className={`font-semibold hover:underline flex items-center gap-1 ${
+                                    file.isPublic
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {file.isPublic ? <Globe className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                                  <span>{file.isPublic ? 'Publik' : 'Privat'}</span>
+                                </button>
+                                {file.isPublic && (
+                                  <>
+                                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleToggleDownload(file)}
+                                      className="text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:underline"
+                                    >
+                                      {file.allowDownload ? 'Unduh: Ya' : 'Unduh: Tidak'}
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {file.shareViews}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleOpenInEditor(file)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-foxit-50 dark:bg-foxit-500/15 text-foxit-700 dark:text-foxit-300 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 font-semibold transition-colors disabled:opacity-50"
+                                >
+                                  {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Edit'}
+                                </button>
+                                {file.isPublic && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleCopyShareLink(file)}
+                                      title="Salin tautan berbagi"
+                                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <a
+                                      href={`/share/${file.shareToken}`}
+                                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                      title="Buka halaman berbagi"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5" />
+                                    </a>
+                                    <a
+                                      href={`/api/share/${file.shareToken}/download`}
+                                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                      title="Unduh PDF"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </a>
+                                  </>
+                                )}
+                                {confirmDeleteId === file.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteFile(file.id)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-semibold"
+                                  >
+                                    Hapus?
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setConfirmDeleteId(file.id)}
+                                    title="Hapus dokumen"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 2: PLAN & FEATURES */}
+          {activeTab === 'plan' && (
+            <section className="space-y-4">
+              <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    Paket Anda: {isPremium ? 'Premium' : 'Free'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    Kuota {maxFiles} file Cloud · Maksimal {maxFileMb} MB/file
+                    {isPremium && user.planExpiresAt ? ` · Aktif hingga ${formatDateId(user.planExpiresAt)}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenPremiumModal}
+                  className="px-4 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Crown className="w-4 h-4" />
+                  <span>{isPremium ? 'Perpanjang / Tukar Voucher' : 'Upgrade ke Premium'}</span>
+                </button>
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Matriks Fitur Free &amp; Premium</h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    Bulanan {formatIdr(planSettings.monthlyPriceIdr)} · Tahunan {formatIdr(planSettings.yearlyPriceIdr)}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/40">
+                        <th className="py-3 px-4">Fitur</th>
+                        <th className="py-3 px-3">Kategori</th>
+                        <th className="py-3 px-3">Paket</th>
+                        <th className="py-3 px-4 text-right">Akses Anda</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {features.map((f) => {
+                        const unlocked = f.enabled && (f.tier === 'free' || isPremium);
+                        return (
+                          <tr key={f.featureKey}>
+                            <td className="py-3 px-4">
+                              <p className="font-semibold text-slate-900 dark:text-white">{f.label}</p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">{f.description}</p>
+                            </td>
+                            <td className="py-3 px-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">{f.category}</td>
+                            <td className="py-3 px-3 font-semibold whitespace-nowrap">
+                              <span className={f.tier === 'premium' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                                {f.tier === 'premium' ? 'Premium' : 'Free'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              {!f.enabled ? (
+                                <span className="text-slate-400">Nonaktif</span>
+                              ) : unlocked ? (
+                                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  <Check className="w-3.5 h-3.5" />
+                                  Terbuka
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={onOpenPremiumModal}
+                                  className="inline-flex items-center gap-1 text-foxit-600 dark:text-foxit-400 font-semibold hover:underline"
+                                >
+                                  <Lock className="w-3.5 h-3.5" />
+                                  Buka Premium
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* TAB 3: VOUCHERS & REDEMPTIONS */}
+          {activeTab === 'vouchers' && (
+            <section className="space-y-5">
+              <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">Tukar Kode Voucher</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Masukkan kode voucher untuk mengaktifkan paket Premium atau mendapatkan potongan harga otomatis.
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={voucherCode}
+                    onChange={(e) => {
+                      setVoucherCode(e.target.value.toUpperCase());
+                      setVoucherPreview(null);
+                      setVoucherError(null);
+                    }}
+                    placeholder="Contoh: GRATISPRO, DISKON50, HEMAT20K"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-foxit-500/40"
+                  />
+                  <button
+                    type="button"
+                    disabled={voucherBusy}
+                    onClick={() => void handlePreviewVoucher()}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    Cek Kode
+                  </button>
+                  <button
+                    type="button"
+                    disabled={voucherBusy}
+                    onClick={() => void handleRedeemVoucher()}
+                    className="px-4 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold whitespace-nowrap flex items-center justify-center gap-1.5"
+                  >
+                    {voucherBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Tukar Voucher</span>
+                  </button>
+                </div>
+
+                {voucherPreview && (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold text-emerald-900 dark:text-emerald-200">
+                          {voucherPreview.voucher.code} · {voucherPreview.benefitLabel}
+                        </p>
+                        <p className="text-emerald-800/80 dark:text-emerald-300/80">
+                          {voucherPreview.voucher.description}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                      {voucherPreview.finalPriceIdr === 0 ? 'GRATIS' : formatIdr(voucherPreview.finalPriceIdr)}
+                    </span>
+                  </div>
+                )}
+
+                {voucherError && (
+                  <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{voucherError}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Riwayat Penukaran Voucher</h3>
+                </div>
+                {loadingRedemptions ? (
+                  <div className="p-5 space-y-2">
+                    <div className="h-10 rounded-lg bg-slate-100 dark:bg-slate-800 animate-pulse" />
+                  </div>
+                ) : redemptions.length === 0 ? (
+                  <p className="p-6 text-xs text-slate-500 dark:text-slate-400">
+                    Anda belum pernah menukarkan kode voucher.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/40">
+                          <th className="py-3 px-4">Kode</th>
+                          <th className="py-3 px-3">Manfaat</th>
+                          <th className="py-3 px-4 text-right">Tanggal</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {redemptions.map((r) => (
+                          <tr key={r.id}>
+                            <td className="py-3 px-4 font-mono font-bold text-slate-900 dark:text-white">{r.voucherCode}</td>
+                            <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{r.appliedBenefit}</td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                              {formatDateId(r.redeemedAt)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};
