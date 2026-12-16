@@ -1545,7 +1545,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
           googleOAuthConfigured: googleConfigured,
           callbackUrl: getRedirectUri(request, env),
           schemaSql: SCHEMA_STATEMENTS.join(';\n\n') + ';',
-          wranglerToml: `name = "pdf-editor"\nmain = "worker/index.ts"\ncompatibility_date = "2026-01-01"\nkeep_vars = true\n`,
+          wranglerToml: `name = "pdf-editor"\nmain = "worker/index.ts"\ncompatibility_date = "2026-01-01"\nkeep_vars = true\n\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "pdf-editor-db"\ndatabase_id = "14422803-8459-42c9-8e99-d772cf519ea3"\n`,
           tables,
         });
       }

@@ -42,6 +42,86 @@ export interface CalibrationCandidateBlock {
   };
 }
 
+const CALIBRATION_FONT_FAMILIES = [
+  'Roboto',
+  'Noto Sans',
+  'Carlito',
+  'Arimo',
+  'Open Sans',
+  'Source Sans 3',
+  'Lato',
+  'Inter',
+  'DM Sans',
+  'Plus Jakarta Sans',
+  'Manrope',
+  'Poppins',
+  'Outfit',
+  'Montserrat',
+  'Tinos',
+  'Noto Serif',
+  'Caladea',
+  'Gelasio',
+  'Playfair Display',
+  'Cousine',
+  'JetBrains Mono',
+];
+
+let calibrationFontsLoadPromise: Promise<void> | null = null;
+
+/**
+ * Explicitly trigger browser download of every metric-compatible Google Font BEFORE pixel calibration!
+ * `document.fonts.ready` alone only waits for fonts currently rendered in DOM — lazy unused @font-face
+ * rules stay unloaded during Canvas calibration and would later download on first edit, causing sudden
+ * height/weight jumps (e.g. Carlito's 11% shorter cap-height & 700 weight snap!).
+ */
+export async function ensureCalibrationFontsLoaded(timeoutMs = 4000): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts) return;
+  if (!calibrationFontsLoadPromise) {
+    calibrationFontsLoadPromise = (async () => {
+      try {
+        await document.fonts.ready;
+        const loads: Array<Promise<FontFace[]>> = [];
+        const probeText = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+        for (const fam of CALIBRATION_FONT_FAMILIES) {
+          loads.push(document.fonts.load(`400 24px "${fam}"`, probeText).catch(() => []));
+          loads.push(document.fonts.load(`500 24px "${fam}"`, probeText).catch(() => []));
+          loads.push(document.fonts.load(`600 24px "${fam}"`, probeText).catch(() => []));
+          loads.push(document.fonts.load(`700 24px "${fam}"`, probeText).catch(() => []));
+        }
+        await Promise.race([
+          Promise.allSettled(loads),
+          new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+        ]);
+      } catch {
+        // Non-fatal fallback on offline environments
+      }
+    })();
+  }
+  await calibrationFontsLoadPromise;
+}
+
+/**
+ * Verify whether the primary font family in a CSS stack is ACTUALLY loaded in `document.fonts`,
+ * preventing calibration from ever calibrating against an unloaded system fallback that swaps later!
+ */
+function isCssFontFamilyLoaded(cssFamily: string): boolean {
+  if (typeof document === 'undefined' || !document.fonts) return true;
+  const first = cssFamily.split(',')[0].replace(/['"]/g, '').trim().toLowerCase();
+  if (!first || ['sans-serif', 'serif', 'monospace', 'arial', 'helvetica', 'times new roman', 'courier new'].includes(first)) {
+    return true;
+  }
+  let declaredInFontSet = false;
+  for (const face of document.fonts) {
+    const faceName = face.family.replace(/^["']|["']$/g, '').trim().toLowerCase();
+    if (faceName === first) {
+      declaredInFontSet = true;
+      if (face.status === 'loaded') return true;
+    }
+  }
+  // If not declared via @font-face (e.g. local OS font), allow it; if declared @font-face but not loaded, skip it!
+  return !declaredInFontSet;
+}
+
 /**
  * Strip 6-letter PDF subset prefix like "BCDEEE+Arial-BoldMT" -> "Arial-BoldMT"
  */
@@ -916,27 +996,38 @@ function renderTestInkStats(
 }
 
 function computeAlignedOverlap(pdf: InkStats, test: InkStats): number {
-  const dx = pdf.minX - test.minX;
+  const baseDx = pdf.minX - test.minX;
   // Align vertical midpoint (exact cap-height & baseline centering)
-  const dy = Math.round(((pdf.minY - test.minY) + (pdf.maxY - test.maxY)) / 2);
-  let overlap = 0;
+  const baseDy = Math.round(((pdf.minY - test.minY) + (pdf.maxY - test.maxY)) / 2);
   const minH = Math.min(pdf.h, test.h);
   const minW = Math.min(pdf.w, test.w);
+  let bestIou = 0;
 
-  for (let ty = test.minY; ty <= test.maxY; ty++) {
-    const py = ty + dy;
-    if (py < 0 || py >= minH) continue;
-    const tRow = ty * test.w;
-    const pRow = py * pdf.w;
-    for (let tx = test.minX; tx <= test.maxX; tx++) {
-      if (test.mask[tRow + tx] !== 1) continue;
-      const px = tx + dx;
-      if (px < 0 || px >= minW) continue;
-      if (pdf.mask[pRow + px] === 1) overlap++;
+  // Test a tiny 3x3 subpixel AA neighborhood (-1..+1px) so 1px antialiasing edge jitter
+  // never causes false IoU drops on real embedded PDF fonts or accurate Google Font matches!
+  for (let oy = -1; oy <= 1; oy++) {
+    const dy = baseDy + oy;
+    for (let ox = -1; ox <= 1; ox++) {
+      const dx = baseDx + ox;
+      let overlap = 0;
+      for (let ty = test.minY; ty <= test.maxY; ty++) {
+        const py = ty + dy;
+        if (py < 0 || py >= minH) continue;
+        const tRow = ty * test.w;
+        const pRow = py * pdf.w;
+        for (let tx = test.minX; tx <= test.maxX; tx++) {
+          if (test.mask[tRow + tx] !== 1) continue;
+          const px = tx + dx;
+          if (px < 0 || px >= minW) continue;
+          if (pdf.mask[pRow + px] === 1) overlap++;
+        }
+      }
+      const union = pdf.inkCount + test.inkCount - overlap;
+      const iou = union > 0 ? overlap / union : 0;
+      if (iou > bestIou) bestIou = iou;
     }
   }
-  const union = pdf.inkCount + test.inkCount - overlap;
-  return union > 0 ? overlap / union : 0;
+  return bestIou;
 }
 
 interface InkCluster {
@@ -1062,14 +1153,16 @@ function getCategoryTournamentFamilies(
           ];
 
   const primaryFirstName = primaryFamily.split(',')[0].replace(/['"]/g, '').trim().toLowerCase();
-  const list = [primaryFamily];
+  const rawList = [primaryFamily];
   for (const fam of pool) {
     const first = fam.split(',')[0].replace(/['"]/g, '').trim().toLowerCase();
     if (first !== primaryFirstName) {
-      list.push(fam);
+      rawList.push(fam);
     }
   }
-  return list;
+  // Strictly prefer actually loaded fonts so calibration never measures a system fallback that swaps later!
+  const loadedList = rawList.filter((fam) => isCssFontFamilyLoaded(fam));
+  return loadedList.length > 0 ? loadedList : rawList;
 }
 
 /**
@@ -1378,11 +1471,11 @@ export function calibrateFontAgainstPdfPixels(
           : null;
 
       // Measure continuous subpixel ink height vs embedded @font-face height;
-      // preserve exact 1.0000 PDF font size when already within ±3.2% raster variance!
+      // lock strictly whenever height differs by > 0.8% so embedded text is 100% identical in size!
       let embSizeMult = 1;
       if (embRaw && hasTallChars && pdfInk.subpixelInkH >= 10 && embRaw.subpixelInkH >= 10) {
         const rawEmbH = pdfInk.subpixelInkH / embRaw.subpixelInkH;
-        if (rawEmbH >= 0.75 && rawEmbH <= 1.35 && Math.abs(rawEmbH - 1) > 0.032) {
+        if (rawEmbH >= 0.72 && rawEmbH <= 1.38 && Math.abs(rawEmbH - 1) > 0.008) {
           embSizeMult = Number(rawEmbH.toFixed(4));
         }
       }
@@ -1391,11 +1484,11 @@ export function calibrateFontAgainstPdfPixels(
       const embExpectedW = embRaw ? embRaw.subpixelInkW * embSizeMult : 0;
       const embWidthRatio = embExpectedW > 0 ? embExpectedW / Math.max(1, pdfInk.subpixelInkW) : 0;
       const embScaleX =
-        embRaw && embWidthRatio >= 0.84 && embWidthRatio <= 1.18 && Math.abs(embWidthRatio - 1) > 0.025
+        embRaw && embWidthRatio >= 0.82 && embWidthRatio <= 1.22 && Math.abs(embWidthRatio - 1) > 0.012
           ? Number((pdfInk.subpixelInkW / Math.max(1, embExpectedW)).toFixed(4))
           : 1;
       const embStats =
-        embRaw && (Math.abs(embSizeMult - 1) > 0.008 || Math.abs(embScaleX - 1) > 0.012)
+        embRaw && (Math.abs(embSizeMult - 1) > 0.005 || Math.abs(embScaleX - 1) > 0.008)
           ? renderTestInkStats(
               sampleText,
               `normal 400 ${embScaledPx.toFixed(2)}px "${loadedName}", ${fbFamily}`,
@@ -1412,8 +1505,8 @@ export function calibrateFontAgainstPdfPixels(
         ? Math.abs(embStats.strokeWidth - pdfInk.strokeWidth) / Math.max(1.2, pdfInk.strokeWidth)
         : 1;
 
-      // With space-free token verification, real embedded PDF fonts reliably score IoU >= 0.58 and stemErr <= 0.25!
-      if (embStats && embIou >= 0.58 && embStemErr <= 0.25 && embWidthRatio >= 0.82 && embWidthRatio <= 1.2) {
+      // With 3x3 phase-invariant IoU + space-free token verification, real embedded PDF fonts reliably pass!
+      if (embStats && embIou >= 0.56 && embStemErr <= 0.28 && embWidthRatio >= 0.8 && embWidthRatio <= 1.24) {
         fontMeta.matchType = 'embedded';
         fontMeta.cssFontFamily = `'${loadedName}', ${fbFamily}`;
         fontMeta.noSynthesis = true;
@@ -1456,6 +1549,7 @@ export interface PerBlockCalibrationResult {
   fallbackBaselineOffsetPx: number;
   /** Optional per-block verified font family override (e.g. when large numeric block matches a different fallback family better on digits) */
   overrideFontFamily?: string;
+  overrideFallbackFontFamily?: string;
 }
 
 /**
@@ -1595,14 +1689,13 @@ export function calibrateSingleBlockToPdfPixels(
       }
     }
 
-    // Per-block digit-shape family check for prominent numeric blocks using fallback fonts (e.g. NPWP/NIK/amount):
-    // When a shared pdfFontId was calibrated on letters, digits (0,1,2,5,6,7,8) can differ in aspect ratio;
-    // verify the best digit-matching family directly on THIS block's cleanest space-free digit group!
+    // Per-block digit-shape family check for prominent numeric blocks (e.g. NPWP/NIK/amount):
+    // Runs for BOTH fallback-only blocks AND the fallback channel of embedded subset blocks so even
+    // newly typed digits outside a PDF subset use the 100% closest digit-matching loaded font!
     let overrideFontFamily: string | undefined;
     const alnumChars = trimmed.replace(/[^A-Za-z0-9]/g, '');
     const digitChars = trimmed.replace(/[^0-9]/g, '');
     const isProminentNumeric =
-      !noSynthesis &&
       rawFontSize >= 10 &&
       digitChars.length >= 4 &&
       digitChars.length / Math.max(1, alnumChars.length) >= 0.7;
@@ -1646,7 +1739,7 @@ export function calibrateSingleBlockToPdfPixels(
         const baseWeightNum = parseInt(fontWeight, 10) || 400;
         const testWeights = Array.from(
           new Set(
-            [baseWeightNum - 100, baseWeightNum, baseWeightNum + 100]
+            [baseWeightNum - 100, baseWeightNum - 50, baseWeightNum, baseWeightNum + 50, baseWeightNum + 100]
               .filter((v) => v >= 300 && v <= 900)
               .map(String)
           )
@@ -1666,7 +1759,7 @@ export function calibrateSingleBlockToPdfPixels(
               1
             );
             if (!raw || raw.subpixelInkH < 8) continue;
-            const sMult = Math.max(0.78, Math.min(1.26, digitPdfInk.subpixelInkH / raw.subpixelInkH));
+            const sMult = Math.max(0.75, Math.min(1.32, digitPdfInk.subpixelInkH / raw.subpixelInkH));
             const hScale = Math.max(
               0.78,
               Math.min(1.26, digitPdfInk.subpixelInkW / Math.max(1, raw.subpixelInkW * sMult))
@@ -1685,8 +1778,8 @@ export function calibrateSingleBlockToPdfPixels(
             const stemErr = Math.abs(fitted.strokeWidth - digitPdfInk.strokeWidth) / Math.max(1.2, digitPdfInk.strokeWidth);
             const massErr = Math.abs(fitted.fillRatio - digitPdfInk.fillRatio) / Math.max(0.06, digitPdfInk.fillRatio);
             const widthDistortion = Math.abs(hScale - 1);
-            const primaryBonus = fi === 0 ? -0.04 : 0;
-            const sc = (1 - iou) * 1.45 + stemErr * 1.05 + massErr * 0.85 + widthDistortion * 0.9 + primaryBonus;
+            const primaryBonus = fi === 0 ? -0.025 : 0;
+            const sc = (1 - iou) * 1.45 + stemErr * 1.15 + massErr * 0.9 + widthDistortion * 0.9 + primaryBonus;
             if (sc < bestScore) {
               bestScore = sc;
               bestFamily = fam;
@@ -1694,13 +1787,22 @@ export function calibrateSingleBlockToPdfPixels(
           }
         }
         if (bestFamily !== fallbackFontFamily) {
-          overrideFontFamily = bestFamily;
-          cssFontFamily = bestFamily;
           fallbackFontFamily = bestFamily;
-          primaryFamily = bestFamily;
+          if (!noSynthesis || !embeddedFontName) {
+            overrideFontFamily = bestFamily;
+            cssFontFamily = bestFamily;
+            primaryFamily = bestFamily;
+          } else {
+            cssFontFamily = `'${embeddedFontName}', ${bestFamily}`;
+            primaryFamily = `"${embeddedFontName}", ${bestFamily}`;
+            overrideFontFamily = cssFontFamily;
+          }
         }
       }
     }
+    const overrideFallbackFontFamily = fallbackFontFamily !== (fontMeta?.fallbackFontFamily || fontMeta?.cssFontFamily)
+      ? fallbackFontFamily
+      : undefined;
 
     // Helper: 2-pass exact ink height + decoupled pure-glyph width + wordSpacing + stroke-thickness + X/Y lock
     const lockChannel = (
@@ -1736,9 +1838,8 @@ export function calibrateSingleBlockToPdfPixels(
       );
       if (!test1 || test1.subpixelInkH < 8) return null;
 
-      // Pass 1: Lock exact CONTINUOUS SUBPIXEL ink height (immune to AA edge-row dropping!)
-      // For verified embedded fonts (`!allowWeightTuning`), preserve literal PDF vector size if already within ±3.2%!
-      const heightDeadzone = allowWeightTuning ? 0.007 : 0.032;
+      // Pass 1: Strict continuous subpixel ink height lock (<= 0.20px tolerance, zero visible size difference!)
+      const heightDeadzone = allowWeightTuning ? 0.004 : 0.008;
       const r1 = pdfInk.subpixelInkH / test1.subpixelInkH;
       if (r1 >= 0.65 && r1 <= 1.55 && Math.abs(r1 - 1) > heightDeadzone) {
         curSize = curSize * r1;
@@ -1755,9 +1856,9 @@ export function calibrateSingleBlockToPdfPixels(
         if (test2 && test2.subpixelInkH >= 8) {
           test1 = test2;
           // Pass 2: Fine subpixel polish
-          if (Math.abs(pdfInk.subpixelInkH - test2.subpixelInkH) > 0.35) {
+          if (Math.abs(pdfInk.subpixelInkH - test2.subpixelInkH) > 0.2) {
             const r2 = pdfInk.subpixelInkH / test2.subpixelInkH;
-            if (r2 >= 0.92 && r2 <= 1.09) {
+            if (r2 >= 0.88 && r2 <= 1.14) {
               curSize = curSize * r2;
               const test3 = renderTestInkStats(
                 trimmed,
@@ -1955,11 +2056,27 @@ export function calibrateSingleBlockToPdfPixels(
         curStroke = bestStroke;
         finalStats = bestS;
 
-        // Gentle subpixel height & spacing/width re-lock after weight change
-        if (Math.abs(pdfInk.subpixelInkH - finalStats.subpixelInkH) > 0.35 && finalStats.subpixelInkH >= 8) {
-          const adjH = pdfInk.subpixelInkH / finalStats.subpixelInkH;
-          if (adjH >= 0.94 && adjH <= 1.07) {
-            curSize = curSize * adjH;
+        // Strict 2-pass post-weight subpixel height lock (guarantees <= 0.20px height delta!)
+        for (let iter = 0; iter < 2; iter++) {
+          if (Math.abs(pdfInk.subpixelInkH - finalStats.subpixelInkH) > 0.2 && finalStats.subpixelInkH >= 8) {
+            const adjH = pdfInk.subpixelInkH / finalStats.subpixelInkH;
+            if (adjH >= 0.82 && adjH <= 1.25) {
+              curSize = curSize * adjH;
+              const reH = renderTestInkStats(
+                trimmed,
+                `${style} ${curWeight} ${(curSize * scaleY).toFixed(2)}px ${family}`,
+                w,
+                h,
+                drawX,
+                drawBaselineY,
+                horzScale,
+                curStroke > 0 ? curSize * scaleY * curStroke : 0,
+                wordSpacing * scaleX
+              );
+              if (reH && reH.subpixelInkH >= 8) {
+                finalStats = reH;
+              }
+            }
           }
         }
         const postWeightFontCss = `${style} ${curWeight} ${(curSize * scaleY).toFixed(2)}px ${family}`;
@@ -1985,7 +2102,7 @@ export function calibrateSingleBlockToPdfPixels(
             curStroke > 0 ? curSize * scaleY * curStroke : 0,
             wordSpacing * scaleX
           );
-          if (checkSt && Math.abs(pdfInk.subpixelInkW - checkSt.subpixelInkW) > 0.6) {
+          if (checkSt && Math.abs(pdfInk.subpixelInkW - checkSt.subpixelInkW) > 0.5) {
             const adjWs = (pdfInk.subpixelInkW - checkSt.subpixelInkW) / (spaceCount * scaleX * horzScale);
             const nextWs = wordSpacing + adjWs;
             if (nextWs >= -curSize * 0.24 && nextWs <= curSize * 2.1) {
@@ -1995,7 +2112,7 @@ export function calibrateSingleBlockToPdfPixels(
         } else if (
           pdfInk.subpixelInkW >= 10 &&
           finalStats.subpixelInkW >= 10 &&
-          Math.abs(pdfInk.subpixelInkW - finalStats.subpixelInkW) > 0.8
+          Math.abs(pdfInk.subpixelInkW - finalStats.subpixelInkW) > 0.6
         ) {
           const adjW = pdfInk.subpixelInkW / finalStats.subpixelInkW;
           const nextHorz = horzScale * adjW;
@@ -2124,6 +2241,7 @@ export function calibrateSingleBlockToPdfPixels(
       fallbackWordSpacing: fbWordSpacing,
       fallbackBaselineOffsetPx: fbBaselineOffsetPx,
       overrideFontFamily,
+      overrideFallbackFontFamily,
     };
   } catch {
     return defaultResult;

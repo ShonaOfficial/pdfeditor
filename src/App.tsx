@@ -1268,7 +1268,7 @@ export default function App() {
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, []);
 
-  // Mutate a single PdfTextBlock cleanly
+  // Mutate a single PdfTextBlock cleanly (with hard Lock Font invariant so locked font size & typeface NEVER drift!)
   const handleEditPdfBlock = useCallback(
     (pageIndex: number, blockId: string, patch: Partial<PdfTextBlock>) => {
       pushUndoSnapshot(false);
@@ -1281,7 +1281,25 @@ export default function App() {
               if (idx !== pageIndex) return p;
               return {
                 ...p,
-                textBlocks: p.textBlocks.map((b) => (b.id === blockId ? { ...b, ...patch } : b)),
+                textBlocks: p.textBlocks.map((b) => {
+                  if (b.id !== blockId) return b;
+                  const remainsLocked = patch.fontLocked !== undefined ? patch.fontLocked : b.fontLocked;
+                  if (remainsLocked) {
+                    return {
+                      ...b,
+                      ...patch,
+                      fontLocked: true,
+                      fontFamily: b.origFontFamily,
+                      fontSize: b.origFontSize,
+                      fontWeight: b.origFontWeight,
+                      fontStyle: b.origFontStyle,
+                      scaleX: b.origScaleX,
+                      wordSpacing: b.origWordSpacing ?? b.wordSpacing ?? 0,
+                      noSynthesis: Boolean(b.embeddedFontName),
+                    };
+                  }
+                  return { ...b, ...patch };
+                }),
               };
             }),
           };

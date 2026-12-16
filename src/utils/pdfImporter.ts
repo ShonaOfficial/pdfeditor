@@ -5,6 +5,7 @@ import {
   calibrateFontAgainstPdfPixels,
   calibrateSingleBlockToPdfPixels,
   drawPdfTextBlockToCanvas,
+  ensureCalibrationFontsLoaded,
   extractPageFontMetadata,
   measureTightInkBox,
   sampleTrueInkColor,
@@ -335,14 +336,10 @@ export async function importPdfFileToDocument(
   const importedPages: PdfPage[] = [];
   const docFontRegistry = new Map<string, DetectedFontInfo>();
 
-  // Ensure web metric-compatible fonts are ready before pixel calibration
-  if (typeof document !== 'undefined' && document.fonts) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // Non-fatal
-    }
-  }
+  // Explicitly download & verify ALL calibration Google Fonts BEFORE measuring any PDF pixels
+  // so Canvas calibration NEVER measures an unloaded system fallback that later shifts size/weight!
+  onProgress?.(7, 'Memuat font kalibrasi presisi tinggi...');
+  await ensureCalibrationFontsLoaded(4000);
 
   for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
     onProgress?.(
@@ -408,6 +405,16 @@ export async function importPdfFileToDocument(
     for (const item of textContent.items) {
       if ('str' in item && item.fontName) {
         pageFontIds.push(item.fontName);
+      }
+    }
+
+    // Wait for any freshly injected PDF.js embedded @font-face rules to finish loading
+    // BEFORE extractPageFontMetadata inspects document.fonts status!
+    if (typeof document !== 'undefined' && document.fonts) {
+      try {
+        await document.fonts.ready;
+      } catch {
+        // Non-fatal
       }
     }
 
@@ -591,7 +598,7 @@ export async function importPdfFileToDocument(
       );
 
       const finalCssFontFamily = blockLock.overrideFontFamily || cssFontFamily;
-      const finalFallbackFontFamily = blockLock.overrideFontFamily || fallbackFontFamily;
+      const finalFallbackFontFamily = blockLock.overrideFallbackFontFamily || fallbackFontFamily;
       const calibratedFontSize = blockLock.fontSize;
       const bH = Number((Math.max(grp.fontSize, calibratedFontSize) * 1.08).toFixed(2));
       const exactTopY = blockLock.domTopY;

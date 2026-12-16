@@ -6,5 +6,12 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pdf-editor-db",
+      "database_id": "14422803-8459-42c9-8e99-d772cf519ea3"
+    }
+  ]
 }
