@@ -186,6 +186,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [savingPkg, setSavingPkg] = useState(false);
   const [busyPkgId, setBusyPkgId] = useState<string | null>(null);
   const [confirmDeletePkgId, setConfirmDeletePkgId] = useState<string | null>(null);
+  const pkgFormRef = useRef<HTMLFormElement | null>(null);
+  const pkgNameInputRef = useRef<HTMLInputElement | null>(null);
 
   // Feature mutation tracking
   const [busyFeatureKey, setBusyFeatureKey] = useState<string | null>(null);
@@ -468,21 +470,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleStartEditPackage = (pkg: PlanPackage) => {
     setEditingPkgId(pkg.id);
-    setPkgName(pkg.name);
-    setPkgTagline(pkg.tagline);
+    setPkgName(pkg.name || '');
+    setPkgTagline(pkg.tagline || '');
     setPkgTier(pkg.tier);
     const parts = daysToDurationParts(pkg.durationDays > 0 ? pkg.durationDays : 30);
     setPkgDurationValue(parts.value);
     setPkgDurationUnit(parts.unit);
-    setPkgPriceIdr(pkg.priceIdr);
-    setPkgUseManualNormal(pkg.normalPriceIdr > 0);
-    setPkgNormalPriceIdr(pkg.normalPriceIdr);
-    setPkgBadgeText(pkg.badgeText);
-    setPkgPopular(pkg.isPopular);
-    setPkgSortOrder(pkg.sortOrder);
-    setPkgFeatureKeys(pkg.featureKeys);
-    setPkgBenefits(pkg.benefits);
+    setPkgPriceIdr(Number(pkg.priceIdr) || 0);
+    setPkgUseManualNormal((Number(pkg.normalPriceIdr) || 0) > 0);
+    setPkgNormalPriceIdr(Number(pkg.normalPriceIdr) || 0);
+    setPkgBadgeText(pkg.badgeText || '');
+    setPkgPopular(Boolean(pkg.isPopular));
+    setPkgSortOrder(Number(pkg.sortOrder) || 0);
+    setPkgFeatureKeys(Array.isArray(pkg.featureKeys) ? pkg.featureKeys : []);
+    setPkgBenefits(Array.isArray(pkg.benefits) ? pkg.benefits : []);
     setNewBenefitInput('');
+    onToast(`Mengedit paket "${pkg.name}" — form dibuka di atas.`, 'info');
+    requestAnimationFrame(() => {
+      pkgFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      pkgNameInputRef.current?.focus({ preventScroll: true });
+    });
   };
 
   const handleAddBenefitItem = () => {
@@ -1244,14 +1251,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="space-y-6">
               {/* Create / Edit Custom Package Form */}
               <form
+                ref={pkgFormRef}
                 onSubmit={(e) => void handleSavePackage(e)}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5"
+                className={`bg-white dark:bg-slate-900 border rounded-xl p-5 sm:p-6 space-y-5 scroll-mt-4 transition-all ${
+                  editingPkgId
+                    ? 'border-foxit-500 ring-2 ring-foxit-500/20'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-bold flex items-center gap-1.5">
                       <Crown className="w-4 h-4 text-foxit-500" />
-                      <span>{editingPkgId ? 'Edit Paket Langganan' : 'Tambah Paket Baru & Kalkulator Hemat'}</span>
+                      <span>
+                        {editingPkgId ? `Edit Paket: ${pkgName || 'Langganan'}` : 'Tambah Paket Baru & Kalkulator Hemat'}
+                      </span>
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       Penghematan otomatis dihitung dari paket berbayar paling rendah:{' '}
@@ -1290,6 +1304,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       Nama Paket
                     </label>
                     <input
+                      ref={pkgNameInputRef}
                       type="text"
                       required
                       minLength={2}
@@ -1817,10 +1832,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               type="button"
                               disabled={busy}
                               onClick={() => handleStartEditPackage(pkg)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold transition-colors ${
+                                editingPkgId === pkg.id
+                                  ? 'bg-foxit-500 text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                              }`}
                             >
                               <Pencil className="w-3 h-3" />
-                              <span>Edit</span>
+                              <span>{editingPkgId === pkg.id ? 'Sedang Diedit' : 'Edit'}</span>
                             </button>
                             <button
                               type="button"
