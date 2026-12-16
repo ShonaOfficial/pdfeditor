@@ -1,0 +1,1577 @@
+// Cloudflare Workers entry point for PDF Studio Pro
+// Supports native Cloudflare D1 binding (`env.DB`) or D1 REST API secrets,
+// plus full SPA fallback via Cloudflare Workers Static Assets (`env.ASSETS`).
+
+type SqlParam = string | number | null;
+
+interface D1PreparedStatement {
+  bind(...values: SqlParam[]): D1PreparedStatement;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[]; success: boolean; meta?: { changes?: number } }>;
+  run(): Promise<{ success: boolean; meta?: { changes?: number } }>;
+}
+
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+}
+
+interface Fetcher {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+interface WorkerEnv {
+  ASSETS?: Fetcher;
+  DB?: D1Database;
+  APP_URL?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  ADMIN_EMAIL?: string;
+  ADMIN_PASSCODE?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  CLOUDFLARE_D1_DATABASE_ID?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+}
+
+interface DbUserRow {
+  id: string;
+  google_id: string | null;
+  email: string;
+  name: string;
+  avatar_url: string | null;
+  password_hash: string | null;
+  role: 'user' | 'admin';
+  plan: 'free' | 'premium';
+  plan_expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface FeatureFlagRow {
+  feature_key: string;
+  label: string;
+  description: string;
+  category: string;
+  tier: 'free' | 'premium';
+  enabled: number;
+  sort_order: number;
+  updated_at: string;
+}
+
+interface PlanSettingsRow {
+  monthly_price_idr: number;
+  yearly_price_idr: number;
+  free_max_files: number;
+  premium_max_files: number;
+  free_max_file_mb: number;
+  premium_max_file_mb: number;
+}
+
+interface PdfFileRow {
+  id: string;
+  user_id: string;
+  owner_name?: string;
+  owner_email?: string;
+  title: string;
+  file_name: string;
+  page_count: number;
+  size_bytes: number;
+  pdf_data_base64?: string;
+  thumbnail_data_url: string | null;
+  share_token: string;
+  is_public: number;
+  allow_download: number;
+  share_views: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface VoucherRow {
+  id: string;
+  code: string;
+  description: string;
+  voucher_type: 'discount_percent' | 'discount_fixed' | 'free_premium';
+  discount_value: number;
+  duration_days: number;
+  max_uses: number;
+  used_count: number;
+  active: number;
+  expires_at: string | null;
+  created_at: string;
+}
+
+const STATE_COOKIE_NAME = 'oauth_state_nonce';
+const SESSION_COOKIE_NAME = 'pdfstudio_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const STATE_TTL_MS = 10 * 60 * 1000;
+
+const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const CLOUDFLARE_DASHBOARD_URL = 'https://dash.cloudflare.com/?to=/:account/workers/d1';
+const CLOUDFLARE_DOCS_URL = 'https://developers.cloudflare.com/d1/';
+const GOOGLE_CONSOLE_URL = 'https://console.cloud.google.com/apis/credentials';
+
+const SCHEMA_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    google_id TEXT UNIQUE,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    avatar_url TEXT DEFAULT '',
+    password_hash TEXT DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+    plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free', 'premium')),
+    plan_expires_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)`,
+  `CREATE TABLE IF NOT EXISTS pdf_files (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    page_count INTEGER NOT NULL DEFAULT 1,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    pdf_data_base64 TEXT NOT NULL,
+    thumbnail_data_url TEXT DEFAULT '',
+    share_token TEXT NOT NULL UNIQUE,
+    is_public INTEGER NOT NULL DEFAULT 0,
+    allow_download INTEGER NOT NULL DEFAULT 1,
+    share_views INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pdf_files_user_id ON pdf_files(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_pdf_files_share_token ON pdf_files(share_token)`,
+  `CREATE TABLE IF NOT EXISTS feature_flags (
+    feature_key TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    description TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'editor',
+    tier TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free', 'premium')),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS vouchers (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    voucher_type TEXT NOT NULL CHECK (voucher_type IN ('discount_percent', 'discount_fixed', 'free_premium')),
+    discount_value INTEGER NOT NULL DEFAULT 0,
+    duration_days INTEGER NOT NULL DEFAULT 30,
+    max_uses INTEGER NOT NULL DEFAULT 100,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    expires_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS voucher_redemptions (
+    id TEXT PRIMARY KEY,
+    voucher_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    voucher_code TEXT NOT NULL,
+    applied_benefit TEXT NOT NULL,
+    redeemed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (voucher_id) REFERENCES vouchers(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_voucher_redemptions_user_id ON voucher_redemptions(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_voucher_redemptions_voucher_id ON voucher_redemptions(voucher_id)`,
+  `CREATE TABLE IF NOT EXISTS plan_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    monthly_price_idr INTEGER NOT NULL DEFAULT 49000,
+    yearly_price_idr INTEGER NOT NULL DEFAULT 399000,
+    free_max_files INTEGER NOT NULL DEFAULT 5,
+    premium_max_files INTEGER NOT NULL DEFAULT 200,
+    free_max_file_mb INTEGER NOT NULL DEFAULT 10,
+    premium_max_file_mb INTEGER NOT NULL DEFAULT 50,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS app_config (
+    config_key TEXT PRIMARY KEY,
+    config_value TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+];
+
+const DEFAULT_FEATURES: Array<[string, string, string, string, 'free' | 'premium', number]> = [
+  ['edit_text', 'Edit Teks PDF Langsung', 'Mengedit teks asli PDF dengan deteksi font 100% identik', 'Editor', 'free', 1],
+  ['export_pdf', 'Ekspor & Unduh PDF', 'Menyimpan hasil edit menjadi file PDF baru', 'Ekspor', 'free', 2],
+  ['cloud_save', 'Simpan PDF ke Cloud Dashboard', 'Menyimpan file PDF ke penyimpanan akun di /dashboard', 'Cloud & Berbagi', 'free', 3],
+  ['share_pdf', 'Berbagi File PDF via Link', 'Membuat tautan publik untuk melihat dan mengunduh file PDF', 'Cloud & Berbagi', 'free', 4],
+  ['extract_text', 'Ekstrak & Edit Teks Massal', 'Menyalin dan mengedit seluruh teks dokumen dalam satu daftar', 'Editor', 'free', 5],
+  ['export_image', 'Ekspor Halaman PNG / JPG', 'Mengonversi halaman PDF menjadi gambar resolusi tinggi', 'Ekspor', 'premium', 6],
+  ['qr_tools', 'Pindai & Ganti QR Code', 'Mendeteksi QR Code otomatis di PDF dan mengganti isinya', 'Alat Pro', 'premium', 7],
+  ['merge_split', 'Gabung & Pisah PDF', 'Menggabungkan banyak PDF atau memisahkan rentang halaman', 'Organisasi', 'premium', 8],
+  ['signature', 'Tanda Tangan Digital', 'Membuat, menyimpan, dan menempel tanda tangan di dokumen', 'Proteksi', 'premium', 9],
+  ['watermark', 'Watermark Dokumen', 'Menambahkan tanda air kustom di seluruh halaman PDF', 'Proteksi', 'premium', 10],
+  ['security_encrypt', 'Enkripsi Password & Metadata', 'Melindungi PDF dengan kata sandi buka & izin cetak/salin', 'Proteksi', 'premium', 11],
+  ['redact_crop', 'Sensor (Redact) & Crop Area', 'Menyensor informasi sensitif atau memotong area halaman', 'Alat Pro', 'premium', 12],
+  ['compare_mode', 'Bandingkan Asli vs Hasil Edit', 'Slider perbandingan sebelum dan sesudah penyuntingan PDF', 'Alat Pro', 'premium', 13],
+];
+
+const DEFAULT_VOUCHERS: Array<[string, string, string, 'discount_percent' | 'discount_fixed' | 'free_premium', number, number, number]> = [
+  ['vch-gratispro', 'GRATISPRO', 'Voucher Paket Premium Gratis 30 Hari penuh untuk mencoba semua fitur Pro', 'free_premium', 100, 30, 500],
+  ['vch-diskon50', 'DISKON50', 'Potongan harga 50% untuk upgrade ke paket Premium bulanan', 'discount_percent', 50, 30, 200],
+  ['vch-hemat20k', 'HEMAT20K', 'Potongan langsung Rp 20.000 untuk langganan Premium', 'discount_fixed', 20000, 30, 200],
+];
+
+let schemaReady = false;
+
+function cleanEnv(val: string | undefined): string {
+  const t = (val || '').trim();
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    return t.slice(1, -1).trim();
+  }
+  return t;
+}
+
+function getD1RestConfig(env: WorkerEnv): { accountId: string; databaseId: string; apiToken: string } | null {
+  const accountId = cleanEnv(env.CLOUDFLARE_ACCOUNT_ID);
+  const databaseId = cleanEnv(env.CLOUDFLARE_D1_DATABASE_ID);
+  const apiToken = cleanEnv(env.CLOUDFLARE_API_TOKEN).replace(/^Bearer\s+/i, '').trim();
+  if (!accountId || !databaseId || !apiToken) return null;
+  return { accountId, databaseId, apiToken };
+}
+
+async function rawQuery<T>(env: WorkerEnv, sql: string, params: SqlParam[] = []): Promise<{ rows: T[]; changes: number }> {
+  if (env.DB) {
+    const stmt = env.DB.prepare(sql).bind(...params);
+    const res = await stmt.all<T>();
+    return {
+      rows: (res.results || []) as T[],
+      changes: Number(res.meta?.changes || 0),
+    };
+  }
+
+  const cf = getD1RestConfig(env);
+  if (!cf) {
+    throw new Error(
+      'Database D1 belum terhubung. Tambahkan D1 Binding bernama "DB" di Cloudflare Workers > Settings > Bindings.',
+    );
+  }
+
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cf.accountId)}/d1/database/${encodeURIComponent(cf.databaseId)}/query`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cf.apiToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ sql, params }),
+  });
+
+  const payload = (await resp.json().catch(() => null)) as {
+    success?: boolean;
+    errors?: Array<{ code?: number; message?: string }>;
+    result?: Array<{ results?: T[]; meta?: { changes?: number } }>;
+  } | null;
+
+  if (!resp.ok || !payload?.success) {
+    const msg = payload?.errors?.[0]?.message || `HTTP ${resp.status}`;
+    throw new Error(`Cloudflare D1 error: ${msg}`);
+  }
+  const first = payload.result?.[0];
+  return {
+    rows: (first?.results || []) as T[],
+    changes: Number(first?.meta?.changes || 0),
+  };
+}
+
+async function ensureSchema(env: WorkerEnv): Promise<void> {
+  if (schemaReady) return;
+  for (const ddl of SCHEMA_STATEMENTS) {
+    await rawQuery(env, ddl);
+  }
+  await rawQuery(
+    env,
+    `INSERT OR IGNORE INTO plan_settings (id, monthly_price_idr, yearly_price_idr, free_max_files, premium_max_files, free_max_file_mb, premium_max_file_mb)
+     VALUES (1, 49000, 399000, 5, 200, 10, 50)`,
+  );
+  for (const [key, label, desc, cat, tier, sortOrder] of DEFAULT_FEATURES) {
+    await rawQuery(
+      env,
+      `INSERT OR IGNORE INTO feature_flags (feature_key, label, description, category, tier, enabled, sort_order)
+       VALUES (?, ?, ?, ?, ?, 1, ?)`,
+      [key, label, desc, cat, tier, sortOrder],
+    );
+  }
+  for (const [id, code, desc, vType, dVal, days, maxUses] of DEFAULT_VOUCHERS) {
+    await rawQuery(
+      env,
+      `INSERT OR IGNORE INTO vouchers (id, code, description, voucher_type, discount_value, duration_days, max_uses, used_count, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1)`,
+      [id, code, desc, vType, dVal, days, maxUses],
+    );
+  }
+  schemaReady = true;
+}
+
+async function sqlQuery<T>(env: WorkerEnv, sql: string, params: SqlParam[] = []): Promise<T[]> {
+  await ensureSchema(env);
+  const res = await rawQuery<T>(env, sql, params);
+  return res.rows;
+}
+
+async function sqlQueryOne<T>(env: WorkerEnv, sql: string, params: SqlParam[] = []): Promise<T | null> {
+  const rows = await sqlQuery<T>(env, sql, params);
+  return rows[0] ?? null;
+}
+
+async function sqlExecute(env: WorkerEnv, sql: string, params: SqlParam[] = []): Promise<{ changes: number }> {
+  await ensureSchema(env);
+  const res = await rawQuery(env, sql, params);
+  return { changes: res.changes };
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function randomHex(byteLength: number): string {
+  const arr = new Uint8Array(byteLength);
+  crypto.getRandomValues(arr);
+  return bytesToHex(arr);
+}
+
+function randomBase64Url(byteLength: number): string {
+  const arr = new Uint8Array(byteLength);
+  crypto.getRandomValues(arr);
+  let bin = '';
+  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = randomHex(16);
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: new TextEncoder().encode(salt),
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return `pbkdf2$${salt}$${bytesToHex(new Uint8Array(derived))}`;
+}
+
+async function verifyPassword(password: string, storedHash: string | null | undefined): Promise<boolean> {
+  if (!storedHash) return false;
+  if (storedHash.startsWith('pbkdf2$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits'],
+    );
+    const derived = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: new TextEncoder().encode(salt),
+        iterations: 100000,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      256,
+    );
+    return timingSafeEqual(bytesToHex(new Uint8Array(derived)), expectedHex);
+  }
+  return false;
+}
+
+function parseCookies(cookieHeader: string | null): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!cookieHeader) return map;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try {
+      map[k] = decodeURIComponent(v);
+    } catch {
+      map[k] = v;
+    }
+  }
+  return map;
+}
+
+function buildCookie(name: string, value: string, opts: { maxAge?: number; path?: string } = {}): string {
+  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${opts.path || '/'}`, 'HttpOnly', 'Secure', 'SameSite=None'];
+  if (opts.maxAge !== undefined) parts.push(`Max-Age=${opts.maxAge}`);
+  return parts.join('; ');
+}
+
+function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function getAppOrigin(request: Request, env: WorkerEnv): string {
+  const configured = cleanEnv(env.APP_URL);
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // fall through
+    }
+  }
+  return new URL(request.url).origin;
+}
+
+function getRedirectUri(request: Request, env: WorkerEnv): string {
+  return `${getAppOrigin(request, env)}/auth/callback`;
+}
+
+function isAllowedOrigin(request: Request, env: WorkerEnv): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  return origin === new URL(request.url).origin || origin === getAppOrigin(request, env);
+}
+
+function normalizeEffectivePlan(user: DbUserRow): 'free' | 'premium' {
+  if (user.role === 'admin') return 'premium';
+  if (user.plan !== 'premium') return 'free';
+  if (!user.plan_expires_at) return 'premium';
+  const expMs = Date.parse(user.plan_expires_at);
+  if (Number.isNaN(expMs) || expMs > Date.now()) return 'premium';
+  return 'free';
+}
+
+function serializeUser(user: DbUserRow) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    avatarUrl: user.avatar_url || '',
+    role: user.role,
+    plan: normalizeEffectivePlan(user),
+    planExpiresAt: user.plan_expires_at || null,
+    googleLinked: Boolean(user.google_id),
+    createdAt: user.created_at,
+  };
+}
+
+function mapFeatureRow(r: FeatureFlagRow) {
+  return {
+    featureKey: r.feature_key,
+    label: r.label,
+    description: r.description,
+    category: r.category,
+    tier: r.tier,
+    enabled: Boolean(r.enabled),
+    sortOrder: Number(r.sort_order),
+    updatedAt: r.updated_at,
+  };
+}
+
+function mapPlanSettings(r: PlanSettingsRow | null) {
+  return {
+    monthlyPriceIdr: Number(r?.monthly_price_idr ?? 49000),
+    yearlyPriceIdr: Number(r?.yearly_price_idr ?? 399000),
+    freeMaxFiles: Number(r?.free_max_files ?? 5),
+    premiumMaxFiles: Number(r?.premium_max_files ?? 200),
+    freeMaxFileMb: Number(r?.free_max_file_mb ?? 10),
+    premiumMaxFileMb: Number(r?.premium_max_file_mb ?? 50),
+  };
+}
+
+function mapPdfMeta(r: PdfFileRow) {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    ownerName: r.owner_name,
+    ownerEmail: r.owner_email,
+    title: r.title,
+    fileName: r.file_name,
+    pageCount: Number(r.page_count),
+    sizeBytes: Number(r.size_bytes),
+    thumbnailDataUrl: r.thumbnail_data_url || '',
+    shareToken: r.share_token,
+    isPublic: Boolean(r.is_public),
+    allowDownload: Boolean(r.allow_download),
+    shareViews: Number(r.share_views),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function mapVoucher(r: VoucherRow) {
+  return {
+    id: r.id,
+    code: r.code,
+    description: r.description,
+    voucherType: r.voucher_type,
+    discountValue: Number(r.discount_value),
+    durationDays: Number(r.duration_days),
+    maxUses: Number(r.max_uses),
+    usedCount: Number(r.used_count),
+    active: Boolean(r.active),
+    expiresAt: r.expires_at || null,
+    createdAt: r.created_at,
+  };
+}
+
+function computeFutureIso(baseIso: string | null, addDays: number): string {
+  const now = Date.now();
+  const baseMs = baseIso ? Date.parse(baseIso) : NaN;
+  const start = !Number.isNaN(baseMs) && baseMs > now ? baseMs : now;
+  return new Date(start + addDays * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function sanitizeFilenameForHeader(name: string): string {
+  const clean = name.replace(/[^a-zA-Z0-9._ -]/g, '_').trim();
+  if (!clean) return 'document.pdf';
+  return clean.toLowerCase().endsWith('.pdf') ? clean : `${clean}.pdf`;
+}
+
+function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): Response {
+  const payload = success
+    ? { type: 'OAUTH_AUTH_SUCCESS' }
+    : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'Autentikasi Google gagal' };
+  const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const statusText = success
+    ? 'Login Google berhasil. Jendela ini akan tertutup otomatis...'
+    : 'Login Google gagal. Silakan tutup jendela ini dan coba lagi.';
+
+  const html = `<!doctype html>
+<html lang="id">
+  <head><meta charset="utf-8" /><title>PDF Studio Pro — Login Google</title></head>
+  <body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0f172a;color:#f8fafc;">
+    <div style="text-align:center;padding:24px;"><p style="font-size:15px;font-weight:600;">${statusText}</p></div>
+    <script>
+      (function () {
+        var msg = ${safeJson};
+        if (window.opener) {
+          window.opener.postMessage(msg, window.location.origin);
+          window.close();
+        } else {
+          window.location.href = '/dashboard';
+        }
+      })();
+    </script>
+  </body>
+</html>`;
+  return new Response(html, {
+    status: success ? 200 : 400,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
+async function createSession(env: WorkerEnv, userId: string): Promise<string> {
+  const rawToken = randomHex(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  await sqlExecute(env, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`, [
+    tokenHash,
+    userId,
+    expiresAt,
+  ]);
+  await sqlExecute(env, `DELETE FROM sessions WHERE expires_at < ?`, [Date.now()]);
+  return rawToken;
+}
+
+async function resolveAuth(
+  request: Request,
+  env: WorkerEnv,
+): Promise<{ user: DbUserRow | null; viaCookieOnly: boolean; rawToken: string | null }> {
+  const authHeader = request.headers.get('authorization');
+  let token: string | null = null;
+  let viaCookieOnly = false;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim() || null;
+  } else {
+    const cookies = parseCookies(request.headers.get('cookie'));
+    if (cookies[SESSION_COOKIE_NAME]) {
+      token = cookies[SESSION_COOKIE_NAME];
+      viaCookieOnly = true;
+    }
+  }
+  if (!token) return { user: null, viaCookieOnly: false, rawToken: null };
+
+  const tokenHash = await sha256Hex(token);
+  const row = await sqlQueryOne<DbUserRow & { session_expires_at: number }>(
+    env,
+    `SELECT u.*, s.expires_at AS session_expires_at
+     FROM sessions s
+     INNER JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ?`,
+    [tokenHash],
+  );
+  if (!row) return { user: null, viaCookieOnly: false, rawToken: null };
+  if (row.session_expires_at <= Date.now()) {
+    await sqlExecute(env, `DELETE FROM sessions WHERE token_hash = ?`, [tokenHash]);
+    return { user: null, viaCookieOnly: false, rawToken: null };
+  }
+  return { user: row, viaCookieOnly, rawToken: token };
+}
+
+function checkAuthAndOrigin(
+  request: Request,
+  env: WorkerEnv,
+  auth: { user: DbUserRow | null; viaCookieOnly: boolean },
+  requireAdminRole = false,
+): Response | null {
+  if (!auth.user) return jsonResponse({ error: 'Silakan login terlebih dahulu.' }, 401);
+  if (
+    auth.viaCookieOnly &&
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method.toUpperCase()) &&
+    !isAllowedOrigin(request, env)
+  ) {
+    return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+  }
+  if (requireAdminRole && auth.user.role !== 'admin') {
+    return jsonResponse({ error: 'Akses ditolak: khusus Admin.' }, 403);
+  }
+  return null;
+}
+
+async function checkFeatureAllowed(
+  env: WorkerEnv,
+  user: DbUserRow,
+  featureKey: string,
+): Promise<{ allowed: boolean; reason?: string }> {
+  const flag = await sqlQueryOne<FeatureFlagRow>(
+    env,
+    `SELECT * FROM feature_flags WHERE feature_key = ?`,
+    [featureKey],
+  );
+  if (!flag) return { allowed: true };
+  if (!flag.enabled && user.role !== 'admin') {
+    return { allowed: false, reason: `Fitur "${flag.label}" sedang dinonaktifkan oleh Admin.` };
+  }
+  if (flag.tier === 'premium' && normalizeEffectivePlan(user) !== 'premium' && user.role !== 'admin') {
+    return {
+      allowed: false,
+      reason: `Fitur "${flag.label}" hanya tersedia untuk paket Premium. Upgrade atau gunakan kode voucher untuk membukanya.`,
+    };
+  }
+  return { allowed: true };
+}
+
+async function validateVoucher(env: WorkerEnv, codeRaw: string, userId: string) {
+  const code = codeRaw.trim().toUpperCase();
+  if (!code) return { ok: false as const, error: 'Masukkan kode voucher terlebih dahulu.' };
+  const voucher = await sqlQueryOne<VoucherRow>(env, `SELECT * FROM vouchers WHERE code = ?`, [code]);
+  if (!voucher) return { ok: false as const, error: 'Kode voucher tidak ditemukan.' };
+  if (!voucher.active) return { ok: false as const, error: 'Kode voucher sudah tidak aktif.' };
+  if (voucher.expires_at && Date.parse(voucher.expires_at) <= Date.now()) {
+    return { ok: false as const, error: 'Kode voucher sudah kedaluwarsa.' };
+  }
+  if (Number(voucher.used_count) >= Number(voucher.max_uses)) {
+    return { ok: false as const, error: 'Kuota penggunaan voucher ini sudah habis.' };
+  }
+  const already = await sqlQueryOne<{ id: string }>(
+    env,
+    `SELECT id FROM voucher_redemptions WHERE voucher_id = ? AND user_id = ?`,
+    [voucher.id, userId],
+  );
+  if (already) return { ok: false as const, error: 'Anda sudah pernah menukarkan kode voucher ini.' };
+
+  const planRow = await sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`);
+  const settings = mapPlanSettings(planRow);
+
+  let discountAmountIdr = 0;
+  let finalPriceIdr = settings.monthlyPriceIdr;
+  let benefitLabel = '';
+  if (voucher.voucher_type === 'free_premium') {
+    discountAmountIdr = settings.monthlyPriceIdr;
+    finalPriceIdr = 0;
+    benefitLabel = `Paket Premium Gratis ${voucher.duration_days} Hari`;
+  } else if (voucher.voucher_type === 'discount_percent') {
+    const pct = Math.max(0, Math.min(100, Number(voucher.discount_value)));
+    discountAmountIdr = Math.round((settings.monthlyPriceIdr * pct) / 100);
+    finalPriceIdr = Math.max(0, settings.monthlyPriceIdr - discountAmountIdr);
+    benefitLabel = `Potongan ${pct}% — Aktivasi Premium ${voucher.duration_days} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
+  } else {
+    discountAmountIdr = Math.min(settings.monthlyPriceIdr, Math.max(0, Number(voucher.discount_value)));
+    finalPriceIdr = Math.max(0, settings.monthlyPriceIdr - discountAmountIdr);
+    benefitLabel = `Potongan Rp ${discountAmountIdr.toLocaleString('id-ID')} — Aktivasi Premium ${voucher.duration_days} Hari (Rp ${finalPriceIdr.toLocaleString('id-ID')})`;
+  }
+
+  return {
+    ok: true as const,
+    voucher,
+    originalPriceIdr: settings.monthlyPriceIdr,
+    discountAmountIdr,
+    finalPriceIdr,
+    benefitLabel,
+  };
+}
+
+async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const parsed = (await request.json()) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+  const googleConfigured = Boolean(cleanEnv(env.GOOGLE_CLIENT_ID) && cleanEnv(env.GOOGLE_CLIENT_SECRET));
+
+  try {
+    // 1. Bootstrap
+    if (method === 'GET' && path === '/api/bootstrap') {
+      const auth = await resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null }));
+      const [featureRows, planRow, adminCountRow] = await Promise.all([
+        sqlQuery<FeatureFlagRow>(env, `SELECT * FROM feature_flags ORDER BY sort_order ASC, feature_key ASC`),
+        sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
+        sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`),
+      ]);
+      return jsonResponse({
+        user: auth.user ? serializeUser(auth.user) : null,
+        features: featureRows.map(mapFeatureRow),
+        planSettings: mapPlanSettings(planRow),
+        googleOAuthConfigured: googleConfigured,
+        hasAdmin: Number(adminCountRow?.total || 0) > 0,
+        adminPasscodeConfigured: Boolean(cleanEnv(env.ADMIN_PASSCODE)),
+        callbackUrl: getRedirectUri(request, env),
+      });
+    }
+
+    // 2. Google OAuth URL
+    if (method === 'GET' && path === '/api/auth/google/url') {
+      if (!googleConfigured) {
+        return jsonResponse(
+          {
+            error: 'GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET belum diatur di Cloudflare Workers Secrets.',
+            callbackUrl: getRedirectUri(request, env),
+            googleConsoleUrl: GOOGLE_CONSOLE_URL,
+          },
+          400,
+        );
+      }
+      const state = randomHex(32);
+      const nonce = randomHex(32);
+      const nonceHash = await sha256Hex(nonce);
+      await sqlExecute(
+        env,
+        `INSERT OR REPLACE INTO app_config (config_key, config_value, updated_at) VALUES (?, ?, datetime('now'))`,
+        [`oauth_state:${state}`, JSON.stringify({ nonceHash, expiresAt: Date.now() + STATE_TTL_MS })],
+      );
+      const params = new URLSearchParams({
+        client_id: cleanEnv(env.GOOGLE_CLIENT_ID),
+        redirect_uri: getRedirectUri(request, env),
+        response_type: 'code',
+        scope: 'openid email profile',
+        access_type: 'online',
+        prompt: 'select_account',
+        state,
+      });
+      return jsonResponse(
+        { url: `${GOOGLE_AUTHORIZE_URL}?${params.toString()}` },
+        200,
+        { 'Set-Cookie': buildCookie(STATE_COOKIE_NAME, nonce, { maxAge: 600, path: '/auth/callback' }) },
+      );
+    }
+
+    // 3. Google OAuth Callback
+    if (method === 'GET' && (path === '/auth/callback' || path === '/auth/callback/')) {
+      const oauthError = url.searchParams.get('error');
+      const code = url.searchParams.get('code');
+      const state = url.searchParams.get('state');
+      const cookies = parseCookies(request.headers.get('cookie'));
+      const cookieNonce = cookies[STATE_COOKIE_NAME];
+      const clearStateCookie = buildCookie(STATE_COOKIE_NAME, '', { maxAge: 0, path: '/auth/callback' });
+
+      if (oauthError || !code || !state || !cookieNonce) {
+        const res = renderOAuthCallbackHtml(false, oauthError || 'Sesi OAuth tidak valid atau kedaluwarsa.');
+        res.headers.append('Set-Cookie', clearStateCookie);
+        return res;
+      }
+
+      const stateRow = await sqlQueryOne<{ config_value: string }>(
+        env,
+        `SELECT config_value FROM app_config WHERE config_key = ?`,
+        [`oauth_state:${state}`],
+      );
+      await sqlExecute(env, `DELETE FROM app_config WHERE config_key = ?`, [`oauth_state:${state}`]);
+
+      let stateValid = false;
+      if (stateRow?.config_value) {
+        try {
+          const parsed = JSON.parse(stateRow.config_value) as { nonceHash?: string; expiresAt?: number };
+          if (parsed.nonceHash && parsed.expiresAt && parsed.expiresAt > Date.now()) {
+            stateValid = timingSafeEqual(parsed.nonceHash, await sha256Hex(cookieNonce));
+          }
+        } catch {
+          stateValid = false;
+        }
+      }
+
+      if (!stateValid) {
+        const res = renderOAuthCallbackHtml(false, 'Sesi OAuth tidak valid atau sudah digunakan.');
+        res.headers.append('Set-Cookie', clearStateCookie);
+        return res;
+      }
+
+      const tokenResp = await fetch(GOOGLE_TOKEN_URL, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: cleanEnv(env.GOOGLE_CLIENT_ID),
+          client_secret: cleanEnv(env.GOOGLE_CLIENT_SECRET),
+          code,
+          redirect_uri: getRedirectUri(request, env),
+        }),
+      });
+      const tokenData = (await tokenResp.json()) as { access_token?: string };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        const res = renderOAuthCallbackHtml(false, 'Gagal menukar kode OAuth Google.');
+        res.headers.append('Set-Cookie', clearStateCookie);
+        return res;
+      }
+
+      const infoResp = await fetch(GOOGLE_USERINFO_URL, {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      const profile = (await infoResp.json()) as { sub?: string; email?: string; name?: string; picture?: string };
+      if (!infoResp.ok || !profile.sub || !profile.email) {
+        const res = renderOAuthCallbackHtml(false, 'Gagal membaca profil akun Google.');
+        res.headers.append('Set-Cookie', clearStateCookie);
+        return res;
+      }
+
+      const email = profile.email.trim().toLowerCase();
+      const displayName = (profile.name || email.split('@')[0] || 'Pengguna').slice(0, 120);
+      const avatarUrl = (profile.picture || '').slice(0, 500);
+      const existing = await sqlQueryOne<DbUserRow>(
+        env,
+        `SELECT * FROM users WHERE google_id = ? OR email = ? LIMIT 1`,
+        [profile.sub, email],
+      );
+      const adminEmail = cleanEnv(env.ADMIN_EMAIL).toLowerCase();
+      const adminCount = await sqlQueryOne<{ total: number }>(
+        env,
+        `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`,
+      );
+      const shouldBeAdmin = (adminEmail && email === adminEmail) || Number(adminCount?.total || 0) === 0;
+
+      let userId: string;
+      if (existing) {
+        userId = existing.id;
+        const nextRole = existing.role === 'admin' || shouldBeAdmin ? 'admin' : 'user';
+        await sqlExecute(
+          env,
+          `UPDATE users SET google_id = ?, name = ?, avatar_url = ?, role = ?, updated_at = datetime('now') WHERE id = ?`,
+          [profile.sub, displayName, avatarUrl, nextRole, existing.id],
+        );
+      } else {
+        userId = `usr_${crypto.randomUUID()}`;
+        const role = shouldBeAdmin ? 'admin' : 'user';
+        const plan = role === 'admin' ? 'premium' : 'free';
+        await sqlExecute(
+          env,
+          `INSERT INTO users (id, google_id, email, name, avatar_url, role, plan) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [userId, profile.sub, email, displayName, avatarUrl, role, plan],
+        );
+      }
+
+      const sessionToken = await createSession(env, userId);
+      const res = renderOAuthCallbackHtml(true);
+      res.headers.append('Set-Cookie', clearStateCookie);
+      res.headers.append('Set-Cookie', buildCookie(SESSION_COOKIE_NAME, sessionToken, { maxAge: 7 * 86400 }));
+      return res;
+    }
+
+    // 4. Auth endpoints
+    if (method === 'GET' && path === '/api/auth/me') {
+      const auth = await resolveAuth(request, env);
+      return jsonResponse({ user: auth.user ? serializeUser(auth.user) : null });
+    }
+
+    if (method === 'POST' && path === '/api/auth/register') {
+      const body = await readJsonBody(request);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonResponse({ error: 'Format email tidak valid.' }, 400);
+      if (name.length < 2 || name.length > 100) return jsonResponse({ error: 'Nama harus antara 2 hingga 100 karakter.' }, 400);
+      if (password.length < 6 || password.length > 128) return jsonResponse({ error: 'Kata sandi minimal 6 karakter.' }, 400);
+
+      const existing = await sqlQueryOne<{ id: string }>(env, `SELECT id FROM users WHERE email = ?`, [email]);
+      if (existing) return jsonResponse({ error: 'Email sudah terdaftar. Silakan masuk.' }, 409);
+
+      const userId = `usr_${crypto.randomUUID()}`;
+      const pwdHash = await hashPassword(password);
+      await sqlExecute(
+        env,
+        `INSERT INTO users (id, email, name, password_hash, role, plan) VALUES (?, ?, ?, ?, 'user', 'free')`,
+        [userId, email, name, pwdHash],
+      );
+      const created = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [userId]);
+      const token = await createSession(env, userId);
+      return jsonResponse(
+        { user: created ? serializeUser(created) : null, token },
+        201,
+        { 'Set-Cookie': buildCookie(SESSION_COOKIE_NAME, token, { maxAge: 7 * 86400 }) },
+      );
+    }
+
+    if (method === 'POST' && path === '/api/auth/login') {
+      const body = await readJsonBody(request);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!email || !password) return jsonResponse({ error: 'Email dan kata sandi wajib diisi.' }, 400);
+      const user = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE email = ?`, [email]);
+      if (!user || !(await verifyPassword(password, user.password_hash))) {
+        return jsonResponse({ error: 'Email atau kata sandi salah.' }, 401);
+      }
+      const token = await createSession(env, user.id);
+      return jsonResponse(
+        { user: serializeUser(user), token },
+        200,
+        { 'Set-Cookie': buildCookie(SESSION_COOKIE_NAME, token, { maxAge: 7 * 86400 }) },
+      );
+    }
+
+    if (method === 'POST' && path === '/api/auth/claim-admin') {
+      const auth = await resolveAuth(request, env);
+      const body = await readJsonBody(request);
+      const envPasscode = cleanEnv(env.ADMIN_PASSCODE);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const name = typeof body.name === 'string' ? body.name.trim() : 'Admin Studio';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const passcode = typeof body.passcode === 'string' ? body.passcode : '';
+
+      if (envPasscode) {
+        if (!passcode || !timingSafeEqual(passcode, envPasscode)) {
+          return jsonResponse({ error: 'Kode sandi Admin (ADMIN_PASSCODE) tidak sesuai.' }, 403);
+        }
+        if (auth.user) {
+          await sqlExecute(
+            env,
+            `UPDATE users SET role = 'admin', plan = 'premium', updated_at = datetime('now') WHERE id = ?`,
+            [auth.user.id],
+          );
+          const updated = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [auth.user.id]);
+          return jsonResponse({ user: updated ? serializeUser(updated) : null });
+        }
+      } else {
+        const adminCount = await sqlQueryOne<{ total: number }>(
+          env,
+          `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`,
+        );
+        if (Number(adminCount?.total || 0) > 0) {
+          return jsonResponse({ error: 'Akun Admin sudah diklaim. Silakan login menggunakan akun Admin Anda.' }, 403);
+        }
+      }
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonResponse({ error: 'Masukkan email Admin yang valid.' }, 400);
+      if (password.length < 6 || password.length > 128) return jsonResponse({ error: 'Kata sandi Admin minimal 6 karakter.' }, 400);
+
+      const existing = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE email = ?`, [email]);
+      const pwdHash = await hashPassword(password);
+      let userId: string;
+      if (existing) {
+        userId = existing.id;
+        await sqlExecute(
+          env,
+          `UPDATE users SET name = ?, password_hash = ?, role = 'admin', plan = 'premium', updated_at = datetime('now') WHERE id = ?`,
+          [name || existing.name, pwdHash, existing.id],
+        );
+      } else {
+        userId = `usr_${crypto.randomUUID()}`;
+        await sqlExecute(
+          env,
+          `INSERT INTO users (id, email, name, password_hash, role, plan) VALUES (?, ?, ?, ?, 'admin', 'premium')`,
+          [userId, email, name || 'Admin Studio', pwdHash],
+        );
+      }
+      const adminUser = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [userId]);
+      const token = await createSession(env, userId);
+      return jsonResponse(
+        { user: adminUser ? serializeUser(adminUser) : null, token },
+        201,
+        { 'Set-Cookie': buildCookie(SESSION_COOKIE_NAME, token, { maxAge: 7 * 86400 }) },
+      );
+    }
+
+    if (method === 'POST' && path === '/api/auth/logout') {
+      const auth = await resolveAuth(request, env);
+      if (auth.viaCookieOnly && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      if (auth.rawToken) {
+        await sqlExecute(env, `DELETE FROM sessions WHERE token_hash = ?`, [await sha256Hex(auth.rawToken)]);
+      }
+      return jsonResponse({ ok: true }, 200, { 'Set-Cookie': buildCookie(SESSION_COOKIE_NAME, '', { maxAge: 0 }) });
+    }
+
+    // 5. Public PDF Share
+    const shareDownloadMatch = path.match(/^\/api\/share\/([^/]+)\/download$/);
+    if (method === 'GET' && shareDownloadMatch) {
+      const token = decodeURIComponent(shareDownloadMatch[1]).trim();
+      const row = await sqlQueryOne<PdfFileRow>(
+        env,
+        `SELECT file_name, pdf_data_base64, is_public, allow_download FROM pdf_files WHERE share_token = ?`,
+        [token],
+      );
+      if (!row || !row.is_public) return jsonResponse({ error: 'File tidak ditemukan.' }, 404);
+      if (!row.allow_download) return jsonResponse({ error: 'Pemilik dokumen menonaktifkan unduhan untuk file ini.' }, 403);
+      const bin = atob(row.pdf_data_base64 || '');
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Response(bytes, {
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${sanitizeFilenameForHeader(row.file_name)}"`,
+        },
+      });
+    }
+
+    const shareMatch = path.match(/^\/api\/share\/([^/]+)$/);
+    if (method === 'GET' && shareMatch) {
+      const token = decodeURIComponent(shareMatch[1]).trim();
+      const row = await sqlQueryOne<PdfFileRow & { owner_name: string }>(
+        env,
+        `SELECT f.*, u.name AS owner_name FROM pdf_files f INNER JOIN users u ON u.id = f.user_id WHERE f.share_token = ? AND f.is_public = 1`,
+        [token],
+      );
+      if (!row) return jsonResponse({ error: 'Tautan berbagi PDF tidak ditemukan atau sudah bersifat privat.' }, 404);
+      await sqlExecute(env, `UPDATE pdf_files SET share_views = share_views + 1 WHERE id = ?`, [row.id]);
+      return jsonResponse({
+        file: {
+          id: row.id,
+          title: row.title,
+          fileName: row.file_name,
+          ownerName: row.owner_name,
+          pageCount: Number(row.page_count),
+          sizeBytes: Number(row.size_bytes),
+          allowDownload: Boolean(row.allow_download),
+          shareViews: Number(row.share_views) + 1,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          pdfDataBase64: row.pdf_data_base64 || '',
+        },
+      });
+    }
+
+    // Authenticated routes below
+    const auth = await resolveAuth(request, env);
+
+    // 6. User Files (/api/files)
+    if (path === '/api/files' && method === 'GET') {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const rows = await sqlQuery<PdfFileRow>(
+        env,
+        `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
+                share_token, is_public, allow_download, share_views, created_at, updated_at
+         FROM pdf_files WHERE user_id = ? ORDER BY updated_at DESC`,
+        [auth.user!.id],
+      );
+      return jsonResponse({ files: rows.map(mapPdfMeta) });
+    }
+
+    if (path === '/api/files' && method === 'POST') {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const user = auth.user!;
+      const access = await checkFeatureAllowed(env, user, 'cloud_save');
+      if (!access.allowed) return jsonResponse({ error: access.reason, requiresPremium: true, featureKey: 'cloud_save' }, 403);
+
+      const body = await readJsonBody(request);
+      const title = typeof body.title === 'string' ? body.title.trim().slice(0, 180) : 'Dokumen PDF';
+      const fileName = sanitizeFilenameForHeader(typeof body.fileName === 'string' ? body.fileName : `${title}.pdf`);
+      const pageCount = Math.max(1, Math.min(500, Number(body.pageCount || 1)));
+      const pdfDataBase64 = typeof body.pdfDataBase64 === 'string' ? body.pdfDataBase64.trim() : '';
+      const thumbnailDataUrl =
+        typeof body.thumbnailDataUrl === 'string' && body.thumbnailDataUrl.startsWith('data:image/')
+          ? body.thumbnailDataUrl.slice(0, 250_000)
+          : '';
+      const isPublic = Boolean(body.isPublic);
+      const allowDownload = body.allowDownload === undefined ? true : Boolean(body.allowDownload);
+      const existingId = typeof body.fileId === 'string' ? body.fileId.trim() : '';
+
+      if (!pdfDataBase64 || pdfDataBase64.length < 32) return jsonResponse({ error: 'Data file PDF tidak valid.' }, 400);
+      if (isPublic) {
+        const shareAccess = await checkFeatureAllowed(env, user, 'share_pdf');
+        if (!shareAccess.allowed) return jsonResponse({ error: shareAccess.reason, requiresPremium: true, featureKey: 'share_pdf' }, 403);
+      }
+
+      const sizeBytes = Math.floor((pdfDataBase64.length * 3) / 4);
+      const settings = mapPlanSettings(await sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`));
+      const effectivePlan = normalizeEffectivePlan(user);
+      const maxFileMb = effectivePlan === 'premium' ? settings.premiumMaxFileMb : settings.freeMaxFileMb;
+      const maxFiles = effectivePlan === 'premium' ? settings.premiumMaxFiles : settings.freeMaxFiles;
+      if (sizeBytes > maxFileMb * 1024 * 1024) {
+        return jsonResponse(
+          {
+            error: `Ukuran file melebihi batas paket ${effectivePlan === 'premium' ? 'Premium' : 'Free'} (${maxFileMb} MB).`,
+            requiresPremium: effectivePlan === 'free',
+          },
+          413,
+        );
+      }
+
+      if (existingId) {
+        const owned = await sqlQueryOne<PdfFileRow>(env, `SELECT id, user_id FROM pdf_files WHERE id = ?`, [existingId]);
+        if (owned && (owned.user_id === user.id || user.role === 'admin')) {
+          await sqlExecute(
+            env,
+            `UPDATE pdf_files
+             SET title = ?, file_name = ?, page_count = ?, size_bytes = ?, pdf_data_base64 = ?,
+                 thumbnail_data_url = ?, is_public = ?, allow_download = ?, updated_at = datetime('now')
+             WHERE id = ?`,
+            [title, fileName, pageCount, sizeBytes, pdfDataBase64, thumbnailDataUrl, isPublic ? 1 : 0, allowDownload ? 1 : 0, owned.id],
+          );
+          const updated = await sqlQueryOne<PdfFileRow>(
+            env,
+            `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
+                    share_token, is_public, allow_download, share_views, created_at, updated_at
+             FROM pdf_files WHERE id = ?`,
+            [owned.id],
+          );
+          return jsonResponse({ file: updated ? mapPdfMeta(updated) : null });
+        }
+      }
+
+      const countRow = await sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM pdf_files WHERE user_id = ?`, [user.id]);
+      if (Number(countRow?.total || 0) >= maxFiles && user.role !== 'admin') {
+        return jsonResponse(
+          {
+            error: `Kuota penyimpanan paket ${effectivePlan === 'premium' ? 'Premium' : 'Free'} penuh (${maxFiles} file).`,
+            requiresPremium: effectivePlan === 'free',
+          },
+          403,
+        );
+      }
+
+      const fileId = `pdf_${crypto.randomUUID()}`;
+      const shareToken = randomBase64Url(12);
+      await sqlExecute(
+        env,
+        `INSERT INTO pdf_files (id, user_id, title, file_name, page_count, size_bytes, pdf_data_base64, thumbnail_data_url, share_token, is_public, allow_download)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [fileId, user.id, title || 'Dokumen PDF', fileName, pageCount, sizeBytes, pdfDataBase64, thumbnailDataUrl, shareToken, isPublic ? 1 : 0, allowDownload ? 1 : 0],
+      );
+      const created = await sqlQueryOne<PdfFileRow>(
+        env,
+        `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
+                share_token, is_public, allow_download, share_views, created_at, updated_at
+         FROM pdf_files WHERE id = ?`,
+        [fileId],
+      );
+      return jsonResponse({ file: created ? mapPdfMeta(created) : null }, 201);
+    }
+
+    const fileIdMatch = path.match(/^\/api\/files\/([^/]+)$/);
+    if (fileIdMatch) {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const user = auth.user!;
+      const fileId = decodeURIComponent(fileIdMatch[1]);
+      const row = await sqlQueryOne<PdfFileRow>(env, `SELECT * FROM pdf_files WHERE id = ?`, [fileId]);
+      if (!row) return jsonResponse({ error: 'File PDF tidak ditemukan.' }, 404);
+      if (row.user_id !== user.id && user.role !== 'admin') return jsonResponse({ error: 'Anda tidak memiliki akses ke file ini.' }, 403);
+
+      if (method === 'GET') {
+        return jsonResponse({ file: { ...mapPdfMeta(row), pdfDataBase64: row.pdf_data_base64 || '' } });
+      }
+      if (method === 'PATCH') {
+        const body = await readJsonBody(request);
+        const nextTitle = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 180) : row.title;
+        const nextIsPublic = body.isPublic === undefined ? Boolean(row.is_public) : Boolean(body.isPublic);
+        const nextAllowDownload = body.allowDownload === undefined ? Boolean(row.allow_download) : Boolean(body.allowDownload);
+        const nextToken = body.regenerateShareToken ? randomBase64Url(12) : row.share_token;
+        if (nextIsPublic && !row.is_public) {
+          const shareAccess = await checkFeatureAllowed(env, user, 'share_pdf');
+          if (!shareAccess.allowed) return jsonResponse({ error: shareAccess.reason, requiresPremium: true, featureKey: 'share_pdf' }, 403);
+        }
+        await sqlExecute(
+          env,
+          `UPDATE pdf_files SET title = ?, is_public = ?, allow_download = ?, share_token = ?, updated_at = datetime('now') WHERE id = ?`,
+          [nextTitle, nextIsPublic ? 1 : 0, nextAllowDownload ? 1 : 0, nextToken, fileId],
+        );
+        const updated = await sqlQueryOne<PdfFileRow>(
+          env,
+          `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
+                  share_token, is_public, allow_download, share_views, created_at, updated_at
+           FROM pdf_files WHERE id = ?`,
+          [fileId],
+        );
+        return jsonResponse({ file: updated ? mapPdfMeta(updated) : null });
+      }
+      if (method === 'DELETE') {
+        await sqlExecute(env, `DELETE FROM pdf_files WHERE id = ?`, [fileId]);
+        return jsonResponse({ ok: true });
+      }
+    }
+
+    // 7. Vouchers & Redemptions
+    if (method === 'GET' && path === '/api/vouchers/preview') {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const check = await validateVoucher(env, url.searchParams.get('code') || '', auth.user!.id);
+      if (!check.ok) return jsonResponse({ error: check.error }, 400);
+      return jsonResponse({
+        voucher: mapVoucher(check.voucher),
+        originalPriceIdr: check.originalPriceIdr,
+        discountAmountIdr: check.discountAmountIdr,
+        finalPriceIdr: check.finalPriceIdr,
+        benefitLabel: check.benefitLabel,
+      });
+    }
+
+    if (method === 'POST' && path === '/api/vouchers/redeem') {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const user = auth.user!;
+      const body = await readJsonBody(request);
+      const check = await validateVoucher(env, typeof body.code === 'string' ? body.code : '', user.id);
+      if (!check.ok) return jsonResponse({ error: check.error }, 400);
+
+      const { voucher, benefitLabel, finalPriceIdr, discountAmountIdr } = check;
+      const nextExpiry = computeFutureIso(user.plan_expires_at, Number(voucher.duration_days || 30));
+      const upd = await sqlExecute(
+        env,
+        `UPDATE vouchers SET used_count = used_count + 1 WHERE id = ? AND active = 1 AND used_count < max_uses`,
+        [voucher.id],
+      );
+      if (upd.changes === 0) return jsonResponse({ error: 'Kuota voucher baru saja habis.' }, 409);
+
+      await sqlExecute(
+        env,
+        `INSERT INTO voucher_redemptions (id, voucher_id, user_id, voucher_code, applied_benefit) VALUES (?, ?, ?, ?, ?)`,
+        [`rdm_${crypto.randomUUID()}`, voucher.id, user.id, voucher.code, benefitLabel],
+      );
+      await sqlExecute(
+        env,
+        `UPDATE users SET plan = 'premium', plan_expires_at = ?, updated_at = datetime('now') WHERE id = ?`,
+        [nextExpiry, user.id],
+      );
+      const updatedUser = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [user.id]);
+      return jsonResponse({
+        ok: true,
+        message: `Voucher ${voucher.code} berhasil diterapkan! ${benefitLabel}`,
+        benefitLabel,
+        discountAmountIdr,
+        finalPriceIdr,
+        user: updatedUser ? serializeUser(updatedUser) : serializeUser(user),
+      });
+    }
+
+    if (method === 'GET' && path === '/api/my/redemptions') {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const rows = await sqlQuery<{ id: string; voucher_id: string; voucher_code: string; applied_benefit: string; redeemed_at: string }>(
+        env,
+        `SELECT id, voucher_id, voucher_code, applied_benefit, redeemed_at FROM voucher_redemptions WHERE user_id = ? ORDER BY redeemed_at DESC LIMIT 30`,
+        [auth.user!.id],
+      );
+      return jsonResponse({
+        redemptions: rows.map((r) => ({
+          id: r.id,
+          voucherId: r.voucher_id,
+          voucherCode: r.voucher_code,
+          appliedBenefit: r.applied_benefit,
+          redeemedAt: r.redeemed_at,
+        })),
+      });
+    }
+
+    // 8. Admin Panel Routes
+    if (path.startsWith('/api/admin/')) {
+      const err = checkAuthAndOrigin(request, env, auth, true);
+      if (err) return err;
+
+      if (method === 'GET' && path === '/api/admin/overview') {
+        const [uStats, fStats, vStats, rStats] = await Promise.all([
+          sqlQueryOne<{ total: number; premium: number }>(
+            env,
+            `SELECT COUNT(*) AS total, SUM(CASE WHEN plan = 'premium' OR role = 'admin' THEN 1 ELSE 0 END) AS premium FROM users`,
+          ),
+          sqlQueryOne<{ total: number; shared: number; views: number }>(
+            env,
+            `SELECT COUNT(*) AS total, SUM(CASE WHEN is_public = 1 THEN 1 ELSE 0 END) AS shared, COALESCE(SUM(share_views), 0) AS views FROM pdf_files`,
+          ),
+          sqlQueryOne<{ total: number; active: number }>(
+            env,
+            `SELECT COUNT(*) AS total, SUM(CASE WHEN active = 1 THEN 1 ELSE 0 END) AS active FROM vouchers`,
+          ),
+          sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM voucher_redemptions`),
+        ]);
+        const totalUsers = Number(uStats?.total || 0);
+        const premiumUsers = Number(uStats?.premium || 0);
+        return jsonResponse({
+          stats: {
+            totalUsers,
+            premiumUsers,
+            freeUsers: Math.max(0, totalUsers - premiumUsers),
+            totalFiles: Number(fStats?.total || 0),
+            sharedFiles: Number(fStats?.shared || 0),
+            totalShareViews: Number(fStats?.views || 0),
+            totalVouchers: Number(vStats?.total || 0),
+            activeVouchers: Number(vStats?.active || 0),
+            totalRedemptions: Number(rStats?.total || 0),
+          },
+        });
+      }
+
+      if (method === 'GET' && path === '/api/admin/features') {
+        const [rows, planRow] = await Promise.all([
+          sqlQuery<FeatureFlagRow>(env, `SELECT * FROM feature_flags ORDER BY sort_order ASC, feature_key ASC`),
+          sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
+        ]);
+        return jsonResponse({ features: rows.map(mapFeatureRow), planSettings: mapPlanSettings(planRow) });
+      }
+
+      const featureMatch = path.match(/^\/api\/admin\/features\/([^/]+)$/);
+      if (method === 'PATCH' && featureMatch) {
+        const key = decodeURIComponent(featureMatch[1]);
+        const existing = await sqlQueryOne<FeatureFlagRow>(env, `SELECT * FROM feature_flags WHERE feature_key = ?`, [key]);
+        if (!existing) return jsonResponse({ error: 'Fitur tidak ditemukan.' }, 404);
+        const body = await readJsonBody(request);
+        const nextTier = body.tier === 'free' || body.tier === 'premium' ? body.tier : existing.tier;
+        const nextEnabled = body.enabled === undefined ? existing.enabled : body.enabled ? 1 : 0;
+        await sqlExecute(
+          env,
+          `UPDATE feature_flags SET tier = ?, enabled = ?, updated_at = datetime('now') WHERE feature_key = ?`,
+          [nextTier, nextEnabled, key],
+        );
+        const updated = await sqlQueryOne<FeatureFlagRow>(env, `SELECT * FROM feature_flags WHERE feature_key = ?`, [key]);
+        return jsonResponse({ feature: updated ? mapFeatureRow(updated) : null });
+      }
+
+      if (method === 'PUT' && path === '/api/admin/plan-settings') {
+        const body = await readJsonBody(request);
+        await sqlExecute(
+          env,
+          `UPDATE plan_settings SET monthly_price_idr = ?, yearly_price_idr = ?, free_max_files = ?, premium_max_files = ?, free_max_file_mb = ?, premium_max_file_mb = ?, updated_at = datetime('now') WHERE id = 1`,
+          [
+            Math.max(0, Math.min(100_000_000, Math.round(Number(body.monthlyPriceIdr ?? 49000)))),
+            Math.max(0, Math.min(1_000_000_000, Math.round(Number(body.yearlyPriceIdr ?? 399000)))),
+            Math.max(1, Math.min(1000, Math.round(Number(body.freeMaxFiles ?? 5)))),
+            Math.max(1, Math.min(10000, Math.round(Number(body.premiumMaxFiles ?? 200)))),
+            Math.max(1, Math.min(50, Math.round(Number(body.freeMaxFileMb ?? 10)))),
+            Math.max(1, Math.min(100, Math.round(Number(body.premiumMaxFileMb ?? 50)))),
+          ],
+        );
+        const updated = await sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`);
+        return jsonResponse({ planSettings: mapPlanSettings(updated) });
+      }
+
+      if (method === 'GET' && path === '/api/admin/users') {
+        const rows = await sqlQuery<DbUserRow & { file_count: number }>(
+          env,
+          `SELECT u.*, (SELECT COUNT(*) FROM pdf_files f WHERE f.user_id = u.id) AS file_count FROM users u ORDER BY u.created_at DESC LIMIT 200`,
+        );
+        return jsonResponse({ users: rows.map((u) => ({ ...serializeUser(u), fileCount: Number(u.file_count || 0) })) });
+      }
+
+      const userMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
+      if (method === 'PATCH' && userMatch) {
+        const targetId = decodeURIComponent(userMatch[1]);
+        const existing = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [targetId]);
+        if (!existing) return jsonResponse({ error: 'Pengguna tidak ditemukan.' }, 404);
+        const body = await readJsonBody(request);
+        const nextRole: 'user' | 'admin' = body.role === 'admin' || body.role === 'user' ? body.role : existing.role;
+        const nextPlan: 'free' | 'premium' = body.plan === 'premium' || body.plan === 'free' ? body.plan : existing.plan;
+        if (existing.role === 'admin' && nextRole === 'user') {
+          const adminCount = await sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`);
+          if (Number(adminCount?.total || 0) <= 1) return jsonResponse({ error: 'Minimal harus ada 1 akun Admin aktif.' }, 400);
+        }
+        let nextExpiry = existing.plan_expires_at;
+        if (nextPlan === 'free') nextExpiry = null;
+        else if (typeof body.durationDays === 'number' && body.durationDays > 0) nextExpiry = computeFutureIso(null, Math.min(3650, Math.round(body.durationDays)));
+        else if (body.plan === 'premium' && existing.plan !== 'premium') nextExpiry = computeFutureIso(null, 30);
+
+        await sqlExecute(
+          env,
+          `UPDATE users SET role = ?, plan = ?, plan_expires_at = ?, updated_at = datetime('now') WHERE id = ?`,
+          [nextRole, nextPlan, nextExpiry, targetId],
+        );
+        const updated = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [targetId]);
+        return jsonResponse({ user: updated ? serializeUser(updated) : null });
+      }
+
+      if (method === 'GET' && path === '/api/admin/vouchers') {
+        const [voucherRows, redemptionRows] = await Promise.all([
+          sqlQuery<VoucherRow>(env, `SELECT * FROM vouchers ORDER BY created_at DESC`),
+          sqlQuery<{
+            id: string;
+            voucher_id: string;
+            voucher_code: string;
+            user_id: string;
+            user_email: string;
+            user_name: string;
+            applied_benefit: string;
+            redeemed_at: string;
+          }>(
+            env,
+            `SELECT r.id, r.voucher_id, r.voucher_code, r.user_id, u.email AS user_email, u.name AS user_name,
+                    r.applied_benefit, r.redeemed_at
+             FROM voucher_redemptions r
+             INNER JOIN users u ON u.id = r.user_id
+             ORDER BY r.redeemed_at DESC LIMIT 100`,
+          ),
+        ]);
+        return jsonResponse({
+          vouchers: voucherRows.map(mapVoucher),
+          redemptions: redemptionRows.map((r) => ({
+            id: r.id,
+            voucherId: r.voucher_id,
+            voucherCode: r.voucher_code,
+            userId: r.user_id,
+            userEmail: r.user_email,
+            userName: r.user_name,
+            appliedBenefit: r.applied_benefit,
+            redeemedAt: r.redeemed_at,
+          })),
+        });
+      }
+
+      if (method === 'POST' && path === '/api/admin/vouchers') {
+        const body = await readJsonBody(request);
+        const code = typeof body.code === 'string' ? body.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') : '';
+        const description = typeof body.description === 'string' ? body.description.trim().slice(0, 240) : '';
+        const voucherType = body.voucherType;
+        const discountValue = Math.max(0, Math.round(Number(body.discountValue ?? 0)));
+        const durationDays = Math.max(1, Math.min(3650, Math.round(Number(body.durationDays ?? 30))));
+        const maxUses = Math.max(1, Math.min(100000, Math.round(Number(body.maxUses ?? 100))));
+        const expiresAt = typeof body.expiresAt === 'string' && body.expiresAt.trim() ? body.expiresAt.trim() : null;
+
+        if (code.length < 3 || code.length > 32) return jsonResponse({ error: 'Kode voucher harus 3–32 karakter.' }, 400);
+        if (voucherType !== 'discount_percent' && voucherType !== 'discount_fixed' && voucherType !== 'free_premium') {
+          return jsonResponse({ error: 'Tipe voucher tidak valid.' }, 400);
+        }
+        const dup = await sqlQueryOne<{ id: string }>(env, `SELECT id FROM vouchers WHERE code = ?`, [code]);
+        if (dup) return jsonResponse({ error: `Kode voucher "${code}" sudah ada.` }, 409);
+
+        const id = `vch_${crypto.randomUUID()}`;
+        await sqlExecute(
+          env,
+          `INSERT INTO vouchers (id, code, description, voucher_type, discount_value, duration_days, max_uses, used_count, active, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?)`,
+          [id, code, description || `Voucher ${code}`, voucherType, voucherType === 'free_premium' ? 100 : discountValue, durationDays, maxUses, expiresAt],
+        );
+        const created = await sqlQueryOne<VoucherRow>(env, `SELECT * FROM vouchers WHERE id = ?`, [id]);
+        return jsonResponse({ voucher: created ? mapVoucher(created) : null }, 201);
+      }
+
+      const voucherMatch = path.match(/^\/api\/admin\/vouchers\/([^/]+)$/);
+      if (voucherMatch) {
+        const id = decodeURIComponent(voucherMatch[1]);
+        if (method === 'PATCH') {
+          const existing = await sqlQueryOne<VoucherRow>(env, `SELECT * FROM vouchers WHERE id = ?`, [id]);
+          if (!existing) return jsonResponse({ error: 'Voucher tidak ditemukan.' }, 404);
+          const body = await readJsonBody(request);
+          const active = body.active === undefined ? existing.active : body.active ? 1 : 0;
+          const maxUses = body.maxUses === undefined ? existing.max_uses : Math.max(1, Math.min(100000, Math.round(Number(body.maxUses))));
+          await sqlExecute(env, `UPDATE vouchers SET active = ?, max_uses = ? WHERE id = ?`, [active, maxUses, id]);
+          const updated = await sqlQueryOne<VoucherRow>(env, `SELECT * FROM vouchers WHERE id = ?`, [id]);
+          return jsonResponse({ voucher: updated ? mapVoucher(updated) : null });
+        }
+        if (method === 'DELETE') {
+          await sqlExecute(env, `DELETE FROM vouchers WHERE id = ?`, [id]);
+          return jsonResponse({ ok: true });
+        }
+      }
+
+      if (method === 'GET' && path === '/api/admin/files') {
+        const rows = await sqlQuery<PdfFileRow>(
+          env,
+          `SELECT f.id, f.user_id, u.name AS owner_name, u.email AS owner_email,
+                  f.title, f.file_name, f.page_count, f.size_bytes, f.thumbnail_data_url,
+                  f.share_token, f.is_public, f.allow_download, f.share_views, f.created_at, f.updated_at
+           FROM pdf_files f INNER JOIN users u ON u.id = f.user_id ORDER BY f.updated_at DESC LIMIT 200`,
+        );
+        return jsonResponse({ files: rows.map(mapPdfMeta) });
+      }
+
+      if (method === 'GET' && path === '/api/admin/database') {
+        const tableNames = ['users', 'sessions', 'pdf_files', 'feature_flags', 'vouchers', 'voucher_redemptions', 'plan_settings'];
+        const tables: Array<{ name: string; count: number }> = [];
+        for (const name of tableNames) {
+          const row = await sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM ${name}`);
+          tables.push({ name, count: Number(row?.total || 0) });
+        }
+        return jsonResponse({
+          driver: 'cloudflare-d1',
+          cloudflareConfigured: true,
+          cloudflareConnected: true,
+          cloudflareError: null,
+          cloudflareDashboardUrl: CLOUDFLARE_DASHBOARD_URL,
+          cloudflareDocsUrl: CLOUDFLARE_DOCS_URL,
+          googleConsoleUrl: GOOGLE_CONSOLE_URL,
+          googleOAuthConfigured: googleConfigured,
+          callbackUrl: getRedirectUri(request, env),
+          schemaSql: SCHEMA_STATEMENTS.join(';\n\n') + ';',
+          wranglerToml: `name = "pdf-editor"\nmain = "worker/index.ts"\ncompatibility_date = "2026-01-01"\n`,
+          tables,
+        });
+      }
+    }
+
+    return jsonResponse({ error: 'Endpoint tidak ditemukan.' }, 404);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Terjadi kesalahan server.';
+    return jsonResponse({ error: message }, 500);
+  }
+}
+
+export default {
+  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/') || url.pathname === '/auth/callback' || url.pathname === '/auth/callback/') {
+      return handleApiRequest(request, env);
+    }
+
+    if (env.ASSETS) {
+      const assetResp = await env.ASSETS.fetch(request);
+      if (assetResp.status !== 404) return assetResp;
+      // SPA fallback for /dashboard, /admin, /share/:token
+      return env.ASSETS.fetch(new Request(new URL('/index.html', request.url), request));
+    }
+
+    return new Response('PDF Studio Pro Worker active', { status: 200 });
+  },
+};

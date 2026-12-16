@@ -1,0 +1,536 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  Circle,
+  Columns2,
+  Copy,
+  Crop,
+  Download,
+  Droplet,
+  Eraser,
+  FileClock,
+  FileEdit,
+  FilePlus2,
+  FileSearch,
+  FolderOpen,
+  Hand,
+  Hash,
+  Highlighter,
+  ImagePlus,
+  Layers,
+  Lock,
+  Maximize,
+  Minus,
+  Moon,
+  MousePointer2,
+  MoveHorizontal,
+  PanelLeft,
+  PanelRight,
+  PenTool,
+  Pencil,
+  Percent,
+  QrCode,
+  RefreshCw,
+  RotateCcw,
+  RotateCw,
+  Rows3,
+  ScanLine,
+  Scissors,
+  Search,
+  ShieldAlert,
+  Square,
+  SquareSlash,
+  Stamp,
+  StickyNote,
+  Sun,
+  Trash2,
+  Type,
+  Unlock,
+} from 'lucide-react';
+import type { RibbonTab, ShapeKind, StampLabel, ToolType } from '../types/pdf';
+
+interface RibbonBarProps {
+  activeRibbon: RibbonTab;
+  activeTool: ToolType;
+  activeStamp: StampLabel;
+  activeShape: ShapeKind;
+  hasWatermark: boolean;
+  hasSecurityActive: boolean;
+  compareMode: boolean;
+  isFontLocked: boolean;
+  hasImportedPdfBlocks: boolean;
+  qrCount: number;
+  showQrOverlays: boolean;
+  zoom: number;
+  viewMode: 'continuous' | 'single';
+  leftSidebarOpen: boolean;
+  rightSidebarOpen: boolean;
+  darkMode: boolean;
+  saveStatusText: string;
+  onSwitchRibbon: (tab: RibbonTab) => void;
+  onSetTool: (tool: ToolType) => void;
+  onSelectStamp: (stamp: StampLabel) => void;
+  onSelectShape: (shape: ShapeKind) => void;
+  onImportPdf: () => void;
+  onOpenExportModal: () => void;
+  onToggleCompareMode: () => void;
+  onToggleGlobalFontLock: () => void;
+  onOpenSignature: () => void;
+  onScanQrCodes: () => void;
+  onOpenQrGenerator: () => void;
+  onToggleQrOverlays: () => void;
+  onToggleFind: () => void;
+  onOpenTextExtractor: () => void;
+  onUploadImage: () => void;
+  onClearCanvas: () => void;
+  onAddPage: () => void;
+  onDuplicatePage: () => void;
+  onOpenMergeModal: () => void;
+  onOpenSplitModal: () => void;
+  onRotatePage: (deg: number) => void;
+  onMovePage: (dir: number) => void;
+  onOpenHeaderFooter: () => void;
+  onDeletePage: () => void;
+  onOpenWatermark: () => void;
+  onOpenSecurityModal: () => void;
+  onFitWidth: () => void;
+  onFitPage: () => void;
+  onSetZoom: (z: number) => void;
+  onSetViewMode: (m: 'continuous' | 'single') => void;
+  onToggleLeftSidebar: () => void;
+  onToggleRightSidebar: () => void;
+  onToggleDarkMode: () => void;
+}
+
+const TABS: Array<{ id: RibbonTab; label: string }> = [
+  { id: 'home', label: 'Home' },
+  { id: 'edit', label: 'Edit' },
+  { id: 'comment', label: 'Comment' },
+  { id: 'organize', label: 'Organize' },
+  { id: 'protect', label: 'Protect' },
+  { id: 'view', label: 'View' },
+];
+
+interface RBtnProps {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+  active?: boolean;
+  accent?: boolean;
+  emerald?: boolean;
+  danger?: boolean;
+}
+
+const RibbonBtn: React.FC<RBtnProps> = ({ icon, label, onClick, active, accent, emerald, danger }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`flex items-center sm:flex-col justify-center gap-1.5 sm:gap-1 min-h-[36px] sm:min-w-[62px] px-3 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap ${
+      active && emerald
+        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 ring-1 ring-emerald-500/45'
+        : active
+          ? 'bg-foxit-500/15 text-foxit-600 dark:text-foxit-400 ring-1 ring-foxit-500/40'
+          : accent
+            ? 'text-foxit-600 dark:text-foxit-400 bg-foxit-50/70 sm:bg-transparent dark:bg-foxit-500/10 sm:dark:bg-transparent hover:bg-foxit-500/10'
+            : emerald
+              ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 sm:bg-transparent dark:bg-emerald-500/10 sm:dark:bg-transparent hover:bg-emerald-500/15'
+              : danger
+                ? 'text-slate-700 dark:text-slate-300 bg-slate-100/70 sm:bg-transparent dark:bg-slate-900/80 sm:dark:bg-transparent hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 dark:hover:text-red-400'
+                : 'text-slate-700 dark:text-slate-300 bg-slate-100/70 sm:bg-transparent dark:bg-slate-900/80 sm:dark:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800/90'
+    }`}
+  >
+    <span className="shrink-0">{icon}</span>
+    <span className="leading-none">{label}</span>
+  </button>
+);
+
+const Divider = () => <div className="h-7 sm:h-9 w-px bg-slate-200 dark:bg-slate-800 mx-0.5 sm:mx-1 shrink-0" />;
+
+export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
+  const { activeRibbon, activeTool, activeStamp, activeShape } = props;
+
+  return (
+    <div className="no-print bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 select-none">
+      {/* Modern Pill Ribbon Tab Row */}
+      <div className="flex items-center justify-between px-2.5 sm:px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1">
+          {TABS.map((tab) => {
+            const isActive = activeRibbon === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => props.onSwitchRibbon(tab.id)}
+                className={`px-3.5 py-1 text-xs rounded-full transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'font-bold bg-foxit-500 text-white'
+                    : 'font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap pl-3">
+          {props.saveStatusText}
+        </span>
+      </div>
+
+      {/* Touch-Friendly Horizontal Scroll Tool Strip */}
+      <div className="px-2.5 sm:px-4 py-2 bg-white dark:bg-slate-950 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {activeRibbon === 'home' && (
+          <>
+            <RibbonBtn
+              icon={<FolderOpen className="w-4 h-4" />}
+              label="Import PDF"
+              onClick={props.onImportPdf}
+              accent
+            />
+            <RibbonBtn
+              icon={<Download className="w-4 h-4" />}
+              label="Ekspor"
+              onClick={props.onOpenExportModal}
+            />
+            <RibbonBtn
+              icon={<Columns2 className="w-4 h-4" />}
+              label="Bandingkan"
+              onClick={props.onToggleCompareMode}
+              active={props.compareMode}
+            />
+            <RibbonBtn
+              icon={props.isFontLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+              label={props.isFontLocked ? 'Lock Font' : 'Font Bebas'}
+              onClick={props.onToggleGlobalFontLock}
+              active={props.isFontLocked}
+              emerald={props.isFontLocked}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<Hand className="w-4 h-4" />}
+              label="Hand"
+              onClick={() => props.onSetTool('hand')}
+              active={activeTool === 'hand'}
+            />
+            <RibbonBtn
+              icon={<MousePointer2 className="w-4 h-4" />}
+              label="Select"
+              onClick={() => props.onSetTool('select')}
+              active={activeTool === 'select'}
+            />
+            <RibbonBtn
+              icon={<FileEdit className="w-4 h-4" />}
+              label="Edit Text"
+              onClick={() => props.onSetTool('edit')}
+              active={activeTool === 'edit'}
+            />
+            <RibbonBtn
+              icon={<Type className="w-4 h-4" />}
+              label="Add Text"
+              onClick={() => props.onSetTool('addText')}
+              active={activeTool === 'addText'}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<ScanLine className="w-4 h-4" />}
+              label={props.qrCount > 0 ? `QR (${props.qrCount})` : 'Scan QR'}
+              onClick={props.onScanQrCodes}
+              emerald
+            />
+            <RibbonBtn
+              icon={<QrCode className="w-4 h-4" />}
+              label="Tambah QR"
+              onClick={props.onOpenQrGenerator}
+              active={activeTool === 'qrcode'}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<Highlighter className="w-4 h-4" />}
+              label="Highlight"
+              onClick={() => props.onSetTool('highlight')}
+              active={activeTool === 'highlight'}
+            />
+            <RibbonBtn
+              icon={<StickyNote className="w-4 h-4" />}
+              label="Note"
+              onClick={() => props.onSetTool('note')}
+              active={activeTool === 'note'}
+            />
+            <RibbonBtn
+              icon={<PenTool className="w-4 h-4" />}
+              label="Tanda Tangan"
+              onClick={props.onOpenSignature}
+              active={activeTool === 'signature'}
+            />
+            <Divider />
+            <RibbonBtn icon={<Search className="w-4 h-4" />} label="Cari & Ganti" onClick={props.onToggleFind} />
+            <RibbonBtn
+              icon={<FileSearch className="w-4 h-4" />}
+              label="Ekstrak Teks"
+              onClick={props.onOpenTextExtractor}
+            />
+          </>
+        )}
+
+        {activeRibbon === 'edit' && (
+          <>
+            <RibbonBtn
+              icon={<FileEdit className="w-4 h-4" />}
+              label="Edit Text"
+              onClick={() => props.onSetTool('edit')}
+              active={activeTool === 'edit'}
+            />
+            <RibbonBtn
+              icon={props.isFontLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+              label={props.isFontLocked ? 'Lock Font' : 'Font Bebas'}
+              onClick={props.onToggleGlobalFontLock}
+              active={props.isFontLocked}
+              emerald={props.isFontLocked}
+            />
+            <RibbonBtn
+              icon={<Type className="w-4 h-4" />}
+              label="Add Text Box"
+              onClick={() => props.onSetTool('addText')}
+              active={activeTool === 'addText'}
+            />
+            <RibbonBtn icon={<ImagePlus className="w-4 h-4" />} label="Add Image" onClick={props.onUploadImage} />
+            <RibbonBtn
+              icon={<Crop className="w-4 h-4" />}
+              label="Crop Area"
+              onClick={() => props.onSetTool('crop')}
+              active={activeTool === 'crop'}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<ScanLine className="w-4 h-4" />}
+              label="Scan QR"
+              onClick={props.onScanQrCodes}
+              emerald
+            />
+            <RibbonBtn
+              icon={<QrCode className="w-4 h-4" />}
+              label="Tambah QR"
+              onClick={props.onOpenQrGenerator}
+              active={activeTool === 'qrcode'}
+            />
+            <Divider />
+            <RibbonBtn icon={<Search className="w-4 h-4" />} label="Cari & Ganti" onClick={props.onToggleFind} />
+            <RibbonBtn
+              icon={<FileSearch className="w-4 h-4" />}
+              label="Ekstrak Teks"
+              onClick={props.onOpenTextExtractor}
+            />
+            <Divider />
+            <RibbonBtn icon={<Eraser className="w-4 h-4" />} label="Reset Coretan" onClick={props.onClearCanvas} />
+          </>
+        )}
+
+        {activeRibbon === 'comment' && (
+          <>
+            <RibbonBtn
+              icon={<Highlighter className="w-4 h-4" />}
+              label="Highlight"
+              onClick={() => props.onSetTool('highlight')}
+              active={activeTool === 'highlight'}
+            />
+            <RibbonBtn
+              icon={<Pencil className="w-4 h-4" />}
+              label="Freehand"
+              onClick={() => props.onSetTool('draw')}
+              active={activeTool === 'draw'}
+            />
+            <RibbonBtn
+              icon={<StickyNote className="w-4 h-4" />}
+              label="Sticky Note"
+              onClick={() => props.onSetTool('note')}
+              active={activeTool === 'note'}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<Square className="w-4 h-4" />}
+              label="Persegi"
+              onClick={() => props.onSelectShape('rect')}
+              active={activeTool === 'shape' && activeShape === 'rect'}
+            />
+            <RibbonBtn
+              icon={<Circle className="w-4 h-4" />}
+              label="Lingkaran"
+              onClick={() => props.onSelectShape('circle')}
+              active={activeTool === 'shape' && activeShape === 'circle'}
+            />
+            <RibbonBtn
+              icon={<ArrowUpRight className="w-4 h-4" />}
+              label="Panah"
+              onClick={() => props.onSelectShape('arrow')}
+              active={activeTool === 'shape' && activeShape === 'arrow'}
+            />
+            <RibbonBtn
+              icon={<Minus className="w-4 h-4" />}
+              label="Garis"
+              onClick={() => props.onSelectShape('line')}
+              active={activeTool === 'shape' && activeShape === 'line'}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<Stamp className="w-4 h-4" />}
+              label="APPROVED"
+              onClick={() => props.onSelectStamp('APPROVED')}
+              active={activeTool === 'stamp' && activeStamp === 'APPROVED'}
+            />
+            <RibbonBtn
+              icon={<ShieldAlert className="w-4 h-4" />}
+              label="CONFIDENTIAL"
+              onClick={() => props.onSelectStamp('CONFIDENTIAL')}
+              active={activeTool === 'stamp' && activeStamp === 'CONFIDENTIAL'}
+            />
+            <RibbonBtn
+              icon={<FileClock className="w-4 h-4" />}
+              label="DRAFT"
+              onClick={() => props.onSelectStamp('DRAFT')}
+              active={activeTool === 'stamp' && activeStamp === 'DRAFT'}
+            />
+            <RibbonBtn
+              icon={<AlertTriangle className="w-4 h-4" />}
+              label="URGENT"
+              onClick={() => props.onSelectStamp('URGENT')}
+              active={activeTool === 'stamp' && activeStamp === 'URGENT'}
+            />
+            <RibbonBtn
+              icon={<RefreshCw className="w-4 h-4" />}
+              label="REVISED"
+              onClick={() => props.onSelectStamp('REVISED')}
+              active={activeTool === 'stamp' && activeStamp === 'REVISED'}
+            />
+          </>
+        )}
+
+        {activeRibbon === 'organize' && (
+          <>
+            <RibbonBtn icon={<Layers className="w-4 h-4" />} label="Gabung PDF" onClick={props.onOpenMergeModal} accent />
+            <RibbonBtn icon={<Scissors className="w-4 h-4" />} label="Pisah PDF" onClick={props.onOpenSplitModal} />
+            <RibbonBtn
+              icon={<Crop className="w-4 h-4" />}
+              label="Crop Area"
+              onClick={() => props.onSetTool('crop')}
+              active={activeTool === 'crop'}
+            />
+            <Divider />
+            <RibbonBtn icon={<FilePlus2 className="w-4 h-4" />} label="Tambah Hal." onClick={props.onAddPage} />
+            <RibbonBtn icon={<Copy className="w-4 h-4" />} label="Duplikat" onClick={props.onDuplicatePage} />
+            <Divider />
+            <RibbonBtn
+              icon={<RotateCcw className="w-4 h-4" />}
+              label="Putar Kiri"
+              onClick={() => props.onRotatePage(-90)}
+            />
+            <RibbonBtn
+              icon={<RotateCw className="w-4 h-4" />}
+              label="Putar Kanan"
+              onClick={() => props.onRotatePage(90)}
+            />
+            <RibbonBtn icon={<ArrowUp className="w-4 h-4" />} label="Geser Naik" onClick={() => props.onMovePage(-1)} />
+            <RibbonBtn
+              icon={<ArrowDown className="w-4 h-4" />}
+              label="Geser Turun"
+              onClick={() => props.onMovePage(1)}
+            />
+            <Divider />
+            <RibbonBtn icon={<Hash className="w-4 h-4" />} label="Header/Footer" onClick={props.onOpenHeaderFooter} />
+            <RibbonBtn icon={<Trash2 className="w-4 h-4" />} label="Hapus Hal." onClick={props.onDeletePage} danger />
+          </>
+        )}
+
+        {activeRibbon === 'protect' && (
+          <>
+            <RibbonBtn
+              icon={<PenTool className="w-4 h-4" />}
+              label="Tanda Tangan"
+              onClick={props.onOpenSignature}
+              active={activeTool === 'signature'}
+            />
+            <RibbonBtn
+              icon={<SquareSlash className="w-4 h-4" />}
+              label="Redact (Sensor)"
+              onClick={() => props.onSetTool('redact')}
+              active={activeTool === 'redact'}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<Droplet className="w-4 h-4" />}
+              label="Watermark"
+              onClick={props.onOpenWatermark}
+              active={props.hasWatermark}
+            />
+            <RibbonBtn
+              icon={<Lock className="w-4 h-4" />}
+              label="Keamanan & Meta"
+              onClick={props.onOpenSecurityModal}
+              active={props.hasSecurityActive}
+            />
+          </>
+        )}
+
+        {activeRibbon === 'view' && (
+          <>
+            <RibbonBtn
+              icon={<Columns2 className="w-4 h-4" />}
+              label="Bandingkan"
+              onClick={props.onToggleCompareMode}
+              active={props.compareMode}
+            />
+            <Divider />
+            <RibbonBtn icon={<MoveHorizontal className="w-4 h-4" />} label="Fit Width" onClick={props.onFitWidth} />
+            <RibbonBtn icon={<Maximize className="w-4 h-4" />} label="Fit Page" onClick={props.onFitPage} />
+            <RibbonBtn
+              icon={<Percent className="w-4 h-4" />}
+              label="Zoom 100%"
+              onClick={() => props.onSetZoom(100)}
+              active={props.zoom === 100}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<QrCode className="w-4 h-4" />}
+              label="Bingkai QR"
+              onClick={props.onToggleQrOverlays}
+              active={props.showQrOverlays}
+            />
+            <RibbonBtn
+              icon={<Rows3 className="w-4 h-4" />}
+              label="Continuous"
+              onClick={() => props.onSetViewMode('continuous')}
+              active={props.viewMode === 'continuous'}
+            />
+            <RibbonBtn
+              icon={<Square className="w-4 h-4" />}
+              label="Single Page"
+              onClick={() => props.onSetViewMode('single')}
+              active={props.viewMode === 'single'}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<PanelLeft className="w-4 h-4" />}
+              label="Panel Kiri"
+              onClick={props.onToggleLeftSidebar}
+              active={props.leftSidebarOpen}
+            />
+            <RibbonBtn
+              icon={<PanelRight className="w-4 h-4" />}
+              label="Properti"
+              onClick={props.onToggleRightSidebar}
+              active={props.rightSidebarOpen}
+            />
+            <RibbonBtn
+              icon={props.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              label={props.darkMode ? 'Light' : 'Dark'}
+              onClick={props.onToggleDarkMode}
+              active={props.darkMode}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

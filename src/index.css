@@ -1,0 +1,326 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-foxit-50: #fff5ed;
+  --color-foxit-100: #ffe8d4;
+  --color-foxit-200: #ffcca8;
+  --color-foxit-300: #ffa870;
+  --color-foxit-400: #ff7a38;
+  --color-foxit-500: #f36f21;
+  --color-foxit-600: #e05612;
+  --color-foxit-700: #ba4010;
+  --color-foxit-800: #943415;
+  --color-foxit-900: #782d14;
+  --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Playfair Display", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-script: "Dancing Script", cursive;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+  }
+}
+
+/* Clean Modern Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.75);
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Studio Dot-Grid Canvas Background */
+.studio-canvas-bg {
+  background-color: #eef2f6;
+  background-image: radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.dark .studio-canvas-bg {
+  background-color: #0b1120;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Workspace touch handling: native 1-finger pan/scroll, JS-driven 2-finger pinch zoom */
+#workspace-scroll {
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* PDF Page Shell & Sheet */
+.pdf-page-shell {
+  position: relative;
+  flex-shrink: 0;
+  transition: width 0.14s ease, height 0.14s ease;
+}
+
+.is-pinching .pdf-page-shell {
+  transition: none !important;
+}
+
+.pdf-page {
+  background: #ffffff;
+  color: #1e293b;
+  position: relative;
+  overflow: hidden;
+  border-radius: 4px;
+  box-shadow: 0 20px 45px -12px rgba(15, 23, 42, 0.22), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+  transform-origin: top left;
+}
+
+/* Direct Text Edit Outlines */
+.edit-mode-active [data-editable="true"],
+.edit-mode-active .pdf-text-block {
+  outline: 1px dashed rgba(37, 99, 235, 0.45);
+  border-radius: 2px;
+  cursor: text;
+  transition: outline-color 0.12s ease, background-color 0.12s ease;
+}
+
+.edit-mode-active [data-editable="true"]:hover,
+.edit-mode-active .pdf-text-block:hover {
+  outline: 1.5px dashed #2563eb;
+  background-color: rgba(37, 99, 235, 0.05);
+}
+
+.edit-mode-active [data-editable="true"]:focus,
+.edit-mode-active .pdf-text-block:focus {
+  outline: 2px solid #2563eb;
+  background-color: transparent !important;
+}
+
+/* Imported PDF Text Layer Blocks — Transparent background preserves original PDF texture */
+.pdf-text-block {
+  position: absolute;
+  line-height: 1;
+  white-space: pre;
+  padding: 0;
+  margin: 0;
+  overflow: visible;
+  user-select: text;
+  background: transparent !important;
+  box-shadow: none !important;
+  transform-origin: left top;
+  z-index: 15;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+}
+
+.pdf-text-block.pdf-block-unedited {
+  color: transparent !important;
+  background: transparent !important;
+  caret-color: #2563eb;
+}
+
+.pdf-text-block.pdf-block-unedited::selection {
+  background: rgba(37, 99, 235, 0.28);
+  color: transparent;
+}
+
+.pdf-text-block.pdf-block-edited {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.pdf-text-block.font-highlight-active {
+  outline: 2px solid #f36f21 !important;
+  background-color: rgba(243, 111, 33, 0.12) !important;
+}
+
+.pdf-text-drag-handle {
+  position: absolute;
+  left: -16px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 18px;
+  border-radius: 4px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 10px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+  z-index: 40;
+}
+
+.edit-mode-active .pdf-text-block:hover .pdf-text-drag-handle,
+.edit-mode-active .pdf-text-block:focus .pdf-text-drag-handle {
+  display: flex;
+}
+
+/* Detected QR Code Interactive Overlay */
+.qr-code-box {
+  position: absolute;
+  z-index: 25;
+  border: 2px dashed rgba(16, 185, 129, 0.72);
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.05);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.qr-code-box:hover {
+  border-color: #059669;
+  background: rgba(16, 185, 129, 0.11);
+}
+
+.qr-code-box.qr-selected {
+  border: 2px solid #f36f21;
+  background: rgba(243, 111, 33, 0.08);
+  box-shadow: 0 0 0 3px rgba(243, 111, 33, 0.2);
+}
+
+/* Search Highlight */
+.search-match-highlight {
+  background-color: rgba(250, 204, 21, 0.45) !important;
+  outline: 2px solid #eab308 !important;
+  border-radius: 2px;
+}
+
+.search-match-active {
+  background-color: rgba(243, 111, 33, 0.35) !important;
+  outline: 2px solid #f36f21 !important;
+}
+
+/* Hand Tool Cursor */
+.cursor-hand {
+  cursor: grab;
+}
+.cursor-hand:active {
+  cursor: grabbing;
+}
+
+/* Draggable & Resizable Overlay Items */
+.overlay-item {
+  position: absolute;
+  user-select: none;
+  cursor: move;
+  touch-action: none;
+  z-index: 30;
+}
+
+.overlay-item:hover .overlay-controls,
+.overlay-item:focus-within .overlay-controls,
+.overlay-item.selected .overlay-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.overlay-controls {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.resize-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 14px;
+  height: 14px;
+  background: #f36f21;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  cursor: nwse-resize;
+  touch-action: none;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  z-index: 45;
+}
+
+/* Stamp Badge */
+.stamp-badge {
+  border-width: 3px;
+  border-style: double;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 6px 14px;
+  border-radius: 8px;
+  transform: rotate(-8deg);
+  opacity: 0.92;
+  white-space: nowrap;
+}
+
+/* Print Styles */
+@media print {
+  @page {
+    size: auto;
+    margin: 0;
+  }
+  body {
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  #workspace-scroll {
+    overflow: visible !important;
+    height: auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    display: block !important;
+  }
+  #pages-container {
+    gap: 0 !important;
+    padding: 0 !important;
+  }
+  .pdf-page-shell {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    page-break-after: always;
+    break-after: page;
+    display: flex !important;
+    justify-content: center !important;
+  }
+  .pdf-page {
+    box-shadow: none !important;
+    transform: none !important;
+    border-radius: 0 !important;
+  }
+  .overlay-controls,
+  .resize-handle,
+  .pdf-text-drag-handle,
+  .qr-code-badge {
+    display: none !important;
+  }
+  .qr-code-box {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  .edit-mode-active [data-editable="true"],
+  .edit-mode-active .pdf-text-block {
+    outline: none !important;
+    background: transparent !important;
+  }
+}

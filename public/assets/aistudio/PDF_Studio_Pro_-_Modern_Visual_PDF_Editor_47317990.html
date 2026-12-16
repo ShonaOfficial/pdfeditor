@@ -1,0 +1,3224 @@
+<!DOCTYPE html>
+<html lang="id" class="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PDF Studio Pro — Modern Visual PDF Editor</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter, Playfair Display, JetBrains Mono, Dancing Script -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@600;700&family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest" crossorigin="anonymous"></script>
+
+  <!-- PDF.js v3.11.174 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
+
+  <!-- jsPDF v2.5.1 & html2canvas v1.4.1 for Real PDF Export -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" crossorigin="anonymous"></script>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            foxit: {
+              50: '#fff5ed',
+              100: '#ffe8d4',
+              200: '#ffcca8',
+              300: '#ffa870',
+              400: '#ff7a38',
+              500: '#F36F21',
+              600: '#e05612',
+              700: '#ba4010',
+              800: '#943415',
+              900: '#782d14',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            serif: ['Playfair Display', 'serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+            script: ['Dancing Script', 'cursive'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Clean Modern Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.45); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.75); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Studio Dot-Grid Canvas Background */
+    .studio-canvas-bg {
+      background-color: #eef2f6;
+      background-image: radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .dark .studio-canvas-bg {
+      background-color: #0b1120;
+      background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    /* Page Shell & Paper Elevation */
+    .pdf-page-shell {
+      position: relative;
+      transition: width 0.15s ease, height 0.15s ease;
+    }
+    .pdf-page {
+      background: #ffffff;
+      color: #1e293b;
+      position: relative;
+      overflow: hidden;
+      border-radius: 4px;
+      box-shadow: 0 20px 45px -12px rgba(15, 23, 42, 0.22), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+      transform-origin: top left;
+    }
+
+    /* Foxit-Style Edit Text Mode Outlines */
+    .edit-mode-active [data-editable="true"],
+    .edit-mode-active .pdf-text-block {
+      outline: 1px dashed rgba(37, 99, 235, 0.5);
+      border-radius: 3px;
+      cursor: text;
+      transition: outline 0.12s ease, background-color 0.12s ease;
+    }
+    .edit-mode-active [data-editable="true"]:hover,
+    .edit-mode-active .pdf-text-block:hover {
+      outline: 1.5px dashed #2563eb;
+      background-color: rgba(37, 99, 235, 0.06);
+    }
+    .edit-mode-active [data-editable="true"]:focus,
+    .edit-mode-active .pdf-text-block:focus {
+      outline: 2px solid #2563eb;
+      background-color: transparent !important;
+    }
+
+    /* Imported PDF Text Layer — ALWAYS Transparent Background */
+    .pdf-text-block {
+      position: absolute;
+      line-height: 1.1;
+      white-space: pre;
+      padding: 0;
+      margin: 0;
+      overflow: visible;
+      user-select: text;
+      background: transparent !important;
+      box-shadow: none !important;
+      z-index: 15;
+    }
+    .pdf-text-block.pdf-block-unedited {
+      color: transparent !important;
+      background: transparent !important;
+      caret-color: #2563eb;
+    }
+    .pdf-text-block.pdf-block-unedited::selection {
+      background: rgba(37, 99, 235, 0.28);
+      color: transparent;
+    }
+    .pdf-text-block.pdf-block-edited {
+      background: transparent !important;
+      box-shadow: none !important;
+    }
+    .pdf-text-drag-handle {
+      position: absolute;
+      left: -16px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 14px;
+      height: 18px;
+      border-radius: 4px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 10px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: move;
+      user-select: none;
+      touch-action: none;
+      z-index: 40;
+    }
+    .edit-mode-active .pdf-text-block:hover .pdf-text-drag-handle,
+    .edit-mode-active .pdf-text-block:focus .pdf-text-drag-handle {
+      display: flex;
+    }
+
+    /* Search Highlight */
+    .search-match-highlight {
+      background-color: rgba(250, 204, 21, 0.55) !important;
+      outline: 2px solid #eab308 !important;
+      border-radius: 2px;
+    }
+    .search-match-active {
+      background-color: rgba(243, 111, 33, 0.4) !important;
+      outline: 2px solid #F36F21 !important;
+    }
+
+    /* Cursors */
+    .cursor-hand { cursor: grab; }
+    .cursor-hand:active { cursor: grabbing; }
+
+    /* Draggable & Resizable Overlay Items */
+    .overlay-item {
+      position: absolute;
+      user-select: none;
+      cursor: move;
+      touch-action: none;
+      z-index: 30;
+    }
+    .overlay-item:hover .overlay-controls,
+    .overlay-item:focus-within .overlay-controls,
+    .overlay-item.selected .overlay-controls {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .overlay-controls {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+    .resize-handle {
+      position: absolute;
+      right: -6px;
+      bottom: -6px;
+      width: 14px;
+      height: 14px;
+      background: #F36F21;
+      border: 2px solid #ffffff;
+      border-radius: 50%;
+      cursor: nwse-resize;
+      touch-action: none;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+      z-index: 45;
+    }
+
+    /* Stamp Badge */
+    .stamp-badge {
+      border-width: 3px;
+      border-style: double;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      padding: 6px 14px;
+      border-radius: 8px;
+      transform: rotate(-8deg);
+      opacity: 0.92;
+      white-space: nowrap;
+    }
+
+    /* Responsive Mobile Drawers */
+    @media (max-width: 1023px) {
+      .mobile-drawer-left {
+        position: fixed !important;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        z-index: 60 !important;
+        width: 82vw !important;
+        max-width: 310px !important;
+        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.45);
+      }
+      .mobile-drawer-right {
+        position: fixed !important;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        top: auto !important;
+        height: 72vh !important;
+        width: 100% !important;
+        z-index: 60 !important;
+        border-radius: 20px 20px 0 0;
+        border-left: none !important;
+        border-top: 1px solid rgba(148, 163, 184, 0.3);
+        box-shadow: 0 -20px 50px -12px rgba(0, 0, 0, 0.45);
+      }
+    }
+
+    /* Exporting Mode: hide outlines/controls cleanly */
+    .exporting-pdf .overlay-controls,
+    .exporting-pdf .resize-handle,
+    .exporting-pdf .pdf-text-drag-handle {
+      display: none !important;
+    }
+    .exporting-pdf [data-editable="true"],
+    .exporting-pdf .pdf-text-block {
+      outline: none !important;
+      background: transparent !important;
+    }
+
+    /* Print Styles */
+    @media print {
+      @page { size: auto; margin: 0; }
+      body { background: #ffffff !important; overflow: visible !important; }
+      .no-print { display: none !important; }
+      #workspace-scroll {
+        overflow: visible !important;
+        height: auto !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        display: block !important;
+      }
+      #pages-container { gap: 0 !important; padding: 0 !important; }
+      .pdf-page-shell {
+        width: auto !important;
+        height: auto !important;
+        margin: 0 !important;
+        page-break-after: always;
+        break-after: page;
+        display: flex !important;
+        justify-content: center !important;
+      }
+      .pdf-page { box-shadow: none !important; transform: none !important; border-radius: 0 !important; }
+      .overlay-controls, .resize-handle, .pdf-text-drag-handle { display: none !important; }
+      .edit-mode-active [data-editable="true"],
+      .edit-mode-active .pdf-text-block { outline: none !important; background: transparent !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans h-screen flex flex-col overflow-hidden antialiased">
+
+  <!-- =========================================================
+       1. MODERN HEADER: BRAND, QUICK ACTIONS, DOC TABS & RIBBON
+  ========================================================== -->
+  <header class="no-print bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800 flex flex-col z-40 select-none shadow-sm">
+    <!-- Top Application Bar -->
+    <div class="h-12 px-2.5 sm:px-4 flex items-center justify-between gap-2 border-b border-slate-200/70 dark:border-slate-800/80">
+      <!-- Left: Brand & Quick Access -->
+      <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        <!-- Mobile Sidebar Trigger -->
+        <button onclick="toggleLeftSidebar()" title="Halaman & Panel" class="lg:hidden p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition shrink-0">
+          <i data-lucide="menu" class="w-4 h-4"></i>
+        </button>
+
+        <!-- Brand -->
+        <div class="flex items-center gap-2 pr-2 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
+          <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-foxit-500 to-amber-500 text-white flex items-center justify-center shadow-md shadow-foxit-500/25">
+            <i data-lucide="file-text" class="w-4 h-4"></i>
+          </div>
+          <div class="leading-tight hidden xs:block sm:block">
+            <div class="flex items-center gap-1">
+              <span class="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white">PDF Studio</span>
+              <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-foxit-500/15 text-foxit-600 dark:text-foxit-400 tracking-wide">PRO</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Access Icons -->
+        <div class="flex items-center gap-0.5 sm:gap-1">
+          <button onclick="triggerPdfUpload()" title="Import PDF (Ctrl+O)" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-foxit-50 dark:bg-foxit-500/15 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 text-foxit-600 dark:text-foxit-400 text-xs font-semibold transition">
+            <i data-lucide="folder-open" class="w-4 h-4"></i>
+            <span class="hidden sm:inline">Import</span>
+          </button>
+          <button onclick="saveDocument()" title="Simpan (Ctrl+S)" class="hidden sm:flex p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition">
+            <i data-lucide="save" class="w-4 h-4"></i>
+          </button>
+          <button id="btn-undo" onclick="undoAction()" title="Undo (Ctrl+Z)" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition disabled:opacity-30" disabled>
+            <i data-lucide="undo-2" class="w-4 h-4"></i>
+          </button>
+          <button id="btn-redo" onclick="redoAction()" title="Redo (Ctrl+Y)" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition disabled:opacity-30" disabled>
+            <i data-lucide="redo-2" class="w-4 h-4"></i>
+          </button>
+          <button onclick="toggleFindPanel()" title="Cari & Ganti (Ctrl+F)" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition">
+            <i data-lucide="search" class="w-4 h-4"></i>
+          </button>
+          <button onclick="printDocument()" title="Cetak (Ctrl+P)" class="hidden md:flex p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition">
+            <i data-lucide="printer" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Center: Multi-Document Pill Tabs (Desktop) -->
+      <div id="doc-tabs-container" class="hidden lg:flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-lg px-1"></div>
+
+      <!-- Right: Primary CTA & Theme -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button onclick="exportRealPdf()" class="flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-foxit-500 to-foxit-600 hover:from-foxit-600 hover:to-foxit-700 text-white text-xs font-semibold shadow-md shadow-foxit-500/25 transition active:scale-95">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Download PDF</span>
+          <span class="sm:hidden">PDF</span>
+        </button>
+        <button onclick="toggleDarkMode()" title="Mode Gelap / Terang" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800/90 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition">
+          <i data-lucide="moon" id="theme-icon" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Document Switcher Strip (Visible on < lg) -->
+    <div id="mobile-doc-tabs-container" class="lg:hidden flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-50/90 dark:bg-slate-900/90 border-b border-slate-200/70 dark:border-slate-800 overflow-x-auto no-scrollbar"></div>
+
+    <!-- Modern Pill Ribbon Tabs -->
+    <div class="flex items-center justify-between px-2.5 sm:px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/70 border-b border-slate-200/80 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
+      <div class="flex items-center gap-1" id="ribbon-tabs">
+        <button data-tab="home" onclick="switchRibbon('home')" class="ribbon-tab">Home</button>
+        <button data-tab="edit" onclick="switchRibbon('edit')" class="ribbon-tab">Edit</button>
+        <button data-tab="comment" onclick="switchRibbon('comment')" class="ribbon-tab">Comment</button>
+        <button data-tab="organize" onclick="switchRibbon('organize')" class="ribbon-tab">Organize</button>
+        <button data-tab="protect" onclick="switchRibbon('protect')" class="ribbon-tab">Protect</button>
+        <button data-tab="view" onclick="switchRibbon('view')" class="ribbon-tab">View</button>
+      </div>
+      <div class="hidden xl:flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 shrink-0 pl-3">
+        <span class="w-2 h-2 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50"></span>
+        <span id="save-status-text">Siap digunakan</span>
+      </div>
+    </div>
+
+    <!-- Contextual Ribbon Toolbar (Touch-Friendly Horizontal Scroll) -->
+    <div id="ribbon-toolbar" class="px-2.5 sm:px-4 py-2 bg-white dark:bg-slate-950 flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+  </header>
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="image-upload-input" accept="image/*" class="hidden" onchange="handleImageUpload(event)" />
+  <input type="file" id="pdf-upload-input" accept="application/pdf,.pdf" class="hidden" onchange="handlePdfFileInput(event)" />
+
+  <!-- =========================================================
+       2. FLOATING MINI FORMATTING TOOLBAR (ABOVE SELECTED TEXT)
+  ========================================================== -->
+  <div id="floating-text-toolbar" onmousedown="event.preventDefault()" class="no-print hidden fixed z-50 bg-slate-900/95 dark:bg-slate-800/95 backdrop-blur-md text-white px-2 py-1.5 rounded-2xl shadow-2xl border border-slate-700/80 flex items-center gap-1 text-xs">
+    <button onmousedown="event.preventDefault()" onclick="applyTextFormat('bold')" title="Bold" class="p-1.5 rounded-lg hover:bg-slate-700 transition"><i data-lucide="bold" class="w-3.5 h-3.5"></i></button>
+    <button onmousedown="event.preventDefault()" onclick="applyTextFormat('italic')" title="Italic" class="p-1.5 rounded-lg hover:bg-slate-700 transition"><i data-lucide="italic" class="w-3.5 h-3.5"></i></button>
+    <button onmousedown="event.preventDefault()" onclick="applyTextFormat('underline')" title="Underline" class="p-1.5 rounded-lg hover:bg-slate-700 transition"><i data-lucide="underline" class="w-3.5 h-3.5"></i></button>
+    <div class="w-px h-4 bg-slate-700 mx-0.5"></div>
+    <button onmousedown="event.preventDefault()" onclick="nudgeActiveFontSize(-2)" title="Perkecil Font" class="px-1.5 py-1 rounded-lg hover:bg-slate-700 font-bold text-[11px]">A-</button>
+    <button onmousedown="event.preventDefault()" onclick="nudgeActiveFontSize(2)" title="Perbesar Font" class="px-1.5 py-1 rounded-lg hover:bg-slate-700 font-bold text-[11px]">A+</button>
+    <div class="w-px h-4 bg-slate-700 mx-0.5"></div>
+    <label title="Warna Teks" class="p-1 rounded-lg hover:bg-slate-700 cursor-pointer flex items-center">
+      <input id="floating-color-picker" type="color" value="#1e293b" oninput="applyTextFormat('foreColor', this.value)" class="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0" />
+    </label>
+    <button id="floating-revert-btn" onmousedown="event.preventDefault()" onclick="revertActivePdfBlock()" title="Kembalikan Teks Asli" class="hidden p-1.5 rounded-lg hover:bg-amber-600/80 text-amber-300 hover:text-white transition"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i></button>
+    <div class="w-px h-4 bg-slate-700 mx-0.5"></div>
+    <button onmousedown="event.preventDefault()" onclick="deleteActiveEditableBlock()" title="Hapus Blok Teks" class="p-1.5 rounded-lg hover:bg-red-600/80 text-red-400 hover:text-white transition"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+  </div>
+
+  <!-- Mobile Drawer Backdrop -->
+  <div id="mobile-drawer-backdrop" onclick="closeAllMobileDrawers()" class="no-print hidden lg:hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs transition-opacity"></div>
+
+  <!-- =========================================================
+       3. MAIN WORKSPACE (LEFT SIDEBAR, CANVAS, RIGHT INSPECTOR)
+  ========================================================== -->
+  <div class="flex-1 flex overflow-hidden relative">
+
+    <!-- LEFT SIDEBAR (Desktop Docked / Mobile Slide-Over Drawer) -->
+    <aside id="left-sidebar-wrapper" class="no-print hidden lg:flex h-full z-30 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 select-none">
+      <!-- Slim Icon Rail -->
+      <div class="w-12 flex flex-col items-center py-3 gap-2 bg-slate-50/90 dark:bg-slate-900/90 border-r border-slate-200 dark:border-slate-800 shrink-0">
+        <button onclick="switchLeftTab('thumbnails')" id="left-btn-thumbnails" title="Thumbnails Halaman" class="left-strip-btn p-2.5 rounded-xl bg-foxit-500/15 text-foxit-600 dark:text-foxit-400 transition relative">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+        </button>
+        <button onclick="switchLeftTab('bookmarks')" id="left-btn-bookmarks" title="Bookmarks" class="left-strip-btn p-2.5 rounded-xl text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition relative">
+          <i data-lucide="bookmark" class="w-4 h-4"></i>
+        </button>
+        <button onclick="switchLeftTab('comments')" id="left-btn-comments" title="Daftar Anotasi" class="left-strip-btn p-2.5 rounded-xl text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition relative">
+          <i data-lucide="message-square" class="w-4 h-4"></i>
+          <span id="comments-badge" class="hidden absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-foxit-500"></span>
+        </button>
+      </div>
+
+      <!-- Panel Content -->
+      <div id="left-sidebar-panel" class="w-56 flex-1 flex flex-col h-full bg-white dark:bg-slate-950 min-w-0">
+        <div class="px-3.5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h3 id="left-panel-title" class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate">Thumbnails</h3>
+          <button onclick="toggleLeftSidebar()" title="Tutup Panel" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+            <i data-lucide="x" class="w-4 h-4 lg:hidden"></i>
+            <i data-lucide="panel-left-close" class="w-3.5 h-3.5 hidden lg:block"></i>
+          </button>
+        </div>
+        <div id="left-panel-body" class="flex-1 overflow-y-auto p-3 space-y-3"></div>
+      </div>
+    </aside>
+
+    <!-- CENTER STUDIO WORKSPACE -->
+    <main id="workspace-scroll" class="flex-1 overflow-auto studio-canvas-bg relative flex flex-col items-center py-4 sm:py-6 px-2.5 sm:px-6">
+      <!-- Floating Find & Replace Panel (Responsive Mobile + Desktop) -->
+      <div id="find-replace-panel" class="no-print hidden fixed top-28 left-1/2 -translate-x-1/2 lg:left-auto lg:translate-x-0 lg:right-72 z-40 w-[92vw] max-w-sm bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-foxit-500"></i> Cari &amp; Ganti Teks
+          </span>
+          <button onclick="toggleFindPanel(false)" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <input id="find-input" type="text" placeholder="Cari kata..." oninput="performFind()" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:border-foxit-500" />
+          <span id="find-counter" class="text-[11px] font-semibold text-slate-400 min-w-[36px] text-center">0/0</span>
+          <button onclick="navigateFind(-1)" title="Sebelumnya" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200"><i data-lucide="chevron-up" class="w-3.5 h-3.5"></i></button>
+          <button onclick="navigateFind(1)" title="Berikutnya" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200"><i data-lucide="chevron-down" class="w-3.5 h-3.5"></i></button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <input id="replace-input" type="text" placeholder="Ganti dengan..." class="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 focus:outline-none focus:border-foxit-500" />
+          <button onclick="replaceCurrentMatch()" class="px-3 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-foxit-500 hover:text-white font-semibold transition">Ganti</button>
+          <button onclick="replaceAllMatches()" class="px-3 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white font-semibold transition">Semua</button>
+        </div>
+      </div>
+
+      <!-- Active Tool Glass Pill Banner -->
+      <div id="tool-hint-banner" class="no-print sticky top-0 z-30 mb-4 px-3.5 py-1.5 rounded-full bg-slate-900/85 dark:bg-slate-800/90 text-white text-[11px] sm:text-xs font-medium shadow-lg backdrop-blur-md flex items-center gap-2 max-w-[92vw]">
+        <span class="w-2 h-2 rounded-full bg-foxit-500 animate-pulse shrink-0"></span>
+        <span id="tool-hint-text" class="truncate">Mode Edit Teks Aktif: Klik teks mana saja untuk mengedit langsung.</span>
+      </div>
+
+      <!-- Pages Container -->
+      <div id="pages-container" class="flex flex-col items-center gap-6 pb-24 lg:pb-16 edit-mode-active"></div>
+    </main>
+
+    <!-- RIGHT PROPERTIES INSPECTOR (Desktop Docked / Mobile Bottom Sheet) -->
+    <aside id="right-sidebar-panel" class="no-print hidden lg:flex w-64 h-full bg-white dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 flex-col z-30 select-none">
+      <!-- Mobile Bottom Sheet Drag Indicator -->
+      <div class="lg:hidden flex justify-center pt-2.5 pb-1">
+        <div class="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700"></div>
+      </div>
+      <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4 text-foxit-500"></i>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Properti &amp; Format</h3>
+        </div>
+        <button onclick="toggleRightSidebar()" title="Tutup Panel" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+          <i data-lucide="x" class="w-4 h-4 lg:hidden"></i>
+          <i data-lucide="panel-right-close" class="w-3.5 h-3.5 hidden lg:block"></i>
+        </button>
+      </div>
+      <div id="right-panel-body" class="flex-1 overflow-y-auto p-4 space-y-5 text-xs"></div>
+    </aside>
+  </div>
+
+  <!-- =========================================================
+       4A. DESKTOP BOTTOM STATUS BAR (lg and up)
+  ========================================================== -->
+  <footer class="no-print hidden lg:flex h-9 px-4 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 z-40 select-none">
+    <div class="flex items-center gap-3">
+      <button onclick="toggleLeftSidebar()" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-foxit-500 transition" title="Toggle Panel Kiri">
+        <i data-lucide="sidebar" class="w-3.5 h-3.5"></i>
+      </button>
+      <span class="text-slate-300 dark:text-slate-700">|</span>
+      <div class="flex items-center gap-1.5">
+        <span class="font-semibold text-slate-500">Alat:</span>
+        <span id="status-active-tool" class="px-2 py-0.5 rounded-full bg-foxit-500/10 text-foxit-600 dark:text-foxit-400 font-semibold">Edit Text</span>
+      </div>
+      <span class="text-slate-300 dark:text-slate-700">|</span>
+      <span id="status-word-count" class="text-slate-500 font-medium">0 kata</span>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button onclick="goToPage(appState.currentPage - 1)" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" title="Sebelumnya">
+        <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+      </button>
+      <div class="flex items-center gap-1.5">
+        <span>Hal.</span>
+        <input id="page-input" type="number" min="1" value="1" onchange="goToPage(parseInt(this.value))" class="w-11 text-center py-0.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-foxit-500" />
+        <span>/ <strong id="total-pages-label">2</strong></span>
+      </div>
+      <button onclick="goToPage(appState.currentPage + 1)" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" title="Berikutnya">
+        <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+      </button>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button onclick="fitWidth()" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-medium" title="Fit Width">
+        <i data-lucide="move-horizontal" class="w-3.5 h-3.5"></i><span>Fit Width</span>
+      </button>
+      <button onclick="fitPage()" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-medium" title="Fit Page">
+        <i data-lucide="maximize" class="w-3.5 h-3.5"></i><span>Fit Page</span>
+      </button>
+      <span class="text-slate-300 dark:text-slate-700">|</span>
+      <button onclick="changeZoom(-10)" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="minus" class="w-3 h-3"></i></button>
+      <input id="zoom-slider" type="range" min="40" max="200" step="5" value="100" oninput="setZoom(parseInt(this.value))" class="w-24 accent-foxit-500 cursor-pointer" />
+      <button onclick="changeZoom(10)" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="plus" class="w-3 h-3"></i></button>
+      <span id="zoom-label" class="w-10 text-right font-bold text-slate-700 dark:text-slate-200">100%</span>
+    </div>
+  </footer>
+
+  <!-- =========================================================
+       4B. SMARTPHONE / TABLET BOTTOM ACTION DOCK (< lg)
+  ========================================================== -->
+  <nav class="no-print lg:hidden h-14 px-2 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex items-center justify-around z-40 select-none shadow-[0_-6px_20px_rgba(15,23,42,0.08)]">
+    <button onclick="toggleLeftSidebar()" class="flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-slate-600 dark:text-slate-300 hover:text-foxit-500 transition">
+      <i data-lucide="layout-grid" class="w-4 h-4"></i>
+      <span class="text-[10px] font-semibold">Halaman</span>
+    </button>
+    <button onclick="setTool('edit')" id="mob-nav-edit" class="flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-foxit-600 dark:text-foxit-400 transition">
+      <i data-lucide="file-edit" class="w-4 h-4"></i>
+      <span class="text-[10px] font-semibold">Edit Teks</span>
+    </button>
+    <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/90 px-2 py-1 rounded-full border border-slate-200/80 dark:border-slate-700">
+      <button onclick="changeZoom(-15)" class="p-1 rounded-full hover:bg-white dark:hover:bg-slate-700"><i data-lucide="minus" class="w-3 h-3"></i></button>
+      <button onclick="fitWidth()" id="mobile-zoom-label" class="text-[11px] font-bold px-1 text-slate-700 dark:text-slate-200 min-w-[38px] text-center">100%</button>
+      <button onclick="changeZoom(15)" class="p-1 rounded-full hover:bg-white dark:hover:bg-slate-700"><i data-lucide="plus" class="w-3 h-3"></i></button>
+    </div>
+    <button onclick="openModal('signature-modal')" class="flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-slate-600 dark:text-slate-300 hover:text-foxit-500 transition">
+      <i data-lucide="pen-tool" class="w-4 h-4"></i>
+      <span class="text-[10px] font-semibold">TTD</span>
+    </button>
+    <button onclick="toggleRightSidebar()" class="flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-slate-600 dark:text-slate-300 hover:text-foxit-500 transition">
+      <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+      <span class="text-[10px] font-semibold">Properti</span>
+    </button>
+  </nav>
+
+  <!-- =========================================================
+       5. MODALS (SIGNATURE, WATERMARK, HEADER/FOOTER, TEXT EXTRACTOR, PROGRESS)
+  ========================================================== -->
+  <!-- Digital Signature Modal -->
+  <div id="signature-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="pen-tool" class="w-4 h-4 text-foxit-500"></i>
+          <h3 class="font-bold text-sm text-slate-800 dark:text-white">Tanda Tangan Digital</h3>
+        </div>
+        <button onclick="closeModal('signature-modal')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div class="flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-semibold">
+          <button id="sig-tab-draw" onclick="switchSigMode('draw')" class="flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-700 text-foxit-600 dark:text-foxit-400 shadow-xs transition">Gambar (Draw)</button>
+          <button id="sig-tab-type" onclick="switchSigMode('type')" class="flex-1 py-1.5 rounded-lg text-slate-500 transition">Ketik Kaligrafi</button>
+        </div>
+
+        <div id="sig-pane-draw" class="space-y-2">
+          <div class="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl bg-slate-50 overflow-hidden relative">
+            <canvas id="signature-pad" width="400" height="150" class="w-full h-36 cursor-crosshair touch-none"></canvas>
+            <span class="absolute bottom-2 left-3 text-[10px] text-slate-400 pointer-events-none">Gambar tanda tangan di sini</span>
+          </div>
+          <div class="flex items-center justify-between text-xs">
+            <div class="flex items-center gap-2">
+              <span class="text-slate-500">Warna Tinta:</span>
+              <input id="sig-color-input" type="color" value="#0f172a" class="w-5 h-5 rounded cursor-pointer border-0 bg-transparent" />
+            </div>
+            <button onclick="clearSignaturePad()" class="text-slate-500 hover:text-foxit-500 font-medium">Bersihkan</button>
+          </div>
+        </div>
+
+        <div id="sig-pane-type" class="hidden space-y-3">
+          <input id="sig-type-input" type="text" value="Rendra Pratama" oninput="renderTypedSigPreview()" placeholder="Ketik nama Anda..." class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:border-foxit-500" />
+          <div class="flex items-center gap-2 text-xs">
+            <select id="sig-font-select" onchange="renderTypedSigPreview()" class="flex-1 px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800">
+              <option value="Dancing Script">Dancing Script (Kaligrafi)</option>
+              <option value="Playfair Display">Playfair Display (Formal)</option>
+              <option value="Inter">Inter (Modern)</option>
+            </select>
+            <input id="sig-type-color" type="color" value="#0f172a" oninput="renderTypedSigPreview()" class="w-8 h-8 rounded-lg cursor-pointer border border-slate-300 bg-transparent" />
+          </div>
+          <div class="h-24 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center overflow-hidden px-4">
+            <span id="sig-type-preview" class="text-4xl font-script text-slate-900 select-none">Rendra Pratama</span>
+          </div>
+        </div>
+
+        <div id="saved-signatures-section" class="hidden space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <span class="text-[11px] font-bold uppercase text-slate-400">Tersimpan</span>
+          <div id="saved-signatures-list" class="flex gap-2 overflow-x-auto pb-1"></div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-1">
+          <button onclick="closeModal('signature-modal')" class="px-4 py-2 rounded-xl text-xs font-medium border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">Batal</button>
+          <button onclick="applySignature()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-foxit-500 hover:bg-foxit-600 text-white shadow-sm">Simpan &amp; Gunakan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Watermark Modal -->
+  <div id="watermark-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-sm overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="droplet" class="w-4 h-4 text-foxit-500"></i>
+          <h3 class="font-bold text-sm text-slate-800 dark:text-white">Watermark Kustom</h3>
+        </div>
+        <button onclick="closeModal('watermark-modal')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3.5 text-xs">
+        <div>
+          <label class="block font-semibold mb-1">Teks Watermark</label>
+          <input id="wm-text" type="text" placeholder="Contoh: CONFIDENTIAL" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:border-foxit-500" />
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button onclick="document.getElementById('wm-text').value='CONFIDENTIAL'" class="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-900/30 text-red-600 font-semibold">CONFIDENTIAL</button>
+          <button onclick="document.getElementById('wm-text').value='DRAFT'" class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-600 font-semibold">DRAFT</button>
+          <button onclick="document.getElementById('wm-text').value='RAHASIA'" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 font-semibold">RAHASIA</button>
+          <button onclick="document.getElementById('wm-text').value=''" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-400">Hapus</button>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold mb-1">Ukuran (<span id="wm-size-val">72</span>px)</label>
+            <input id="wm-size" type="range" min="28" max="120" value="72" oninput="document.getElementById('wm-size-val').textContent=this.value" class="w-full accent-foxit-500" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Rotasi (<span id="wm-rot-val">-45</span>°)</label>
+            <input id="wm-rot" type="range" min="-90" max="90" value="-45" oninput="document.getElementById('wm-rot-val').textContent=this.value" class="w-full accent-foxit-500" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Opasitas (<span id="wm-op-val">18</span>%)</label>
+            <input id="wm-op" type="range" min="5" max="60" value="18" oninput="document.getElementById('wm-op-val').textContent=this.value" class="w-full accent-foxit-500" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Warna</label>
+            <input id="wm-color" type="color" value="#64748b" class="w-full h-8 rounded-lg cursor-pointer border border-slate-300 bg-transparent" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button onclick="closeModal('watermark-modal')" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700">Batal</button>
+          <button onclick="applyWatermark()" class="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white font-semibold">Terapkan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header / Footer & Auto Page Numbers Modal -->
+  <div id="header-footer-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-sm overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="hash" class="w-4 h-4 text-foxit-500"></i>
+          <h3 class="font-bold text-sm text-slate-800 dark:text-white">Header, Footer &amp; Nomor Halaman</h3>
+        </div>
+        <button onclick="closeModal('header-footer-modal')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 space-y-3.5 text-xs">
+        <div>
+          <label class="block font-semibold mb-1">Teks Header (Atas)</label>
+          <input id="hf-header" type="text" placeholder="Contoh: Dokumen Resmi Perusahaan" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:border-foxit-500" />
+        </div>
+        <div>
+          <label class="block font-semibold mb-1">Teks Footer (Bawah Kiri)</label>
+          <input id="hf-footer" type="text" placeholder="Contoh: Rahasia — Internal Only" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:outline-none focus:border-foxit-500" />
+        </div>
+        <label class="flex items-center gap-2 cursor-pointer pt-1">
+          <input id="hf-pagenum" type="checkbox" class="accent-foxit-500 w-4 h-4 rounded" />
+          <span class="font-semibold">Tampilkan Nomor Halaman Otomatis (Hal. X / Y)</span>
+        </label>
+        <div class="flex justify-end gap-2 pt-2">
+          <button onclick="closeModal('header-footer-modal')" class="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700">Batal</button>
+          <button onclick="applyHeaderFooter()" class="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white font-semibold">Terapkan ke Semua</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Text Extractor Modal -->
+  <div id="text-extractor-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh]">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="file-search" class="w-4 h-4 text-foxit-500"></i>
+          <h3 class="font-bold text-sm text-slate-800 dark:text-white">Ekstrak Teks Dokumen</h3>
+        </div>
+        <button onclick="closeModal('text-extractor-modal')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-5 flex-1 flex flex-col gap-3 overflow-hidden">
+        <p class="text-xs text-slate-500">Seluruh teks dari setiap halaman dokumen aktif telah diekstrak dan siap disalin.</p>
+        <textarea id="extracted-text-area" readonly class="w-full flex-1 min-h-[240px] p-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs leading-relaxed focus:outline-none resize-none"></textarea>
+        <div class="flex justify-end gap-2">
+          <button onclick="closeModal('text-extractor-modal')" class="px-4 py-2 rounded-xl text-xs border border-slate-300 dark:border-slate-700">Tutup</button>
+          <button onclick="copyExtractedText()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-foxit-500 hover:bg-foxit-600 text-white flex items-center gap-1.5">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i> Salin Semua Teks
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Progress Modal -->
+  <div id="progress-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-sm p-6 text-center space-y-4">
+      <div class="w-12 h-12 rounded-2xl bg-foxit-500/15 text-foxit-500 flex items-center justify-center mx-auto">
+        <i data-lucide="loader-2" class="w-6 h-6 animate-spin"></i>
+      </div>
+      <div>
+        <h3 id="progress-title" class="font-bold text-sm text-slate-800 dark:text-white">Memproses PDF...</h3>
+        <p id="progress-subtitle" class="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5"></p>
+      </div>
+      <div class="space-y-1.5">
+        <div class="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+          <div id="progress-bar" class="h-full bg-gradient-to-r from-foxit-500 to-amber-500 rounded-full transition-all duration-200" style="width: 10%"></div>
+        </div>
+        <p id="progress-status" class="text-[11px] font-medium text-slate-600 dark:text-slate-300">Menyiapkan...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drag & Drop PDF Visual Overlay -->
+  <div id="drag-drop-overlay" class="no-print hidden fixed inset-0 z-50 bg-foxit-500/15 backdrop-blur-sm border-4 border-dashed border-foxit-500 flex items-center justify-center pointer-events-none p-4">
+    <div class="bg-white dark:bg-slate-900 px-8 py-6 rounded-2xl shadow-2xl border border-foxit-300 text-center space-y-2 max-w-sm">
+      <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-foxit-500 to-amber-500 text-white flex items-center justify-center mx-auto shadow-lg">
+        <i data-lucide="upload-cloud" class="w-7 h-7"></i>
+      </div>
+      <h3 class="font-bold text-base text-slate-900 dark:text-white">Lepaskan File PDF di Sini</h3>
+      <p class="text-xs text-slate-500">Halaman &amp; lapisan teks akan otomatis diekstrak dengan background tetap utuh</p>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="no-print fixed bottom-16 lg:bottom-12 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-[90vw]"></div>
+
+  <!-- =========================================================
+       6. JAVASCRIPT APPLICATION LOGIC
+  ========================================================== -->
+  <script>
+    // ---------------------------------------------------------
+    // SAMPLE DOCUMENT HTML TEMPLATES
+    // ---------------------------------------------------------
+    const SAMPLE_PAGE_1_HTML = `
+      <div class="p-12 h-full flex flex-col justify-between text-slate-800 select-text">
+        <div>
+          <div class="flex items-center justify-between border-b-2 border-foxit-500 pb-5 mb-8">
+            <div>
+              <span data-editable="true" class="inline-block text-[11px] font-bold uppercase tracking-widest text-foxit-600 bg-foxit-50 px-2.5 py-1 rounded mb-2">Dokumen Proposal Resmi</span>
+              <h1 data-editable="true" class="text-3xl font-extrabold tracking-tight text-slate-900">Proposal Proyek Transformasi Digital 2026</h1>
+            </div>
+            <div class="text-right text-xs text-slate-500">
+              <p data-editable="true" class="font-bold text-slate-800">PT Nusantara Teknologi</p>
+              <p data-editable="true">No. Ref: NT-2026/PR-084</p>
+              <p data-editable="true">Jakarta, Desember 2026</p>
+            </div>
+          </div>
+
+          <h2 data-editable="true" class="text-lg font-bold text-slate-900 mb-2">1. Ringkasan Eksekutif</h2>
+          <p data-editable="true" class="text-[13.5px] leading-relaxed text-slate-600 mb-6">
+            Dokumen ini memaparkan rencana strategis modernisasi infrastruktur dokumen digital perusahaan melalui implementasi sistem manajemen PDF terpadu. Klik langsung pada paragraf ini dalam mode <strong>Edit Text</strong> untuk mengubah isi, warna, atau gaya huruf secara instan.
+          </p>
+
+          <div class="grid grid-cols-3 gap-4 mb-8">
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <p data-editable="true" class="text-[11px] font-semibold uppercase text-slate-400">Target Efisiensi</p>
+              <p data-editable="true" class="text-2xl font-extrabold text-foxit-600 mt-1">+68%</p>
+              <p data-editable="true" class="text-xs text-slate-500 mt-1">Penghematan waktu proses</p>
+            </div>
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <p data-editable="true" class="text-[11px] font-semibold uppercase text-slate-400">Estimasi Anggaran</p>
+              <p data-editable="true" class="text-2xl font-extrabold text-slate-900 mt-1">Rp 420 Jt</p>
+              <p data-editable="true" class="text-xs text-slate-500 mt-1">Implementasi 2 Kuartal</p>
+            </div>
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <p data-editable="true" class="text-[11px] font-semibold uppercase text-slate-400">Keamanan Data</p>
+              <p data-editable="true" class="text-2xl font-extrabold text-emerald-600 mt-1">AES-256</p>
+              <p data-editable="true" class="text-xs text-slate-500 mt-1">Enkripsi &amp; Tanda Tangan</p>
+            </div>
+          </div>
+
+          <h2 data-editable="true" class="text-lg font-bold text-slate-900 mb-2">2. Ruang Lingkup Pekerjaan</h2>
+          <ul class="list-disc pl-5 space-y-2 text-[13.5px] text-slate-600 mb-6">
+            <li data-editable="true">Digitalisasi arsip fisik menjadi dokumen PDF interaktif dengan lapisan teks yang dapat dicari.</li>
+            <li data-editable="true">Integrasi tanda tangan digital, stempel persetujuan, dan perlindungan watermark otomatis.</li>
+            <li data-editable="true">Pelatihan tim operasional untuk alur kerja kolaborasi dan anotasi dokumen tanpa kertas.</li>
+          </ul>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
+          <span data-editable="true">PDF Studio Pro — Proposal Transformasi Digital 2026</span>
+          <span data-editable="true">Halaman 1</span>
+        </div>
+      </div>
+    `;
+
+    const SAMPLE_PAGE_2_HTML = `
+      <div class="p-12 h-full flex flex-col justify-between text-slate-800 select-text">
+        <div>
+          <h2 data-editable="true" class="text-lg font-bold text-slate-900 mb-3 border-b border-slate-200 pb-2">3. Jadwal Implementasi &amp; Rincian Biaya</h2>
+          <table class="w-full text-left border-collapse text-xs mb-8">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700 border-b border-slate-300">
+                <th data-editable="true" class="p-3 font-bold">Tahapan</th>
+                <th data-editable="true" class="p-3 font-bold">Deliverable Utama</th>
+                <th data-editable="true" class="p-3 font-bold">Durasi</th>
+                <th data-editable="true" class="p-3 font-bold text-right">Biaya</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+              <tr>
+                <td data-editable="true" class="p-3 font-semibold">Fase 1: Audit</td>
+                <td data-editable="true" class="p-3 text-slate-600">Pemetaan alur dokumen &amp; keamanan</td>
+                <td data-editable="true" class="p-3">3 Minggu</td>
+                <td data-editable="true" class="p-3 text-right font-mono">Rp 85.000.000</td>
+              </tr>
+              <tr>
+                <td data-editable="true" class="p-3 font-semibold">Fase 2: Migrasi</td>
+                <td data-editable="true" class="p-3 text-slate-600">Konversi arsip &amp; integrasi PDF Studio</td>
+                <td data-editable="true" class="p-3">8 Minggu</td>
+                <td data-editable="true" class="p-3 text-right font-mono">Rp 235.000.000</td>
+              </tr>
+              <tr>
+                <td data-editable="true" class="p-3 font-semibold">Fase 3: Go-Live</td>
+                <td data-editable="true" class="p-3 text-slate-600">Pelatihan pengguna &amp; dukungan penuh</td>
+                <td data-editable="true" class="p-3">4 Minggu</td>
+                <td data-editable="true" class="p-3 text-right font-mono">Rp 100.000.000</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="p-4 rounded-xl bg-foxit-50 border-l-4 border-foxit-500 mb-14">
+            <p data-editable="true" class="text-xs font-bold text-foxit-700 mb-1">Catatan Persetujuan</p>
+            <p data-editable="true" class="text-xs text-slate-600 leading-relaxed">
+              Anda dapat menambahkan tanda tangan digital melalui tab <strong>Home &rarr; Tanda Tangan</strong> atau menempelkan stempel <strong>APPROVED</strong> melalui tab <strong>Comment</strong> pada area di bawah ini.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-10 mt-8">
+            <div class="border-t border-slate-400 pt-3">
+              <p data-editable="true" class="text-xs font-bold text-slate-800">Rendra Pratama</p>
+              <p data-editable="true" class="text-[11px] text-slate-500">Direktur Transformasi Digital</p>
+            </div>
+            <div class="border-t border-slate-400 pt-3">
+              <p data-editable="true" class="text-xs font-bold text-slate-800">Nadia Kusuma</p>
+              <p data-editable="true" class="text-[11px] text-slate-500">VP Operasional &amp; Kepatuhan</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
+          <span data-editable="true">PDF Studio Pro — Proposal Transformasi Digital 2026</span>
+          <span data-editable="true">Halaman 2</span>
+        </div>
+      </div>
+    `;
+
+    function BLANK_PAGE_HTML(pageNum) {
+      return `
+        <div class="p-12 h-full flex flex-col justify-between text-slate-800 select-text">
+          <div>
+            <h2 data-editable="true" class="text-2xl font-bold text-slate-900 mb-4">Halaman Baru ${pageNum}</h2>
+            <p data-editable="true" class="text-sm text-slate-600 leading-relaxed">
+              Klik teks ini untuk mulai mengetik isi dokumen Anda, atau gunakan alat Anotasi, Gambar, Bentuk, dan Tanda Tangan di Ribbon atas.
+            </p>
+          </div>
+          <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
+            <span data-editable="true">PDF Studio Pro</span>
+            <span data-editable="true">Halaman ${pageNum}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // ---------------------------------------------------------
+    // APPLICATION STATE & RUNTIME PDF CANVAS STORE
+    // ---------------------------------------------------------
+    const pdfCanvasStore = {};
+
+    const appState = {
+      documents: [
+        {
+          id: 'doc-1',
+          name: 'Proposal_Bisnis_2026.pdf',
+          watermark: { text: '', size: 72, rotation: -45, opacity: 18, color: '#64748b' },
+          headerFooter: { header: '', footer: '', showPageNum: false },
+          pages: [
+            { id: 'p-init-1', width: 794, height: 1123, rotation: 0, html: SAMPLE_PAGE_1_HTML, bgImage: null, textBlocks: [], overlays: [], canvasData: null },
+            { id: 'p-init-2', width: 794, height: 1123, rotation: 0, html: SAMPLE_PAGE_2_HTML, bgImage: null, textBlocks: [], overlays: [], canvasData: null }
+          ]
+        }
+      ],
+      activeDocId: 'doc-1',
+      activeRibbon: 'home',
+      activeTool: 'edit',
+      activeStamp: 'APPROVED',
+      activeShape: 'rect',
+      pendingSignatureData: null,
+      savedSignatures: [],
+      sigMode: 'draw',
+      zoom: 100,
+      viewMode: 'continuous',
+      darkMode: false,
+      leftSidebarOpen: true,
+      leftTab: 'thumbnails',
+      rightSidebarOpen: true,
+      currentPage: 1,
+      activeEditableEl: null,
+      toolProps: {
+        fontFamily: 'Inter',
+        fontSize: 14,
+        textColor: '#1e293b',
+        bgHighlight: '#fef08a',
+        strokeColor: '#ef4444',
+        strokeWidth: 3,
+        highlightColor: '#fde047',
+        opacity: 0.45
+      },
+      findState: { matches: [], currentIndex: -1 },
+      undoStack: [],
+      redoStack: []
+    };
+
+    function getActiveDoc() {
+      return appState.documents.find(d => d.id === appState.activeDocId) || appState.documents[0];
+    }
+
+    function isMobileViewport() {
+      return window.innerWidth < 1024;
+    }
+
+    // ---------------------------------------------------------
+    // RESPONSIVE DRAWER MANAGEMENT (DESKTOP + SMARTPHONE)
+    // ---------------------------------------------------------
+    function syncResponsiveSidebars() {
+      const leftWrap = document.getElementById('left-sidebar-wrapper');
+      const rightPanel = document.getElementById('right-sidebar-panel');
+      const backdrop = document.getElementById('mobile-drawer-backdrop');
+
+      if (isMobileViewport()) {
+        // Mobile: slide-over drawers
+        leftWrap.classList.add('mobile-drawer-left');
+        rightPanel.classList.add('mobile-drawer-right');
+
+        leftWrap.classList.toggle('hidden', !appState.leftSidebarOpen);
+        leftWrap.classList.toggle('flex', appState.leftSidebarOpen);
+
+        rightPanel.classList.toggle('hidden', !appState.rightSidebarOpen);
+        rightPanel.classList.toggle('flex', appState.rightSidebarOpen);
+
+        const anyOpen = appState.leftSidebarOpen || appState.rightSidebarOpen;
+        backdrop.classList.toggle('hidden', !anyOpen);
+      } else {
+        // Desktop: docked panels
+        leftWrap.classList.remove('mobile-drawer-left');
+        rightPanel.classList.remove('mobile-drawer-right');
+        backdrop.classList.add('hidden');
+
+        leftWrap.classList.toggle('hidden', !appState.leftSidebarOpen);
+        leftWrap.classList.toggle('lg:flex', appState.leftSidebarOpen);
+        leftWrap.classList.toggle('flex', appState.leftSidebarOpen);
+
+        rightPanel.classList.toggle('hidden', !appState.rightSidebarOpen);
+        rightPanel.classList.toggle('lg:flex', appState.rightSidebarOpen);
+        rightPanel.classList.toggle('flex', appState.rightSidebarOpen);
+      }
+    }
+
+    function closeAllMobileDrawers() {
+      if (!isMobileViewport()) return;
+      appState.leftSidebarOpen = false;
+      appState.rightSidebarOpen = false;
+      syncResponsiveSidebars();
+    }
+
+    function toggleLeftSidebar() {
+      appState.leftSidebarOpen = !appState.leftSidebarOpen;
+      if (isMobileViewport() && appState.leftSidebarOpen) appState.rightSidebarOpen = false;
+      syncResponsiveSidebars();
+      renderRibbon();
+    }
+
+    function toggleRightSidebar() {
+      appState.rightSidebarOpen = !appState.rightSidebarOpen;
+      if (isMobileViewport() && appState.rightSidebarOpen) appState.leftSidebarOpen = false;
+      syncResponsiveSidebars();
+      renderRibbon();
+    }
+
+    // ---------------------------------------------------------
+    // TOAST & MODAL HELPERS
+    // ---------------------------------------------------------
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-slate-900/95 text-white border-slate-700',
+        success: 'bg-emerald-600/95 text-white border-emerald-500',
+        warning: 'bg-amber-600/95 text-white border-amber-500'
+      };
+      toast.className = `px-4 py-2.5 rounded-2xl shadow-xl border backdrop-blur-md text-xs font-medium flex items-center gap-2 transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<i data-lucide="${type === 'success' ? 'check-circle-2' : 'info'}" class="w-4 h-4 shrink-0"></i><span>${message}</span>`;
+      container.appendChild(toast);
+      lucide.createIcons();
+      requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 2600);
+    }
+
+    function openModal(id) {
+      closeAllMobileDrawers();
+      document.getElementById(id).classList.remove('hidden');
+      if (id === 'watermark-modal') {
+        const wm = getActiveDoc().watermark;
+        document.getElementById('wm-text').value = wm.text || '';
+        document.getElementById('wm-size').value = wm.size || 72;
+        document.getElementById('wm-size-val').textContent = wm.size || 72;
+        document.getElementById('wm-rot').value = wm.rotation ?? -45;
+        document.getElementById('wm-rot-val').textContent = wm.rotation ?? -45;
+        document.getElementById('wm-op').value = wm.opacity || 18;
+        document.getElementById('wm-op-val').textContent = wm.opacity || 18;
+        document.getElementById('wm-color').value = wm.color || '#64748b';
+      } else if (id === 'header-footer-modal') {
+        const hf = getActiveDoc().headerFooter;
+        document.getElementById('hf-header').value = hf.header || '';
+        document.getElementById('hf-footer').value = hf.footer || '';
+        document.getElementById('hf-pagenum').checked = !!hf.showPageNum;
+      } else if (id === 'signature-modal') {
+        initSignaturePad();
+        renderSavedSignatures();
+      } else if (id === 'text-extractor-modal') {
+        populateExtractedText();
+      }
+      lucide.createIcons();
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    function showProgress(title, subtitle, percent, status) {
+      document.getElementById('progress-title').textContent = title;
+      document.getElementById('progress-subtitle').textContent = subtitle;
+      document.getElementById('progress-bar').style.width = `${percent}%`;
+      document.getElementById('progress-status').textContent = status;
+      document.getElementById('progress-modal').classList.remove('hidden');
+    }
+
+    function hideProgress() {
+      document.getElementById('progress-modal').classList.add('hidden');
+    }
+
+    // ---------------------------------------------------------
+    // UNDO / REDO HISTORY
+    // ---------------------------------------------------------
+    function syncPageHtmlFromDOM() {
+      const doc = getActiveDoc();
+      doc.pages.forEach(page => {
+        if (!page.bgImage && !page.isImportedPdf) {
+          const contentEl = document.getElementById(`page-content-${page.id}`);
+          if (contentEl) page.html = contentEl.innerHTML;
+        }
+      });
+    }
+
+    function pushHistory() {
+      syncPageHtmlFromDOM();
+      const doc = getActiveDoc();
+      appState.undoStack.push(JSON.stringify(doc.pages));
+      if (appState.undoStack.length > 25) appState.undoStack.shift();
+      appState.redoStack = [];
+      updateUndoRedoButtons();
+    }
+
+    function undoAction() {
+      if (appState.undoStack.length === 0) return;
+      syncPageHtmlFromDOM();
+      const doc = getActiveDoc();
+      appState.redoStack.push(JSON.stringify(doc.pages));
+      doc.pages = JSON.parse(appState.undoStack.pop());
+      if (appState.currentPage > doc.pages.length) appState.currentPage = doc.pages.length;
+      doc.pages.forEach(p => { if (p.isImportedPdf) redrawImportedPageCanvas(p); });
+      renderAll();
+      showToast('Aksi dibatalkan (Undo)');
+    }
+
+    function redoAction() {
+      if (appState.redoStack.length === 0) return;
+      syncPageHtmlFromDOM();
+      const doc = getActiveDoc();
+      appState.undoStack.push(JSON.stringify(doc.pages));
+      doc.pages = JSON.parse(appState.redoStack.pop());
+      doc.pages.forEach(p => { if (p.isImportedPdf) redrawImportedPageCanvas(p); });
+      renderAll();
+      showToast('Aksi diulangi (Redo)');
+    }
+
+    function updateUndoRedoButtons() {
+      document.getElementById('btn-undo').disabled = appState.undoStack.length === 0;
+      document.getElementById('btn-redo').disabled = appState.redoStack.length === 0;
+    }
+
+    // ---------------------------------------------------------
+    // DOCUMENT TABS (DESKTOP + MOBILE)
+    // ---------------------------------------------------------
+    function renderDocTabs() {
+      const buildTabsHtml = () => {
+        let html = appState.documents.map(doc => {
+          const isActive = doc.id === appState.activeDocId;
+          const canClose = appState.documents.length > 1;
+          return `
+            <div onclick="switchDocument('${doc.id}')" class="cursor-pointer flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition max-w-[175px] shrink-0 ${
+              isActive
+                ? 'bg-foxit-500/12 dark:bg-foxit-500/20 border-foxit-500/40 text-foxit-700 dark:text-foxit-300 font-semibold shadow-xs'
+                : 'bg-slate-100/80 dark:bg-slate-800/70 border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+            }">
+              <i data-lucide="file-text" class="w-3.5 h-3.5 shrink-0"></i>
+              <span class="truncate">${doc.name}</span>
+              ${canClose ? `<button onclick="event.stopPropagation(); closeDocument('${doc.id}')" title="Tutup Tab" class="p-0.5 rounded-full hover:bg-slate-300/60 dark:hover:bg-slate-700 ml-0.5"><i data-lucide="x" class="w-3 h-3"></i></button>` : ''}
+            </div>
+          `;
+        }).join('');
+        html += `
+          <button onclick="createNewDocument()" title="Dokumen Baru" class="flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-foxit-500 transition shrink-0">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i><span>Baru</span>
+          </button>
+        `;
+        return html;
+      };
+
+      const markup = buildTabsHtml();
+      document.getElementById('doc-tabs-container').innerHTML = markup;
+      document.getElementById('mobile-doc-tabs-container').innerHTML = markup;
+      lucide.createIcons();
+    }
+
+    function switchDocument(docId) {
+      syncPageHtmlFromDOM();
+      appState.activeDocId = docId;
+      appState.currentPage = 1;
+      appState.undoStack = [];
+      appState.redoStack = [];
+      hideFloatingToolbar();
+      renderAll();
+    }
+
+    function closeDocument(docId) {
+      if (appState.documents.length <= 1) return;
+      appState.documents = appState.documents.filter(d => d.id !== docId);
+      if (appState.activeDocId === docId) {
+        appState.activeDocId = appState.documents[0].id;
+        appState.currentPage = 1;
+      }
+      renderAll();
+    }
+
+    function createNewDocument() {
+      syncPageHtmlFromDOM();
+      const num = appState.documents.length + 1;
+      const newDoc = {
+        id: 'doc-' + Date.now(),
+        name: `Dokumen_Baru_${num}.pdf`,
+        watermark: { text: '', size: 72, rotation: -45, opacity: 18, color: '#64748b' },
+        headerFooter: { header: '', footer: '', showPageNum: false },
+        pages: [{ id: 'p-' + Date.now(), width: 794, height: 1123, rotation: 0, html: BLANK_PAGE_HTML(1), bgImage: null, textBlocks: [], overlays: [], canvasData: null }]
+      };
+      appState.documents.push(newDoc);
+      appState.activeDocId = newDoc.id;
+      appState.currentPage = 1;
+      appState.undoStack = [];
+      appState.redoStack = [];
+      renderAll();
+      showToast(`Dokumen "${newDoc.name}" dibuat`, 'success');
+    }
+
+    // ---------------------------------------------------------
+    // MODERN RIBBON MENU (6 TABS)
+    // ---------------------------------------------------------
+    function ribbonBtn(icon, label, onClick, isActive = false, extraClass = '') {
+      return `
+        <button onclick="${onClick}" class="flex items-center sm:flex-col justify-center gap-1.5 sm:gap-1 min-h-[36px] sm:min-w-[62px] px-3 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition shrink-0 active:scale-95 ${
+          isActive
+            ? 'bg-foxit-500/15 text-foxit-600 dark:text-foxit-400 ring-1 ring-foxit-500/40 shadow-xs'
+            : 'text-slate-700 dark:text-slate-300 bg-slate-100/70 sm:bg-transparent dark:bg-slate-900/80 sm:dark:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800/90'
+        } ${extraClass}">
+          <i data-lucide="${icon}" class="w-4 h-4 shrink-0"></i>
+          <span class="leading-none whitespace-nowrap">${label}</span>
+        </button>
+      `;
+    }
+
+    function ribbonDivider() {
+      return `<div class="h-7 sm:h-9 w-px bg-slate-200 dark:bg-slate-800 mx-0.5 sm:mx-1 shrink-0"></div>`;
+    }
+
+    function switchRibbon(tab) {
+      appState.activeRibbon = tab;
+      renderRibbon();
+    }
+
+    function renderRibbon() {
+      document.querySelectorAll('.ribbon-tab').forEach(btn => {
+        const isActive = btn.dataset.tab === appState.activeRibbon;
+        btn.className = isActive
+          ? 'ribbon-tab px-3.5 py-1 text-xs font-bold rounded-full bg-foxit-500 text-white shadow-sm shadow-foxit-500/25 transition shrink-0'
+          : 'ribbon-tab px-3.5 py-1 text-xs font-semibold rounded-full text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-200 transition shrink-0';
+      });
+
+      const tb = document.getElementById('ribbon-toolbar');
+      const t = appState.activeTool;
+      let html = '';
+
+      if (appState.activeRibbon === 'home') {
+        html = `
+          ${ribbonBtn('folder-open', 'Import PDF', 'triggerPdfUpload()', false, 'text-foxit-600 dark:text-foxit-400')}
+          ${ribbonBtn('download', 'Download', 'exportRealPdf()')}
+          ${ribbonDivider()}
+          ${ribbonBtn('hand', 'Hand', "setTool('hand')", t === 'hand')}
+          ${ribbonBtn('mouse-pointer-2', 'Select', "setTool('select')", t === 'select')}
+          ${ribbonBtn('file-edit', 'Edit Text', "setTool('edit')", t === 'edit')}
+          ${ribbonBtn('type', 'Add Text', "setTool('addText')", t === 'addText')}
+          ${ribbonDivider()}
+          ${ribbonBtn('highlighter', 'Highlight', "setTool('highlight')", t === 'highlight')}
+          ${ribbonBtn('sticky-note', 'Note', "setTool('note')", t === 'note')}
+          ${ribbonBtn('pen-tool', 'Tanda Tangan', "openModal('signature-modal')", t === 'signature')}
+          ${ribbonDivider()}
+          ${ribbonBtn('search', 'Cari & Ganti', 'toggleFindPanel()')}
+          ${ribbonBtn('file-search', 'Ekstrak Teks', "openModal('text-extractor-modal')")}
+        `;
+      } else if (appState.activeRibbon === 'edit') {
+        html = `
+          ${ribbonBtn('file-edit', 'Edit Text', "setTool('edit')", t === 'edit')}
+          ${ribbonBtn('type', 'Add Text Box', "setTool('addText')", t === 'addText')}
+          ${ribbonBtn('image-plus', 'Add Image', "document.getElementById('image-upload-input').click()")}
+          ${ribbonDivider()}
+          ${ribbonBtn('search', 'Cari & Ganti', 'toggleFindPanel()')}
+          ${ribbonBtn('file-search', 'Ekstrak Teks', "openModal('text-extractor-modal')")}
+          ${ribbonDivider()}
+          ${ribbonBtn('eraser', 'Reset Coretan', 'clearCurrentPageCanvas()')}
+        `;
+      } else if (appState.activeRibbon === 'comment') {
+        html = `
+          ${ribbonBtn('highlighter', 'Highlight', "setTool('highlight')", t === 'highlight')}
+          ${ribbonBtn('pencil', 'Freehand', "setTool('draw')", t === 'draw')}
+          ${ribbonBtn('sticky-note', 'Sticky Note', "setTool('note')", t === 'note')}
+          ${ribbonDivider()}
+          ${ribbonBtn('square', 'Persegi', "selectShape('rect')", t === 'shape' && appState.activeShape === 'rect')}
+          ${ribbonBtn('circle', 'Lingkaran', "selectShape('circle')", t === 'shape' && appState.activeShape === 'circle')}
+          ${ribbonBtn('arrow-up-right', 'Panah', "selectShape('arrow')", t === 'shape' && appState.activeShape === 'arrow')}
+          ${ribbonBtn('minus', 'Garis', "selectShape('line')", t === 'shape' && appState.activeShape === 'line')}
+          ${ribbonDivider()}
+          ${ribbonBtn('stamp', 'APPROVED', "selectStamp('APPROVED')", t === 'stamp' && appState.activeStamp === 'APPROVED')}
+          ${ribbonBtn('shield-alert', 'CONFIDENTIAL', "selectStamp('CONFIDENTIAL')", t === 'stamp' && appState.activeStamp === 'CONFIDENTIAL')}
+          ${ribbonBtn('file-clock', 'DRAFT', "selectStamp('DRAFT')", t === 'stamp' && appState.activeStamp === 'DRAFT')}
+          ${ribbonBtn('alert-triangle', 'URGENT', "selectStamp('URGENT')", t === 'stamp' && appState.activeStamp === 'URGENT')}
+          ${ribbonBtn('refresh-cw', 'REVISED', "selectStamp('REVISED')", t === 'stamp' && appState.activeStamp === 'REVISED')}
+        `;
+      } else if (appState.activeRibbon === 'organize') {
+        html = `
+          ${ribbonBtn('file-plus-2', 'Tambah Hal.', 'addPage()')}
+          ${ribbonBtn('copy', 'Duplikat', 'duplicateCurrentPage()')}
+          ${ribbonDivider()}
+          ${ribbonBtn('rotate-ccw', 'Putar Kiri', 'rotateCurrentPage(-90)')}
+          ${ribbonBtn('rotate-cw', 'Putar Kanan', 'rotateCurrentPage(90)')}
+          ${ribbonBtn('arrow-up', 'Geser Naik', 'movePageOrder(appState.currentPage - 1, -1)')}
+          ${ribbonBtn('arrow-down', 'Geser Turun', 'movePageOrder(appState.currentPage - 1, 1)')}
+          ${ribbonDivider()}
+          ${ribbonBtn('hash', 'Header/Footer', "openModal('header-footer-modal')")}
+          ${ribbonBtn('trash-2', 'Hapus Hal.', 'deleteCurrentPage()', false, 'hover:text-red-600')}
+        `;
+      } else if (appState.activeRibbon === 'protect') {
+        html = `
+          ${ribbonBtn('pen-tool', 'Tanda Tangan', "openModal('signature-modal')", t === 'signature')}
+          ${ribbonBtn('square-slash', 'Redact', "setTool('redact')", t === 'redact')}
+          ${ribbonDivider()}
+          ${ribbonBtn('droplet', 'Watermark', "openModal('watermark-modal')", Boolean(getActiveDoc().watermark.text))}
+          ${ribbonBtn('lock', 'Keamanan', "showToast('Dokumen dilindungi standar enkripsi PDF Studio Pro AES-256', 'info')")}
+        `;
+      } else if (appState.activeRibbon === 'view') {
+        html = `
+          ${ribbonBtn('move-horizontal', 'Fit Width', 'fitWidth()')}
+          ${ribbonBtn('maximize', 'Fit Page', 'fitPage()')}
+          ${ribbonBtn('percent', 'Zoom 100%', 'setZoom(100)', appState.zoom === 100)}
+          ${ribbonDivider()}
+          ${ribbonBtn('rows-3', 'Continuous', "setViewMode('continuous')", appState.viewMode === 'continuous')}
+          ${ribbonBtn('square', 'Single Page', "setViewMode('single')", appState.viewMode === 'single')}
+          ${ribbonDivider()}
+          ${ribbonBtn('panel-left', 'Panel Kiri', 'toggleLeftSidebar()', appState.leftSidebarOpen)}
+          ${ribbonBtn('panel-right', 'Properti', 'toggleRightSidebar()', appState.rightSidebarOpen)}
+          ${ribbonBtn(appState.darkMode ? 'sun' : 'moon', appState.darkMode ? 'Light' : 'Dark', 'toggleDarkMode()', appState.darkMode)}
+        `;
+      }
+
+      tb.innerHTML = html;
+      lucide.createIcons();
+    }
+
+    // ---------------------------------------------------------
+    // TOOL SELECTION
+    // ---------------------------------------------------------
+    const TOOL_META = {
+      hand: { name: 'Hand Tool', hint: 'Mode Tangan: Seret area kerja untuk menggulir halaman.' },
+      select: { name: 'Select Text', hint: 'Mode Pilih Teks: Pilih teks atau klik Edit Text untuk mengedit langsung.' },
+      edit: { name: 'Edit Text', hint: 'Mode Edit Teks Aktif: Klik teks mana saja (termasuk PDF impor) untuk mengedit.' },
+      addText: { name: 'Add Text Box', hint: 'Ketuk/klik di halaman untuk menempatkan kotak teks baru.' },
+      highlight: { name: 'Highlight', hint: 'Seret di halaman untuk menyorot teks dengan stabilo.' },
+      draw: { name: 'Freehand Draw', hint: 'Seret di halaman untuk menggambar bebas.' },
+      redact: { name: 'Redact', hint: 'Seret untuk menyensor area rahasia dengan blok hitam.' },
+      note: { name: 'Sticky Note', hint: 'Ketuk/klik di halaman untuk menempelkan catatan.' },
+      stamp: { name: 'Stamp', hint: 'Ketuk/klik di halaman untuk menempelkan stempel.' },
+      shape: { name: 'Shape', hint: 'Ketuk/klik di halaman untuk menempatkan bentuk.' },
+      signature: { name: 'Tanda Tangan', hint: 'Ketuk/klik di halaman untuk menempelkan tanda tangan.' }
+    };
+
+    function setTool(tool) {
+      appState.activeTool = tool;
+      const meta = TOOL_META[tool] || TOOL_META.select;
+      const statusTool = document.getElementById('status-active-tool');
+      if (statusTool) statusTool.textContent = meta.name;
+      document.getElementById('tool-hint-text').textContent = meta.hint;
+
+      const mobEditBtn = document.getElementById('mob-nav-edit');
+      if (mobEditBtn) {
+        mobEditBtn.className = tool === 'edit'
+          ? 'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-foxit-600 dark:text-foxit-400 bg-foxit-500/10 transition'
+          : 'flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 rounded-xl text-slate-600 dark:text-slate-300 hover:text-foxit-500 transition';
+      }
+
+      if (tool !== 'edit') hideFloatingToolbar();
+      renderRibbon();
+      renderRightPanel();
+      updateWorkspaceToolClasses();
+    }
+
+    function selectStamp(stampName) {
+      appState.activeStamp = stampName;
+      setTool('stamp');
+      document.getElementById('tool-hint-text').textContent = `Mode Stempel (${stampName}): Ketuk halaman untuk menempelkan.`;
+    }
+
+    function selectShape(shapeType) {
+      appState.activeShape = shapeType;
+      setTool('shape');
+      const labels = { rect: 'Persegi', circle: 'Lingkaran', arrow: 'Panah', line: 'Garis' };
+      document.getElementById('tool-hint-text').textContent = `Mode Bentuk (${labels[shapeType]}): Ketuk halaman untuk menempatkan.`;
+    }
+
+    function updateWorkspaceToolClasses() {
+      const ws = document.getElementById('workspace-scroll');
+      const pagesContainer = document.getElementById('pages-container');
+      ws.classList.toggle('cursor-hand', appState.activeTool === 'hand');
+      pagesContainer.classList.toggle('edit-mode-active', appState.activeTool === 'edit');
+
+      const isEdit = appState.activeTool === 'edit';
+      document.querySelectorAll('[data-editable="true"], .pdf-text-block').forEach(el => {
+        el.setAttribute('contenteditable', isEdit ? 'true' : 'false');
+      });
+
+      const isCanvasTool = ['draw', 'highlight', 'redact'].includes(appState.activeTool);
+      document.querySelectorAll('.annotation-canvas').forEach(cv => {
+        cv.style.pointerEvents = isCanvasTool ? 'auto' : 'none';
+        cv.style.cursor = isCanvasTool ? 'crosshair' : 'default';
+      });
+    }
+
+    // ---------------------------------------------------------
+    // FLOATING MINI FORMATTING TOOLBAR & TEXT FORMATTING
+    // ---------------------------------------------------------
+    function showFloatingToolbarFor(el) {
+      if (!el) return;
+      appState.activeEditableEl = el;
+      const tb = document.getElementById('floating-text-toolbar');
+      const revertBtn = document.getElementById('floating-revert-btn');
+      const isPdfBlock = el.classList.contains('pdf-text-block');
+      if (revertBtn) revertBtn.classList.toggle('hidden', !isPdfBlock);
+
+      const rect = el.getBoundingClientRect();
+      tb.classList.remove('hidden');
+      const tbW = tb.offsetWidth || 260;
+      const left = Math.max(10, Math.min(window.innerWidth - tbW - 10, rect.left + (rect.width / 2) - (tbW / 2)));
+      const top = Math.max(64, rect.top - 48);
+      tb.style.left = `${left}px`;
+      tb.style.top = `${top}px`;
+
+      const colorPicker = document.getElementById('floating-color-picker');
+      if (colorPicker && isPdfBlock) {
+        const pIdx = parseInt(el.dataset.pageIndex);
+        const block = getActiveDoc().pages[pIdx]?.textBlocks.find(b => b.id === el.dataset.blockId);
+        if (block && block.color) colorPicker.value = block.color;
+      }
+      renderRightPanel();
+    }
+
+    function hideFloatingToolbar() {
+      document.getElementById('floating-text-toolbar').classList.add('hidden');
+    }
+
+    function markPdfBlockEdited(el) {
+      if (!el || !el.classList.contains('pdf-text-block')) return;
+      const pIdx = parseInt(el.dataset.pageIndex);
+      const bId = el.dataset.blockId;
+      const page = getActiveDoc().pages[pIdx];
+      const block = page?.textBlocks.find(b => b.id === bId);
+      if (!block) return;
+
+      if (!block.edited || el.classList.contains('pdf-block-unedited')) {
+        el.classList.remove('pdf-block-unedited');
+        el.classList.add('pdf-block-edited');
+        block.edited = true;
+        el.style.color = block.color || '#111827';
+        redrawImportedPageCanvas(page);
+      }
+    }
+
+    function revertActivePdfBlock() {
+      const el = appState.activeEditableEl;
+      if (!el || !el.classList.contains('pdf-text-block')) return;
+      const pIdx = parseInt(el.dataset.pageIndex);
+      const bId = el.dataset.blockId;
+      const page = getActiveDoc().pages[pIdx];
+      const block = page?.textBlocks.find(b => b.id === bId);
+      if (!block) return;
+
+      pushHistory();
+      block.edited = false;
+      block.deleted = false;
+      block.text = block.origText;
+      block.x = block.origX;
+      block.y = block.origY;
+      block.fontSize = block.origFontSize;
+      block.letterSpacing = 0;
+
+      el.classList.remove('pdf-block-edited');
+      el.classList.add('pdf-block-unedited');
+      el.style.left = `${block.x}px`;
+      el.style.top = `${block.y}px`;
+      el.style.fontSize = `${block.fontSize}px`;
+      el.style.letterSpacing = '0px';
+      el.style.color = 'transparent';
+      setPdfBlockInnerText(el, block.origText);
+
+      redrawImportedPageCanvas(page);
+      renderRightPanel();
+      updateWordCount();
+      showToast('Teks dikembalikan ke asli', 'success');
+    }
+
+    function setPdfBlockEraseMode(mode) {
+      const el = appState.activeEditableEl;
+      if (!el || !el.classList.contains('pdf-text-block')) return;
+      const pIdx = parseInt(el.dataset.pageIndex);
+      const page = getActiveDoc().pages[pIdx];
+      const block = page?.textBlocks.find(b => b.id === el.dataset.blockId);
+      if (!block) return;
+      block.eraseMode = mode;
+      markPdfBlockEdited(el);
+      redrawImportedPageCanvas(page);
+      showToast('Mode layer background diperbarui');
+    }
+
+    function setActiveLetterSpacing(val) {
+      const sp = parseFloat(val) || 0;
+      const el = appState.activeEditableEl;
+      if (!el) return;
+      markPdfBlockEdited(el);
+      el.style.letterSpacing = `${sp}px`;
+      if (el.classList.contains('pdf-text-block')) {
+        const pIdx = parseInt(el.dataset.pageIndex);
+        const block = getActiveDoc().pages[pIdx]?.textBlocks.find(b => b.id === el.dataset.blockId);
+        if (block) block.letterSpacing = sp;
+      }
+    }
+
+    function getPdfBlockPlainText(el) {
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll('.pdf-text-drag-handle').forEach(h => h.remove());
+      return clone.innerText;
+    }
+
+    function setPdfBlockInnerText(el, text) {
+      const handle = el.querySelector('.pdf-text-drag-handle');
+      el.textContent = text;
+      if (handle) el.prepend(handle);
+    }
+
+    function deleteActiveEditableBlock() {
+      const el = appState.activeEditableEl;
+      if (!el) return;
+      pushHistory();
+      if (el.classList.contains('pdf-text-block')) {
+        const pIdx = parseInt(el.dataset.pageIndex);
+        const page = getActiveDoc().pages[pIdx];
+        const block = page?.textBlocks.find(b => b.id === el.dataset.blockId);
+        if (block) {
+          block.edited = true;
+          block.deleted = true;
+          block.text = '';
+          el.classList.remove('pdf-block-unedited');
+          el.classList.add('pdf-block-edited');
+          setPdfBlockInnerText(el, '');
+          redrawImportedPageCanvas(page);
+        }
+      } else if (el.closest('.overlay-item')) {
+        const ov = el.closest('.overlay-item');
+        deleteOverlayItem(parseInt(ov.dataset.pageIndex), ov.dataset.itemId);
+      } else {
+        el.remove();
+      }
+      hideFloatingToolbar();
+      appState.activeEditableEl = null;
+      updateWordCount();
+      showToast('Blok teks dihapus (background asli tetap utuh)');
+    }
+
+    function syncPdfTextBlockState(el) {
+      const pIdx = parseInt(el.dataset.pageIndex);
+      const bId = el.dataset.blockId;
+      const block = getActiveDoc().pages[pIdx]?.textBlocks.find(b => b.id === bId);
+      if (block) {
+        block.text = getPdfBlockPlainText(el);
+        block.edited = el.classList.contains('pdf-block-edited');
+        block.fontSize = parseFloat(el.style.fontSize) || block.fontSize;
+        if (el.style.color && el.style.color !== 'transparent') block.color = el.style.color;
+        block.fontFamily = el.style.fontFamily || block.fontFamily;
+        block.fontWeight = el.style.fontWeight || block.fontWeight;
+        block.fontStyle = el.style.fontStyle || block.fontStyle;
+        block.textDecoration = el.style.textDecoration || block.textDecoration;
+        block.textAlign = el.style.textAlign || block.textAlign;
+      }
+    }
+
+    function applyTextFormat(cmd, value = null) {
+      const el = appState.activeEditableEl;
+      if (el) {
+        markPdfBlockEdited(el);
+        if (el.classList.contains('pdf-text-block')) {
+          if (cmd === 'foreColor' && value) el.style.color = value;
+          else if (cmd === 'fontName' && value) el.style.fontFamily = value;
+          else if (cmd === 'bold') el.style.fontWeight = (el.style.fontWeight === '700' || el.style.fontWeight === 'bold') ? '400' : '700';
+          else if (cmd === 'italic') el.style.fontStyle = el.style.fontStyle === 'italic' ? 'normal' : 'italic';
+          else if (cmd === 'underline') el.style.textDecoration = el.style.textDecoration.includes('underline') ? 'none' : 'underline';
+          else if (cmd === 'strikeThrough') el.style.textDecoration = el.style.textDecoration.includes('line-through') ? 'none' : 'line-through';
+          else if (cmd === 'justifyLeft') el.style.textAlign = 'left';
+          else if (cmd === 'justifyCenter') el.style.textAlign = 'center';
+          else if (cmd === 'justifyRight') el.style.textAlign = 'right';
+          syncPdfTextBlockState(el);
+          return;
+        }
+      }
+      try { document.execCommand(cmd, false, value); } catch (e) { console.warn(e); }
+    }
+
+    function setActiveFontSize(size) {
+      const px = Math.max(8, Math.min(72, parseInt(size) || 14));
+      appState.toolProps.fontSize = px;
+      const el = appState.activeEditableEl;
+      if (el) {
+        markPdfBlockEdited(el);
+        el.style.fontSize = `${px}px`;
+        if (el.classList.contains('pdf-text-block')) syncPdfTextBlockState(el);
+      }
+    }
+
+    function nudgeActiveFontSize(delta) {
+      const el = appState.activeEditableEl;
+      const cur = el ? (parseFloat(window.getComputedStyle(el).fontSize) || appState.toolProps.fontSize) : appState.toolProps.fontSize;
+      setActiveFontSize(Math.round(cur + delta));
+      renderRightPanel();
+    }
+
+    document.addEventListener('focusin', (e) => {
+      const target = e.target;
+      if (target && (target.matches('[data-editable="true"]') || target.classList.contains('pdf-text-block') || target.classList.contains('overlay-text-box'))) {
+        showFloatingToolbarFor(target);
+      }
+    });
+
+    document.addEventListener('mousedown', (e) => {
+      if (!e.target.closest('#floating-text-toolbar') &&
+          !e.target.closest('[data-editable="true"]') &&
+          !e.target.closest('.pdf-text-block') &&
+          !e.target.closest('.overlay-text-box') &&
+          !e.target.closest('#right-sidebar-panel')) {
+        hideFloatingToolbar();
+      }
+    });
+
+    // ---------------------------------------------------------
+    // CANVAS DRAWING & OVERLAY ELEMENTS (MOUSE + TOUCH)
+    // ---------------------------------------------------------
+    function setupCanvasDrawing(canvas, pageIndex) {
+      const ctx = canvas.getContext('2d');
+      let drawing = false, startX = 0, startY = 0;
+
+      const getPos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const pt = e.touches ? e.touches[0] : (e.changedTouches ? e.changedTouches[0] : e);
+        return {
+          x: (pt.clientX - rect.left) * (canvas.width / rect.width),
+          y: (pt.clientY - rect.top) * (canvas.height / rect.height)
+        };
+      };
+
+      const startDraw = (e) => {
+        if (!['draw', 'highlight', 'redact'].includes(appState.activeTool)) return;
+        e.preventDefault();
+        drawing = true;
+        const pos = getPos(e);
+        startX = pos.x;
+        startY = pos.y;
+
+        if (appState.activeTool === 'draw' || appState.activeTool === 'highlight') {
+          ctx.beginPath();
+          ctx.moveTo(pos.x, pos.y);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (appState.activeTool === 'highlight') {
+            ctx.globalAlpha = appState.toolProps.opacity;
+            ctx.strokeStyle = appState.toolProps.highlightColor;
+            ctx.lineWidth = Math.max(16, appState.toolProps.strokeWidth * 4);
+          } else {
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = appState.toolProps.strokeColor;
+            ctx.lineWidth = appState.toolProps.strokeWidth;
+          }
+        }
+      };
+
+      const moveDraw = (e) => {
+        if (!drawing) return;
+        e.preventDefault();
+        const pos = getPos(e);
+        if (appState.activeTool === 'draw' || appState.activeTool === 'highlight') {
+          ctx.lineTo(pos.x, pos.y);
+          ctx.stroke();
+        }
+      };
+
+      const endDraw = (e) => {
+        if (!drawing) return;
+        drawing = false;
+        if (appState.activeTool === 'redact') {
+          const pos = getPos(e);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(Math.min(startX, pos.x), Math.min(startY, pos.y), Math.abs(pos.x - startX), Math.abs(pos.y - startY));
+        }
+        ctx.globalAlpha = 1;
+        const page = getActiveDoc().pages[pageIndex];
+        if (page) page.canvasData = canvas.toDataURL('image/png');
+      };
+
+      canvas.addEventListener('mousedown', startDraw);
+      canvas.addEventListener('mousemove', moveDraw);
+      window.addEventListener('mouseup', endDraw);
+      canvas.addEventListener('touchstart', startDraw, { passive: false });
+      canvas.addEventListener('touchmove', moveDraw, { passive: false });
+      window.addEventListener('touchend', endDraw);
+    }
+
+    function clearCurrentPageCanvas() {
+      pushHistory();
+      const page = getActiveDoc().pages[appState.currentPage - 1];
+      if (page) {
+        page.canvasData = null;
+        renderPages();
+        showToast('Coretan pada halaman aktif dibersihkan');
+      }
+    }
+
+    function addOverlayItem(pageIndex, item) {
+      pushHistory();
+      const page = getActiveDoc().pages[pageIndex];
+      if (!page) return;
+      page.overlays.push(item);
+      renderPages();
+      renderLeftPanel();
+    }
+
+    function deleteOverlayItem(pageIndex, itemId) {
+      pushHistory();
+      const page = getActiveDoc().pages[pageIndex];
+      if (!page) return;
+      page.overlays = page.overlays.filter(o => o.id !== itemId);
+      renderPages();
+      renderLeftPanel();
+    }
+
+    function createOverlayElement(item, pageIndex) {
+      const el = document.createElement('div');
+      el.className = 'overlay-item pointer-events-auto group';
+      el.dataset.pageIndex = pageIndex;
+      el.dataset.itemId = item.id;
+      el.style.left = `${item.x}px`;
+      el.style.top = `${item.y}px`;
+      if (item.width) el.style.width = `${item.width}px`;
+      if (item.height) el.style.height = `${item.height}px`;
+
+      const delBtn = `
+        <div class="overlay-controls absolute -top-3 -right-3 flex items-center gap-1 z-50">
+          <button onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation(); deleteOverlayItem(${pageIndex}, '${item.id}')" title="Hapus" class="w-6 h-6 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center shadow-md">
+            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      `;
+
+      if (item.type === 'text') {
+        el.innerHTML = `${delBtn}<div class="overlay-text-box px-2 py-1 rounded-lg border border-dashed border-foxit-400/80 bg-transparent focus:outline-none focus:border-blue-500 cursor-text" contenteditable="true" style="color:${item.color || '#1e293b'}; font-size:${item.fontSize || 14}px;">${item.text}</div><div class="resize-handle"></div>`;
+        const box = el.querySelector('.overlay-text-box');
+        box.addEventListener('mousedown', (e) => e.stopPropagation());
+        box.addEventListener('touchstart', (e) => e.stopPropagation());
+        box.addEventListener('input', () => { item.text = box.innerText; updateWordCount(); });
+      } else if (item.type === 'note') {
+        el.innerHTML = `
+          ${delBtn}
+          <div class="w-48 rounded-xl bg-amber-100 border border-amber-300 shadow-lg overflow-hidden text-slate-800">
+            <div class="px-2.5 py-1 bg-amber-200/80 text-[10px] font-bold flex items-center justify-between">
+              <span>Catatan</span>
+              <i data-lucide="sticky-note" class="w-3 h-3 text-amber-700"></i>
+            </div>
+            <div contenteditable="true" class="p-2 text-xs leading-snug focus:outline-none min-h-[54px] cursor-text">${item.text}</div>
+          </div>
+        `;
+        const noteBody = el.querySelector('[contenteditable="true"]');
+        noteBody.addEventListener('mousedown', (e) => e.stopPropagation());
+        noteBody.addEventListener('touchstart', (e) => e.stopPropagation());
+        noteBody.addEventListener('input', () => { item.text = noteBody.innerText; });
+      } else if (item.type === 'stamp') {
+        const styles = {
+          APPROVED: 'border-emerald-600 text-emerald-600 bg-emerald-50/40',
+          CONFIDENTIAL: 'border-red-600 text-red-600 bg-red-50/40',
+          DRAFT: 'border-amber-600 text-amber-600 bg-amber-50/40',
+          URGENT: 'border-rose-700 text-rose-700 bg-rose-50/40',
+          REVISED: 'border-blue-600 text-blue-600 bg-blue-50/40'
+        };
+        el.innerHTML = `${delBtn}<div class="stamp-badge text-sm ${styles[item.label] || styles.APPROVED}">${item.label}</div>`;
+      } else if (item.type === 'image') {
+        el.innerHTML = `${delBtn}<img src="${item.src}" class="w-full h-full object-contain pointer-events-none select-none" /><div class="resize-handle"></div>`;
+      } else if (item.type === 'shape') {
+        const c = item.color || '#ef4444';
+        const sw = item.strokeWidth || 3;
+        let svg = '';
+        if (item.shape === 'rect') svg = `<rect x="${sw}" y="${sw}" width="calc(100% - ${sw * 2}px)" height="calc(100% - ${sw * 2}px)" rx="6" fill="none" stroke="${c}" stroke-width="${sw}"/>`;
+        else if (item.shape === 'circle') svg = `<ellipse cx="50%" cy="50%" rx="46%" ry="46%" fill="none" stroke="${c}" stroke-width="${sw}"/>`;
+        else if (item.shape === 'line') svg = `<line x1="4%" y1="50%" x2="96%" y2="50%" stroke="${c}" stroke-width="${sw}" stroke-linecap="round"/>`;
+        else svg = `<defs><marker id="ah-${item.id}" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="${c}"/></marker></defs><line x1="8%" y1="85%" x2="88%" y2="15%" stroke="${c}" stroke-width="${sw}" marker-end="url(#ah-${item.id})" stroke-linecap="round"/>`;
+        el.innerHTML = `${delBtn}<svg class="w-full h-full overflow-visible pointer-events-none">${svg}</svg><div class="resize-handle"></div>`;
+      }
+
+      // Mouse & Touch Dragging
+      let dragging = false, startX = 0, startY = 0, origX = 0, origY = 0;
+      const getPt = (e) => e.touches ? e.touches[0] : e;
+
+      const onDragStart = (e) => {
+        if (e.target.classList.contains('resize-handle')) return;
+        document.querySelectorAll('.overlay-item.selected').forEach(o => o.classList.remove('selected'));
+        el.classList.add('selected');
+        dragging = true;
+        const pt = getPt(e);
+        startX = pt.clientX; startY = pt.clientY;
+        origX = item.x; origY = item.y;
+      };
+      const onDragMove = (e) => {
+        if (!dragging) return;
+        if (e.cancelable) e.preventDefault();
+        const pt = getPt(e);
+        const sc = appState.zoom / 100;
+        item.x = Math.round(origX + (pt.clientX - startX) / sc);
+        item.y = Math.round(origY + (pt.clientY - startY) / sc);
+        el.style.left = `${item.x}px`;
+        el.style.top = `${item.y}px`;
+      };
+      const onDragEnd = () => { dragging = false; };
+
+      el.addEventListener('mousedown', onDragStart);
+      el.addEventListener('touchstart', onDragStart, { passive: true });
+      window.addEventListener('mousemove', onDragMove);
+      window.addEventListener('touchmove', onDragMove, { passive: false });
+      window.addEventListener('mouseup', onDragEnd);
+      window.addEventListener('touchend', onDragEnd);
+
+      // Mouse & Touch Resizing
+      const rHandle = el.querySelector('.resize-handle');
+      if (rHandle) {
+        let resizing = false, rStartX = 0, rStartY = 0, rOrigW = 0, rOrigH = 0;
+        const onResStart = (e) => {
+          e.stopPropagation();
+          resizing = true;
+          const pt = getPt(e);
+          rStartX = pt.clientX; rStartY = pt.clientY;
+          rOrigW = el.offsetWidth; rOrigH = el.offsetHeight;
+        };
+        const onResMove = (e) => {
+          if (!resizing) return;
+          if (e.cancelable) e.preventDefault();
+          const pt = getPt(e);
+          const sc = appState.zoom / 100;
+          item.width = Math.max(44, Math.round(rOrigW + (pt.clientX - rStartX) / sc));
+          el.style.width = `${item.width}px`;
+          if (item.type === 'shape' || item.type === 'image') {
+            item.height = Math.max(24, Math.round(rOrigH + (pt.clientY - rStartY) / sc));
+            el.style.height = `${item.height}px`;
+          }
+        };
+        const onResEnd = () => { resizing = false; };
+        rHandle.addEventListener('mousedown', onResStart);
+        rHandle.addEventListener('touchstart', onResStart, { passive: true });
+        window.addEventListener('mousemove', onResMove);
+        window.addEventListener('touchmove', onResMove, { passive: false });
+        window.addEventListener('mouseup', onResEnd);
+        window.addEventListener('touchend', onResEnd);
+      }
+
+      return el;
+    }
+
+    // ---------------------------------------------------------
+    // RENDER PAGES WORKSPACE
+    // ---------------------------------------------------------
+    function renderPages() {
+      const container = document.getElementById('pages-container');
+      const doc = getActiveDoc();
+      container.innerHTML = '';
+
+      const totalLabel = document.getElementById('total-pages-label');
+      const pageInput = document.getElementById('page-input');
+      if (totalLabel) totalLabel.textContent = doc.pages.length;
+      if (pageInput) { pageInput.max = doc.pages.length; pageInput.value = appState.currentPage; }
+
+      const scale = appState.zoom / 100;
+
+      doc.pages.forEach((page, index) => {
+        const pageNum = index + 1;
+        if (appState.viewMode === 'single' && pageNum !== appState.currentPage) return;
+
+        const pageW = page.width || 794;
+        const pageH = page.height || 1123;
+
+        const shell = document.createElement('div');
+        shell.className = 'pdf-page-shell';
+        shell.id = `page-shell-${pageNum}`;
+        shell.style.width = `${pageW * scale}px`;
+        shell.style.height = `${pageH * scale}px`;
+
+        const pageEl = document.createElement('div');
+        pageEl.className = 'pdf-page';
+        pageEl.id = `pdf-page-${pageNum}`;
+        pageEl.style.width = `${pageW}px`;
+        pageEl.style.height = `${pageH}px`;
+        pageEl.style.transform = `scale(${scale}) rotate(${page.rotation || 0}deg)`;
+
+        // 1. Base Content Layer
+        const contentDiv = document.createElement('div');
+        contentDiv.id = `page-content-${page.id}`;
+        contentDiv.className = 'pdf-content-layer w-full h-full relative z-10';
+        if (page.isImportedPdf || page.bgImage) {
+          const bgCanvas = document.createElement('canvas');
+          bgCanvas.id = `pdf-bg-canvas-${page.id}`;
+          bgCanvas.className = 'pdf-bg-canvas w-full h-full block pointer-events-none select-none';
+          const store = pdfCanvasStore[page.id];
+          if (store && store.displayCanvas) {
+            bgCanvas.width = store.displayCanvas.width;
+            bgCanvas.height = store.displayCanvas.height;
+            bgCanvas.getContext('2d').drawImage(store.displayCanvas, 0, 0);
+            contentDiv.appendChild(bgCanvas);
+          } else if (page.bgImage) {
+            contentDiv.innerHTML = `<img src="${page.bgImage}" alt="PDF Hal ${pageNum}" class="w-full h-full object-contain block pointer-events-none select-none" />`;
+          }
+        } else {
+          contentDiv.innerHTML = page.html;
+        }
+        contentDiv.addEventListener('input', () => updateWordCount());
+
+        // 2. Imported PDF Extracted Editable Text Layer (z-15, ALWAYS Transparent)
+        const textLayerDiv = document.createElement('div');
+        textLayerDiv.className = 'pdf-text-layer absolute inset-0 z-15 pointer-events-none';
+        if (page.textBlocks && page.textBlocks.length > 0) {
+          page.textBlocks.forEach(block => {
+            const bEl = document.createElement('div');
+            bEl.className = `pdf-text-block pointer-events-auto ${block.edited ? 'pdf-block-edited' : 'pdf-block-unedited'}`;
+            bEl.dataset.pageIndex = index;
+            bEl.dataset.blockId = block.id;
+            bEl.style.left = `${block.x}px`;
+            bEl.style.top = `${block.y}px`;
+            bEl.style.minWidth = `${Math.max(16, block.width)}px`;
+            bEl.style.fontSize = `${block.fontSize}px`;
+            if (block.letterSpacing) bEl.style.letterSpacing = `${block.letterSpacing}px`;
+            if (block.fontFamily) bEl.style.fontFamily = block.fontFamily;
+            if (block.fontWeight) bEl.style.fontWeight = block.fontWeight;
+            if (block.fontStyle) bEl.style.fontStyle = block.fontStyle;
+            if (block.textDecoration) bEl.style.textDecoration = block.textDecoration;
+            if (block.textAlign) bEl.style.textAlign = block.textAlign;
+            if (block.edited) bEl.style.color = block.color || '#111827';
+            bEl.textContent = block.text;
+
+            // Drag handle for repositioning edited text (Mouse + Touch)
+            const handle = document.createElement('span');
+            handle.className = 'pdf-text-drag-handle';
+            handle.contentEditable = 'false';
+            handle.title = 'Geser posisi teks';
+            handle.textContent = '⋮';
+            bEl.prepend(handle);
+
+            let dragActive = false, dStartX = 0, dStartY = 0, dOrigX = 0, dOrigY = 0;
+            const startBlockDrag = (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              markPdfBlockEdited(bEl);
+              dragActive = true;
+              const pt = ev.touches ? ev.touches[0] : ev;
+              dStartX = pt.clientX; dStartY = pt.clientY;
+              dOrigX = block.x; dOrigY = block.y;
+            };
+            const moveBlockDrag = (ev) => {
+              if (!dragActive) return;
+              const pt = ev.touches ? ev.touches[0] : ev;
+              const sc = appState.zoom / 100;
+              block.x = Math.round(dOrigX + (pt.clientX - dStartX) / sc);
+              block.y = Math.round(dOrigY + (pt.clientY - dStartY) / sc);
+              bEl.style.left = `${block.x}px`;
+              bEl.style.top = `${block.y}px`;
+            };
+            const endBlockDrag = () => { dragActive = false; };
+
+            handle.addEventListener('mousedown', startBlockDrag);
+            handle.addEventListener('touchstart', startBlockDrag, { passive: false });
+            window.addEventListener('mousemove', moveBlockDrag);
+            window.addEventListener('touchmove', moveBlockDrag, { passive: false });
+            window.addEventListener('mouseup', endBlockDrag);
+            window.addEventListener('touchend', endBlockDrag);
+
+            bEl.addEventListener('keydown', (ev) => {
+              if (ev.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(ev.key)) {
+                ev.preventDefault();
+                markPdfBlockEdited(bEl);
+                if (ev.key === 'ArrowUp') block.y -= 1;
+                if (ev.key === 'ArrowDown') block.y += 1;
+                if (ev.key === 'ArrowLeft') block.x -= 1;
+                if (ev.key === 'ArrowRight') block.x += 1;
+                bEl.style.left = `${block.x}px`;
+                bEl.style.top = `${block.y}px`;
+              }
+            });
+
+            bEl.addEventListener('input', () => {
+              markPdfBlockEdited(bEl);
+              syncPdfTextBlockState(bEl);
+              updateWordCount();
+            });
+            textLayerDiv.appendChild(bEl);
+          });
+        }
+
+        // 3. Watermark & Auto Header/Footer Layer (z-18)
+        const wmDiv = document.createElement('div');
+        wmDiv.className = 'watermark-layer absolute inset-0 z-18 pointer-events-none overflow-hidden';
+        if (doc.watermark && doc.watermark.text) {
+          const w = doc.watermark;
+          wmDiv.innerHTML += `
+            <div class="absolute inset-0 flex items-center justify-center">
+              <span style="font-size:${w.size}px; color:${w.color}; opacity:${w.opacity / 100}; transform:rotate(${w.rotation}deg);" class="font-black uppercase tracking-widest select-none whitespace-nowrap">${w.text}</span>
+            </div>
+          `;
+        }
+        if (doc.headerFooter) {
+          const hf = doc.headerFooter;
+          if (hf.header) {
+            wmDiv.innerHTML += `<div class="absolute top-3 left-10 right-10 text-center text-[11px] font-medium text-slate-500 border-b border-slate-200/70 pb-1">${hf.header}</div>`;
+          }
+          if (hf.footer || hf.showPageNum) {
+            wmDiv.innerHTML += `
+              <div class="absolute bottom-3 left-10 right-10 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-200/70 pt-1">
+                <span>${hf.footer || ''}</span>
+                <span>${hf.showPageNum ? `Halaman ${pageNum} dari ${doc.pages.length}` : ''}</span>
+              </div>
+            `;
+          }
+        }
+
+        // 4. Annotation Canvas Layer (z-20)
+        const canvas = document.createElement('canvas');
+        canvas.width = pageW;
+        canvas.height = pageH;
+        canvas.className = 'annotation-canvas absolute inset-0 z-20';
+        canvas.dataset.pageIndex = index;
+        if (page.canvasData) {
+          const img = new Image();
+          img.onload = () => canvas.getContext('2d').drawImage(img, 0, 0);
+          img.src = page.canvasData;
+        }
+        setupCanvasDrawing(canvas, index);
+
+        // 5. Overlay Layer (z-30)
+        const overlayDiv = document.createElement('div');
+        overlayDiv.className = 'overlay-layer absolute inset-0 z-30 pointer-events-none';
+        page.overlays.forEach(item => overlayDiv.appendChild(createOverlayElement(item, index)));
+
+        // Page Click for Placement Tools
+        pageEl.addEventListener('click', (e) => {
+          if (e.target.closest('.overlay-item')) return;
+          appState.currentPage = pageNum;
+          if (pageInput) pageInput.value = pageNum;
+
+          const rect = pageEl.getBoundingClientRect();
+          const x = (e.clientX - rect.left) / scale;
+          const y = (e.clientY - rect.top) / scale;
+
+          if (appState.activeTool === 'addText') {
+            addOverlayItem(index, {
+              id: 'ov-' + Date.now(), type: 'text',
+              x: Math.max(20, x - 60), y: Math.max(20, y - 14),
+              width: 180, text: 'Ketik teks di sini...',
+              color: appState.toolProps.textColor, fontSize: appState.toolProps.fontSize
+            });
+            setTool('edit');
+          } else if (appState.activeTool === 'note') {
+            addOverlayItem(index, {
+              id: 'ov-' + Date.now(), type: 'note',
+              x: Math.max(20, x - 16), y: Math.max(20, y - 16),
+              text: 'Catatan: Mohon tinjau bagian ini.', open: true
+            });
+            setTool('select');
+          } else if (appState.activeTool === 'stamp') {
+            addOverlayItem(index, {
+              id: 'ov-' + Date.now(), type: 'stamp',
+              x: Math.max(20, x - 75), y: Math.max(20, y - 22),
+              label: appState.activeStamp
+            });
+            setTool('select');
+          } else if (appState.activeTool === 'shape') {
+            addOverlayItem(index, {
+              id: 'ov-' + Date.now(), type: 'shape',
+              shape: appState.activeShape,
+              x: Math.max(20, x - 60), y: Math.max(20, y - 40),
+              width: 130, height: appState.activeShape === 'line' ? 24 : 80,
+              color: appState.toolProps.strokeColor,
+              strokeWidth: appState.toolProps.strokeWidth
+            });
+            setTool('select');
+          } else if (appState.activeTool === 'signature' && appState.pendingSignatureData) {
+            addOverlayItem(index, {
+              id: 'ov-' + Date.now(), type: 'image',
+              x: Math.max(20, x - 90), y: Math.max(20, y - 40),
+              src: appState.pendingSignatureData, width: 180, height: 80
+            });
+            setTool('select');
+            showToast('Tanda tangan ditempelkan', 'success');
+          }
+        });
+
+        pageEl.appendChild(contentDiv);
+        pageEl.appendChild(textLayerDiv);
+        pageEl.appendChild(wmDiv);
+        pageEl.appendChild(canvas);
+        pageEl.appendChild(overlayDiv);
+        shell.appendChild(pageEl);
+        container.appendChild(shell);
+      });
+
+      updateWorkspaceToolClasses();
+      updateWordCount();
+      lucide.createIcons();
+    }
+
+    // ---------------------------------------------------------
+    // BACKGROUND-PRESERVING PDF LAYERING ENGINE
+    // (Dual-Pass PDF.js Rendering + Smart Edge-Interpolated Inpainting)
+    // ---------------------------------------------------------
+    function sampleDominantTextColor(fullCtx, cleanCtx, sx, sy, sw, sh, cw, ch) {
+      const x0 = Math.max(0, Math.floor(sx));
+      const y0 = Math.max(0, Math.floor(sy));
+      const w = Math.max(1, Math.min(cw - x0, Math.ceil(sw)));
+      const h = Math.max(1, Math.min(ch - y0, Math.ceil(sh)));
+
+      const fullData = fullCtx.getImageData(x0, y0, w, h).data;
+      const cleanData = cleanCtx.getImageData(x0, y0, w, h).data;
+
+      let rSum = 0, gSum = 0, bSum = 0, count = 0;
+      let bgLumSum = 0, bgCount = 0;
+
+      for (let i = 0; i < fullData.length; i += 4) {
+        const diff = Math.abs(fullData[i] - cleanData[i]) +
+                     Math.abs(fullData[i + 1] - cleanData[i + 1]) +
+                     Math.abs(fullData[i + 2] - cleanData[i + 2]);
+        bgLumSum += (0.299 * cleanData[i] + 0.587 * cleanData[i + 1] + 0.114 * cleanData[i + 2]);
+        bgCount++;
+        if (diff > 35) {
+          rSum += fullData[i];
+          gSum += fullData[i + 1];
+          bSum += fullData[i + 2];
+          count++;
+        }
+      }
+
+      if (count > 4) {
+        const r = Math.round(rSum / count);
+        const g = Math.round(gSum / count);
+        const b = Math.round(bSum / count);
+        return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+      }
+      const avgBgLum = bgCount > 0 ? bgLumSum / bgCount : 255;
+      return avgBgLum < 120 ? '#ffffff' : '#111827';
+    }
+
+    function regionHasTextDifference(fullCtx, cleanCtx, sx, sy, sw, sh, cw, ch) {
+      const x0 = Math.max(0, Math.floor(sx));
+      const y0 = Math.max(0, Math.floor(sy));
+      const w = Math.max(1, Math.min(cw - x0, Math.ceil(sw)));
+      const h = Math.max(1, Math.min(ch - y0, Math.ceil(sh)));
+      const d1 = fullCtx.getImageData(x0, y0, w, h).data;
+      const d2 = cleanCtx.getImageData(x0, y0, w, h).data;
+      let diffPixels = 0;
+      for (let i = 0; i < d1.length; i += 4) {
+        if (Math.abs(d1[i] - d2[i]) + Math.abs(d1[i + 1] - d2[i + 1]) + Math.abs(d1[i + 2] - d2[i + 2]) > 30) {
+          diffPixels++;
+          if (diffPixels > 6) return true;
+        }
+      }
+      return false;
+    }
+
+    function inpaintBoxBilinear(ctx, sx, sy, sw, sh, cw, ch) {
+      const x0 = Math.max(1, Math.floor(sx));
+      const y0 = Math.max(1, Math.floor(sy));
+      const w = Math.max(1, Math.min(cw - x0 - 1, Math.ceil(sw)));
+      const h = Math.max(1, Math.min(ch - y0 - 1, Math.ceil(sh)));
+
+      const topStrip = ctx.getImageData(x0, Math.max(0, y0 - 2), w, 1).data;
+      const botStrip = ctx.getImageData(x0, Math.min(ch - 1, y0 + h + 1), w, 1).data;
+      const leftStrip = ctx.getImageData(Math.max(0, x0 - 2), y0, 1, h).data;
+      const rightStrip = ctx.getImageData(Math.min(cw - 1, x0 + w + 1), y0, 1, h).data;
+
+      const out = ctx.createImageData(w, h);
+      const data = out.data;
+
+      for (let y = 0; y < h; y++) {
+        const ty = h > 1 ? y / (h - 1) : 0.5;
+        const lIdx = y * 4;
+        const rIdx = y * 4;
+        for (let x = 0; x < w; x++) {
+          const tx = w > 1 ? x / (w - 1) : 0.5;
+          const tIdx = x * 4;
+          const bIdx = x * 4;
+          const oIdx = (y * w + x) * 4;
+          for (let c = 0; c < 3; c++) {
+            const vert = topStrip[tIdx + c] * (1 - ty) + botStrip[bIdx + c] * ty;
+            const horiz = leftStrip[lIdx + c] * (1 - tx) + rightStrip[rIdx + c] * tx;
+            data[oIdx + c] = Math.round(vert * 0.65 + horiz * 0.35);
+          }
+          data[oIdx + 3] = 255;
+        }
+      }
+      ctx.putImageData(out, x0, y0);
+    }
+
+    function redrawImportedPageCanvas(page) {
+      if (!page) return;
+      const store = pdfCanvasStore[page.id];
+      if (!store || !store.fullCanvas || !store.displayCanvas) return;
+
+      const { fullCanvas, cleanBgCanvas, displayCanvas } = store;
+      const dCtx = displayCanvas.getContext('2d');
+      const fCtx = fullCanvas.getContext('2d', { willReadFrequently: true });
+      const cCtx = cleanBgCanvas.getContext('2d', { willReadFrequently: true });
+
+      const cw = displayCanvas.width;
+      const ch = displayCanvas.height;
+      const scaleX = cw / (page.width || 794);
+      const scaleY = ch / (page.height || 1123);
+
+      dCtx.clearRect(0, 0, cw, ch);
+      dCtx.drawImage(fullCanvas, 0, 0);
+
+      (page.textBlocks || []).forEach(block => {
+        if (!block.edited && !block.deleted) return;
+        if (block.eraseMode === 'none') return;
+
+        const padX = 3 * scaleX;
+        const padY = 2.5 * scaleY;
+        const sx = Math.max(0, Math.floor((block.origX * scaleX) - padX));
+        const sy = Math.max(0, Math.floor((block.origY * scaleY) - padY));
+        const sw = Math.min(cw - sx, Math.ceil((block.origW * scaleX) + padX * 2));
+        const sh = Math.min(ch - sy, Math.ceil((block.origH * scaleY) + padY * 2));
+        if (sw <= 0 || sh <= 0) return;
+
+        const useCleanBg = block.eraseMode !== 'inpaint' &&
+                           regionHasTextDifference(fCtx, cCtx, sx, sy, sw, sh, cw, ch);
+
+        if (useCleanBg) {
+          dCtx.drawImage(cleanBgCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+        } else {
+          inpaintBoxBilinear(dCtx, sx, sy, sw, sh, cw, ch);
+        }
+      });
+
+      const domCanvas = document.getElementById(`pdf-bg-canvas-${page.id}`);
+      if (domCanvas) domCanvas.getContext('2d').drawImage(displayCanvas, 0, 0);
+      page.bgImage = displayCanvas.toDataURL('image/jpeg', 0.85);
+    }
+
+    function mapPdfFontFamily(fontName = '') {
+      const f = fontName.toLowerCase();
+      if (f.includes('mono') || f.includes('courier') || f.includes('consolas')) return 'JetBrains Mono, monospace';
+      if (f.includes('times') || f.includes('serif') || f.includes('georgia') || f.includes('garamond')) return 'Playfair Display, serif';
+      return 'Inter, sans-serif';
+    }
+
+    // ---------------------------------------------------------
+    // IMPORT PDF (PDF.JS v3.11.174 — DUAL-PASS RENDERING)
+    // ---------------------------------------------------------
+    function triggerPdfUpload() {
+      document.getElementById('pdf-upload-input').click();
+    }
+
+    function handlePdfFileInput(e) {
+      const file = e.target.files[0];
+      if (file) importPdfFile(file);
+      e.target.value = '';
+    }
+
+    async function importPdfFile(file) {
+      if (!file || (!file.type.includes('pdf') && !file.name.toLowerCase().endsWith('.pdf'))) {
+        showToast('Mohon pilih file berformat .pdf', 'warning');
+        return;
+      }
+      if (!window.pdfjsLib) {
+        showToast('PDF.js belum termuat. Periksa koneksi internet.', 'warning');
+        return;
+      }
+
+      showProgress('Mengimpor Dokumen PDF', file.name, 5, 'Membaca struktur PDF...');
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const totalPages = pdfDoc.numPages;
+        const importedPages = [];
+
+        for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+          showProgress('Mengimpor Dokumen PDF', file.name, Math.round((pageNum / totalPages) * 95), `Dual-Pass rendering & ekstraksi teks hal. ${pageNum}/${totalPages}...`);
+
+          const page = await pdfDoc.getPage(pageNum);
+          const logicalScale = 1.3333;
+          const renderScale = 2.0;
+          const logicalViewport = page.getViewport({ scale: logicalScale });
+          const renderViewport = page.getViewport({ scale: renderScale });
+
+          const cw = Math.floor(renderViewport.width);
+          const ch = Math.floor(renderViewport.height);
+
+          // PASS 1: fullCanvas
+          const fullCanvas = document.createElement('canvas');
+          fullCanvas.width = cw;
+          fullCanvas.height = ch;
+          const fullCtx = fullCanvas.getContext('2d', { willReadFrequently: true });
+          await page.render({ canvasContext: fullCtx, viewport: renderViewport }).promise;
+
+          // PASS 2: cleanBgCanvas (Background only, no text)
+          const cleanBgCanvas = document.createElement('canvas');
+          cleanBgCanvas.width = cw;
+          cleanBgCanvas.height = ch;
+          const cleanBgCtx = cleanBgCanvas.getContext('2d', { willReadFrequently: true });
+          cleanBgCtx.fillText = function() {};
+          cleanBgCtx.strokeText = function() {};
+          await page.render({ canvasContext: cleanBgCtx, viewport: renderViewport }).promise;
+
+          // PASS 3: Live displayCanvas
+          const displayCanvas = document.createElement('canvas');
+          displayCanvas.width = cw;
+          displayCanvas.height = ch;
+          displayCanvas.getContext('2d').drawImage(fullCanvas, 0, 0);
+
+          const pageId = `p-${Date.now()}-${pageNum}`;
+          pdfCanvasStore[pageId] = { fullCanvas, cleanBgCanvas, displayCanvas, renderScale };
+
+          const logicalW = Math.round(logicalViewport.width);
+          const logicalH = Math.round(logicalViewport.height);
+          const scaleX = cw / logicalW;
+          const scaleY = ch / logicalH;
+
+          const textContent = await page.getTextContent();
+          const rawItems = [];
+          textContent.items.forEach(item => {
+            if (!item.str || !item.str.trim()) return;
+            const tx = pdfjsLib.Util.transform(logicalViewport.transform, item.transform);
+            const fontSize = Math.max(8, Math.hypot(tx[2], tx[3]));
+            const x = tx[4];
+            const y = tx[5] - fontSize * 0.88;
+            const width = Math.max(8, (item.width || 0) * logicalScale);
+            const fName = item.fontName || '';
+            rawItems.push({
+              str: item.str,
+              x, y, width, fontSize,
+              fontFamily: mapPdfFontFamily(fName),
+              fontWeight: fName.toLowerCase().includes('bold') ? '700' : '400',
+              fontStyle: (fName.toLowerCase().includes('italic') || fName.toLowerCase().includes('oblique')) ? 'italic' : 'normal'
+            });
+          });
+
+          rawItems.sort((a, b) => (Math.abs(a.y - b.y) < 4 ? a.x - b.x : a.y - b.y));
+          const groupedBlocks = [];
+          rawItems.forEach((it, idx) => {
+            const prev = groupedBlocks[groupedBlocks.length - 1];
+            if (prev && Math.abs(prev.y - it.y) < 4.5 && Math.abs(prev.fontSize - it.fontSize) < 3 && (it.x - (prev.x + prev.width)) < it.fontSize * 1.6) {
+              const gap = it.x - (prev.x + prev.width);
+              prev.text += (gap > 2 ? ' ' : '') + it.str;
+              prev.origText = prev.text;
+              prev.width = Math.max(prev.width, (it.x + it.width) - prev.x);
+              prev.origW = prev.width;
+            } else {
+              const bH = Math.round(it.fontSize * 1.18);
+              groupedBlocks.push({
+                id: `tb-${pageNum}-${idx}`,
+                x: Math.round(it.x), y: Math.round(it.y),
+                width: Math.round(it.width), height: bH,
+                origX: Math.round(it.x), origY: Math.round(it.y),
+                origW: Math.round(it.width), origH: bH,
+                fontSize: Math.round(it.fontSize),
+                origFontSize: Math.round(it.fontSize),
+                fontFamily: it.fontFamily,
+                fontWeight: it.fontWeight,
+                fontStyle: it.fontStyle,
+                letterSpacing: 0,
+                text: it.str, origText: it.str,
+                edited: false, deleted: false,
+                eraseMode: 'auto',
+                color: '#111827'
+              });
+            }
+          });
+
+          groupedBlocks.forEach(b => {
+            b.color = sampleDominantTextColor(
+              fullCtx, cleanBgCtx,
+              b.origX * scaleX, b.origY * scaleY, b.origW * scaleX, b.origH * scaleY, cw, ch
+            );
+          });
+
+          importedPages.push({
+            id: pageId,
+            isImportedPdf: true,
+            width: logicalW,
+            height: logicalH,
+            rotation: 0,
+            bgImage: displayCanvas.toDataURL('image/jpeg', 0.85),
+            html: '',
+            textBlocks: groupedBlocks,
+            overlays: [],
+            canvasData: null
+          });
+        }
+
+        syncPageHtmlFromDOM();
+        const newDoc = {
+          id: 'doc-' + Date.now(),
+          name: file.name,
+          watermark: { text: '', size: 72, rotation: -45, opacity: 18, color: '#64748b' },
+          headerFooter: { header: '', footer: '', showPageNum: false },
+          pages: importedPages
+        };
+        appState.documents.push(newDoc);
+        appState.activeDocId = newDoc.id;
+        appState.currentPage = 1;
+        appState.undoStack = [];
+        appState.redoStack = [];
+        appState.activeTool = 'edit';
+
+        hideProgress();
+        renderAll();
+        fitWidth();
+        showToast(`"${file.name}" (${totalPages} hal.) siap diedit tanpa merusak background!`, 'success');
+      } catch (err) {
+        console.error(err);
+        hideProgress();
+        showToast('Gagal membaca PDF. Pastikan file tidak rusak atau terkunci sandi.', 'warning');
+      }
+    }
+
+    // Drag & Drop PDF Overlay
+    (function initPdfDragDrop() {
+      const overlay = document.getElementById('drag-drop-overlay');
+      let dragCounter = 0;
+      window.addEventListener('dragenter', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+          e.preventDefault();
+          dragCounter++;
+          overlay.classList.remove('hidden');
+        }
+      });
+      window.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
+      });
+      window.addEventListener('dragleave', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+          dragCounter--;
+          if (dragCounter <= 0) { dragCounter = 0; overlay.classList.add('hidden'); }
+        }
+      });
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragCounter = 0;
+        overlay.classList.add('hidden');
+        const file = Array.from(e.dataTransfer?.files || []).find(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+        if (file) importPdfFile(file);
+        else showToast('Silakan seret file berformat .pdf', 'warning');
+      });
+    })();
+
+    // ---------------------------------------------------------
+    // REAL .PDF DOWNLOAD EXPORT (jsPDF + html2canvas)
+    // ---------------------------------------------------------
+    async function exportRealPdf() {
+      if (!window.jspdf || !window.html2canvas) {
+        showToast('Library ekspor PDF belum siap. Menggunakan mode Cetak...', 'warning');
+        printDocument();
+        return;
+      }
+
+      syncPageHtmlFromDOM();
+      hideFloatingToolbar();
+      closeAllMobileDrawers();
+      const doc = getActiveDoc();
+      const prevMode = appState.viewMode;
+      const prevZoom = appState.zoom;
+
+      if (prevMode === 'single') appState.viewMode = 'continuous';
+      appState.zoom = 100;
+      renderPages();
+
+      document.body.classList.add('exporting-pdf');
+      showProgress('Mengekspor ke File .PDF', doc.name, 5, 'Menyiapkan halaman...');
+
+      try {
+        const { jsPDF } = window.jspdf;
+        let pdf = null;
+
+        for (let i = 0; i < doc.pages.length; i++) {
+          const page = doc.pages[i];
+          const pageEl = document.getElementById(`pdf-page-${i + 1}`);
+          showProgress('Mengekspor ke File .PDF', doc.name, Math.round(((i + 1) / doc.pages.length) * 90), `Memproses halaman ${i + 1} dari ${doc.pages.length}...`);
+
+          const canvas = await html2canvas(pageEl, {
+            scale: 2,
+            useCORS: true,
+            backgroundColor: '#ffffff',
+            logging: false
+          });
+          const imgData = canvas.toDataURL('image/jpeg', 0.94);
+          const w = page.width || 794;
+          const h = page.height || 1123;
+          const orient = w > h ? 'l' : 'p';
+
+          if (i === 0) pdf = new jsPDF({ orientation: orient, unit: 'px', format: [w, h] });
+          else pdf.addPage([w, h], orient);
+          pdf.addImage(imgData, 'JPEG', 0, 0, w, h);
+        }
+
+        const outName = doc.name.toLowerCase().endsWith('.pdf') ? doc.name : `${doc.name}.pdf`;
+        pdf.save(outName);
+        showToast(`Berhasil mengunduh "${outName}"`, 'success');
+      } catch (err) {
+        console.error('Export PDF Error:', err);
+        showToast('Terjadi kesalahan saat ekspor PDF. Coba gunakan fitur Cetak.', 'warning');
+      } finally {
+        document.body.classList.remove('exporting-pdf');
+        hideProgress();
+        appState.viewMode = prevMode;
+        appState.zoom = prevZoom;
+        renderPages();
+      }
+    }
+
+    // ---------------------------------------------------------
+    // FIND & REPLACE (CTRL+F)
+    // ---------------------------------------------------------
+    function toggleFindPanel(forceState = null) {
+      const panel = document.getElementById('find-replace-panel');
+      const show = forceState !== null ? forceState : panel.classList.contains('hidden');
+      panel.classList.toggle('hidden', !show);
+      if (show) {
+        document.getElementById('find-input').focus();
+        performFind();
+      } else {
+        clearFindHighlights();
+      }
+    }
+
+    function clearFindHighlights() {
+      document.querySelectorAll('.search-match-highlight, .search-match-active').forEach(el => {
+        el.classList.remove('search-match-highlight', 'search-match-active');
+      });
+      appState.findState = { matches: [], currentIndex: -1 };
+      document.getElementById('find-counter').textContent = '0/0';
+    }
+
+    function performFind() {
+      clearFindHighlights();
+      const query = document.getElementById('find-input').value.trim().toLowerCase();
+      if (!query) return;
+
+      const candidates = document.querySelectorAll('[data-editable="true"], .pdf-text-block, .overlay-text-box');
+      const matches = [];
+      candidates.forEach(el => {
+        if ((el.innerText || '').toLowerCase().includes(query)) {
+          el.classList.add('search-match-highlight');
+          matches.push(el);
+        }
+      });
+
+      appState.findState.matches = matches;
+      if (matches.length > 0) {
+        appState.findState.currentIndex = 0;
+        focusFindMatch(0);
+      } else {
+        document.getElementById('find-counter').textContent = '0/0';
+      }
+    }
+
+    function focusFindMatch(idx) {
+      const { matches } = appState.findState;
+      if (matches.length === 0) return;
+      matches.forEach(m => m.classList.remove('search-match-active'));
+      const target = matches[idx];
+      target.classList.add('search-match-active');
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('find-counter').textContent = `${idx + 1}/${matches.length}`;
+    }
+
+    function navigateFind(dir) {
+      const { matches, currentIndex } = appState.findState;
+      if (matches.length === 0) return;
+      const next = (currentIndex + dir + matches.length) % matches.length;
+      appState.findState.currentIndex = next;
+      focusFindMatch(next);
+    }
+
+    function replaceCurrentMatch() {
+      const { matches, currentIndex } = appState.findState;
+      const query = document.getElementById('find-input').value;
+      const repl = document.getElementById('replace-input').value;
+      if (!query || currentIndex < 0 || !matches[currentIndex]) return;
+
+      pushHistory();
+      const el = matches[currentIndex];
+      markPdfBlockEdited(el);
+      const regex = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      if (el.classList.contains('pdf-text-block')) {
+        setPdfBlockInnerText(el, getPdfBlockPlainText(el).replace(regex, repl));
+        syncPdfTextBlockState(el);
+      } else {
+        el.innerText = el.innerText.replace(regex, repl);
+      }
+      performFind();
+      updateWordCount();
+      showToast('1 teks diganti', 'success');
+    }
+
+    function replaceAllMatches() {
+      const { matches } = appState.findState;
+      const query = document.getElementById('find-input').value;
+      const repl = document.getElementById('replace-input').value;
+      if (!query || matches.length === 0) return;
+
+      pushHistory();
+      const regex = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      let count = 0;
+      matches.forEach(el => {
+        markPdfBlockEdited(el);
+        if (el.classList.contains('pdf-text-block')) {
+          setPdfBlockInnerText(el, getPdfBlockPlainText(el).replace(regex, repl));
+          syncPdfTextBlockState(el);
+        } else {
+          el.innerText = el.innerText.replace(regex, repl);
+        }
+        count++;
+      });
+      performFind();
+      updateWordCount();
+      showToast(`${count} blok teks berhasil diganti`, 'success');
+    }
+
+    // ---------------------------------------------------------
+    // TEXT EXTRACTOR & WORD COUNT
+    // ---------------------------------------------------------
+    function populateExtractedText() {
+      const doc = getActiveDoc();
+      let output = '';
+      doc.pages.forEach((p, idx) => {
+        output += `=== HALAMAN ${idx + 1} ===\n`;
+        if ((p.bgImage || p.isImportedPdf) && p.textBlocks.length > 0) {
+          output += p.textBlocks.map(b => b.text).join('\n') + '\n\n';
+        } else {
+          const el = document.getElementById(`page-content-${p.id}`);
+          output += (el ? el.innerText : '').trim() + '\n\n';
+        }
+      });
+      document.getElementById('extracted-text-area').value = output.trim();
+    }
+
+    function copyExtractedText() {
+      const ta = document.getElementById('extracted-text-area');
+      ta.select();
+      document.execCommand('copy');
+      showToast('Seluruh teks berhasil disalin ke clipboard', 'success');
+    }
+
+    function updateWordCount() {
+      const container = document.getElementById('pages-container');
+      const text = (container ? container.innerText : '').trim();
+      const words = text ? text.split(/\s+/).filter(Boolean).length : 0;
+      const el = document.getElementById('status-word-count');
+      if (el) el.textContent = `${words} kata`;
+    }
+
+    // ---------------------------------------------------------
+    // LEFT SIDEBAR (THUMBNAILS, BOOKMARKS, ANNOTATIONS)
+    // ---------------------------------------------------------
+    function switchLeftTab(tab) {
+      appState.leftTab = tab;
+      if (!appState.leftSidebarOpen) {
+        appState.leftSidebarOpen = true;
+        syncResponsiveSidebars();
+      }
+      renderLeftPanel();
+    }
+
+    function renderLeftPanel() {
+      const doc = getActiveDoc();
+      ['thumbnails', 'bookmarks', 'comments'].forEach(t => {
+        const btn = document.getElementById(`left-btn-${t}`);
+        btn.className = t === appState.leftTab
+          ? 'left-strip-btn p-2.5 rounded-xl bg-foxit-500/15 text-foxit-600 dark:text-foxit-400 transition relative'
+          : 'left-strip-btn p-2.5 rounded-xl text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition relative';
+      });
+
+      const titleEl = document.getElementById('left-panel-title');
+      const bodyEl = document.getElementById('left-panel-body');
+
+      let allAnnotations = [];
+      doc.pages.forEach((p, pIdx) => p.overlays.forEach(ov => allAnnotations.push({ ...ov, pageNum: pIdx + 1, pageIndex: pIdx })));
+      document.getElementById('comments-badge').classList.toggle('hidden', allAnnotations.length === 0);
+
+      if (appState.leftTab === 'thumbnails') {
+        titleEl.textContent = `Thumbnails (${doc.pages.length})`;
+        bodyEl.innerHTML = doc.pages.map((p, idx) => {
+          const num = idx + 1;
+          const isCurrent = num === appState.currentPage;
+          const isLandscape = (p.width || 794) > (p.height || 1123);
+          return `
+            <div onclick="goToPage(${num}); closeAllMobileDrawers();" class="cursor-pointer group flex flex-col items-center p-2 rounded-2xl transition ${isCurrent ? 'bg-foxit-500/12 ring-1 ring-foxit-500/30' : 'hover:bg-slate-100 dark:hover:bg-slate-900'}">
+              <div class="${isLandscape ? 'w-36 h-24' : 'w-32 h-44'} rounded-xl bg-white border-2 transition overflow-hidden relative shadow-sm ${
+                isCurrent ? 'border-foxit-500' : 'border-slate-200 dark:border-slate-700'
+              }">
+                ${p.bgImage ? `<img src="${p.bgImage}" class="w-full h-full object-contain pointer-events-none" />` : `
+                  <div class="p-2.5 pointer-events-none select-none">
+                    <div class="h-1.5 w-16 bg-foxit-500/70 rounded mb-1.5"></div>
+                    <div class="h-1 w-full bg-slate-200 rounded mb-1"></div>
+                    <div class="h-1 w-5/6 bg-slate-200 rounded mb-1"></div>
+                    <div class="h-1 w-4/6 bg-slate-200 rounded mb-2"></div>
+                    <div class="grid grid-cols-2 gap-1 mb-2"><div class="h-8 bg-slate-100 rounded"></div><div class="h-8 bg-slate-100 rounded"></div></div>
+                    <div class="h-1 w-full bg-slate-200 rounded mb-1"></div>
+                  </div>
+                `}
+                ${p.rotation ? `<span class="absolute top-1.5 right-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-slate-900/75 text-white">${p.rotation}°</span>` : ''}
+              </div>
+              <div class="mt-2 w-full flex items-center justify-between px-2">
+                <span class="text-[11px] font-bold ${isCurrent ? 'text-foxit-600 dark:text-foxit-400' : 'text-slate-500'}">Hal. ${num}</span>
+                <div class="flex items-center gap-0.5 opacity-80 lg:opacity-0 group-hover:opacity-100 transition">
+                  <button onclick="event.stopPropagation(); movePageOrder(${idx}, -1)" title="Geser Naik" class="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500"><i data-lucide="arrow-up" class="w-3 h-3"></i></button>
+                  <button onclick="event.stopPropagation(); movePageOrder(${idx}, 1)" title="Geser Turun" class="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500"><i data-lucide="arrow-down" class="w-3 h-3"></i></button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } else if (appState.leftTab === 'bookmarks') {
+        titleEl.textContent = 'Bookmarks';
+        bodyEl.innerHTML = doc.pages.map((p, idx) => `
+          <button onclick="goToPage(${idx + 1}); closeAllMobileDrawers();" class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-xs font-semibold">
+            <i data-lucide="bookmark" class="w-3.5 h-3.5 text-foxit-500"></i>
+            <span>Halaman ${idx + 1}</span>
+          </button>
+        `).join('');
+      } else {
+        titleEl.textContent = `Anotasi (${allAnnotations.length})`;
+        bodyEl.innerHTML = allAnnotations.length === 0
+          ? `<div class="text-center py-10 text-slate-400 text-xs">Belum ada anotasi.</div>`
+          : allAnnotations.map(item => `
+            <div onclick="goToPage(${item.pageNum}); closeAllMobileDrawers();" class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-foxit-400 cursor-pointer space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-foxit-500/12 text-foxit-600">${item.type}</span>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[10px] text-slate-400">Hal. ${item.pageNum}</span>
+                  <button onclick="event.stopPropagation(); deleteOverlayItem(${item.pageIndex}, '${item.id}')" class="text-slate-400 hover:text-red-500"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                </div>
+              </div>
+              <p class="text-xs text-slate-700 dark:text-slate-300 truncate">${item.text || item.label || item.shape || 'Gambar / Tanda Tangan'}</p>
+            </div>
+          `).join('');
+      }
+      lucide.createIcons();
+    }
+
+    // ---------------------------------------------------------
+    // RIGHT PROPERTIES INSPECTOR
+    // ---------------------------------------------------------
+    function renderRightPanel() {
+      const body = document.getElementById('right-panel-body');
+      if (!body) return;
+      const doc = getActiveDoc();
+      const curPage = doc.pages[appState.currentPage - 1] || {};
+      const p = appState.toolProps;
+
+      let activePdfBlock = null;
+      if (appState.activeEditableEl && appState.activeEditableEl.classList.contains('pdf-text-block')) {
+        const pIdx = parseInt(appState.activeEditableEl.dataset.pageIndex);
+        activePdfBlock = doc.pages[pIdx]?.textBlocks.find(b => b.id === appState.activeEditableEl.dataset.blockId) || null;
+      }
+
+      body.innerHTML = `
+        <!-- Text Formatting Card -->
+        <div class="space-y-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-[11px] uppercase tracking-wider text-slate-500">Format Teks</span>
+            <i data-lucide="type" class="w-3.5 h-3.5 text-slate-400"></i>
+          </div>
+
+          <select onchange="appState.toolProps.fontFamily = this.value; applyTextFormat('fontName', this.value)" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs focus:outline-none focus:border-foxit-500">
+            <option value="Inter" ${p.fontFamily === 'Inter' ? 'selected' : ''}>Inter (Sans)</option>
+            <option value="Playfair Display" ${p.fontFamily === 'Playfair Display' ? 'selected' : ''}>Playfair Display (Serif)</option>
+            <option value="JetBrains Mono" ${p.fontFamily === 'JetBrains Mono' ? 'selected' : ''}>JetBrains Mono</option>
+          </select>
+
+          <div class="flex items-center gap-1.5">
+            <div class="flex-1 flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+              <span class="text-[10px] text-slate-400">Size</span>
+              <input type="number" min="8" max="72" value="${activePdfBlock ? activePdfBlock.fontSize : p.fontSize}" onchange="setActiveFontSize(this.value)" class="w-full bg-transparent text-right font-bold focus:outline-none" />
+            </div>
+            <label title="Warna Teks" class="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 cursor-pointer flex items-center">
+              <input type="color" value="${activePdfBlock ? activePdfBlock.color : p.textColor}" oninput="appState.toolProps.textColor = this.value; applyTextFormat('foreColor', this.value)" class="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0" />
+            </label>
+            <label title="Latar Stabilo Teks" class="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 cursor-pointer flex items-center">
+              <input type="color" value="${p.bgHighlight}" oninput="appState.toolProps.bgHighlight = this.value; applyTextFormat('hiliteColor', this.value)" class="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0" />
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <span class="text-slate-500">Spasi Huruf</span>
+            <input type="range" min="-2" max="10" step="0.5" value="${activePdfBlock ? (activePdfBlock.letterSpacing || 0) : 0}" oninput="setActiveLetterSpacing(this.value)" class="w-28 accent-foxit-500" />
+          </div>
+
+          <div class="grid grid-cols-4 gap-1.5">
+            <button onmousedown="event.preventDefault()" onclick="applyTextFormat('bold')" title="Bold" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 flex justify-center transition"><i data-lucide="bold" class="w-3.5 h-3.5"></i></button>
+            <button onmousedown="event.preventDefault()" onclick="applyTextFormat('italic')" title="Italic" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 flex justify-center transition"><i data-lucide="italic" class="w-3.5 h-3.5"></i></button>
+            <button onmousedown="event.preventDefault()" onclick="applyTextFormat('underline')" title="Underline" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 flex justify-center transition"><i data-lucide="underline" class="w-3.5 h-3.5"></i></button>
+            <button onmousedown="event.preventDefault()" onclick="applyTextFormat('strikeThrough')" title="Strikethrough" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 flex justify-center transition"><i data-lucide="strikethrough" class="w-3.5 h-3.5"></i></button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5">
+            <button onmousedown="event.preventDefault()" onclick="applyTextFormat('justifyLeft')" title="Rata Kiri" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 flex justify-center transition"><i data-lucide="align-left" class="w-3.5 h-3.5"></i></button>
+            <button onmousedown="event.preventDefault()" onclick="applyTextFormat('justifyCenter')" title="Rata Tengah" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 flex justify-center transition"><i data-lucide="align-center" class="w-3.5 h-3.5"></i></button>
+            <button onmousedown="event.preventDefault()" onclick="applyTextFormat('justifyRight')" title="Rata Kanan" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 flex justify-center transition"><i data-lucide="align-right" class="w-3.5 h-3.5"></i></button>
+          </div>
+
+          ${activePdfBlock ? `
+            <div class="pt-3 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <span class="font-bold text-[10px] uppercase tracking-wider text-foxit-600 dark:text-foxit-400">Layer Background PDF</span>
+              <select onchange="setPdfBlockEraseMode(this.value)" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[11px] focus:outline-none focus:border-foxit-500">
+                <option value="auto" ${activePdfBlock.eraseMode === 'auto' ? 'selected' : ''}>Pertahankan Background (Otomatis)</option>
+                <option value="inpaint" ${activePdfBlock.eraseMode === 'inpaint' ? 'selected' : ''}>Inpainting Gradien</option>
+                <option value="none" ${activePdfBlock.eraseMode === 'none' ? 'selected' : ''}>Hapus Transparan (Tanpa Tambal)</option>
+              </select>
+              <button onmousedown="event.preventDefault()" onclick="revertActivePdfBlock()" class="w-full py-2 px-3 rounded-xl bg-amber-50 dark:bg-amber-900/30 hover:bg-amber-100 text-amber-700 dark:text-amber-300 font-semibold flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Kembalikan Teks Asli
+              </button>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Pen, Shape & Highlight Card -->
+        <div class="space-y-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-[11px] uppercase tracking-wider text-slate-500">Pena, Bentuk &amp; Stabilo</span>
+            <i data-lucide="pen-line" class="w-3.5 h-3.5 text-slate-400"></i>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-slate-600 dark:text-slate-300">Warna Garis / Bentuk</span>
+            <input type="color" value="${p.strokeColor}" oninput="appState.toolProps.strokeColor = this.value" class="w-7 h-7 rounded-lg cursor-pointer border border-slate-300 bg-transparent" />
+          </div>
+          <div class="space-y-1">
+            <div class="flex justify-between text-[11px]"><span>Ketebalan</span><span id="sw-val" class="font-bold">${p.strokeWidth}px</span></div>
+            <input type="range" min="1" max="14" value="${p.strokeWidth}" oninput="appState.toolProps.strokeWidth = parseInt(this.value); document.getElementById('sw-val').textContent = this.value + 'px'" class="w-full accent-foxit-500" />
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-slate-600 dark:text-slate-300">Warna Stabilo</span>
+            <div class="flex gap-1.5">
+              ${['#fde047', '#86efac', '#93c5fd', '#fda4af'].map(c => `
+                <button onclick="appState.toolProps.highlightColor='${c}'; renderRightPanel()" class="w-6 h-6 rounded-full border-2 transition ${p.highlightColor === c ? 'border-slate-900 dark:border-white scale-110' : 'border-transparent'}" style="background:${c}"></button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="space-y-1">
+            <div class="flex justify-between text-[11px]"><span>Opasitas Stabilo</span><span id="op-val" class="font-bold">${Math.round(p.opacity * 100)}%</span></div>
+            <input type="range" min="15" max="80" value="${Math.round(p.opacity * 100)}" oninput="appState.toolProps.opacity = parseInt(this.value)/100; document.getElementById('op-val').textContent = this.value + '%'" class="w-full accent-foxit-500" />
+          </div>
+        </div>
+
+        <!-- Document Info Card -->
+        <div class="space-y-2 pb-4">
+          <span class="font-bold text-[11px] uppercase tracking-wider text-slate-500">Info Dokumen</span>
+          <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 text-[11px]">
+            <div class="flex justify-between gap-2"><span class="text-slate-400">File</span><span class="font-semibold truncate max-w-[140px]" title="${doc.name}">${doc.name}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Halaman</span><span class="font-semibold">${doc.pages.length} hal</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Dimensi</span><span class="font-semibold">${curPage.width || 794} × ${curPage.height || 1123}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Watermark</span><span class="font-semibold text-foxit-500">${doc.watermark.text || 'Tidak ada'}</span></div>
+          </div>
+        </div>
+      `;
+      lucide.createIcons();
+    }
+
+    // ---------------------------------------------------------
+    // ORGANIZE PAGES & HEADER/FOOTER
+    // ---------------------------------------------------------
+    function addPage() {
+      pushHistory();
+      const doc = getActiveDoc();
+      const num = doc.pages.length + 1;
+      doc.pages.push({ id: 'p-' + Date.now(), width: 794, height: 1123, rotation: 0, html: BLANK_PAGE_HTML(num), bgImage: null, textBlocks: [], overlays: [], canvasData: null });
+      appState.currentPage = num;
+      renderAll();
+      goToPage(num);
+      showToast(`Halaman ${num} ditambahkan`, 'success');
+    }
+
+    function duplicateCurrentPage() {
+      pushHistory();
+      const doc = getActiveDoc();
+      const idx = appState.currentPage - 1;
+      const copy = JSON.parse(JSON.stringify(doc.pages[idx]));
+      copy.id = 'p-' + Date.now();
+      doc.pages.splice(idx + 1, 0, copy);
+      appState.currentPage = idx + 2;
+      renderAll();
+      goToPage(appState.currentPage);
+      showToast(`Halaman ${idx + 1} diduplikasi`, 'success');
+    }
+
+    function rotateCurrentPage(deg) {
+      pushHistory();
+      const page = getActiveDoc().pages[appState.currentPage - 1];
+      if (!page) return;
+      page.rotation = (page.rotation + deg) % 360;
+      renderAll();
+    }
+
+    function movePageOrder(idx, dir) {
+      const doc = getActiveDoc();
+      const target = idx + dir;
+      if (target < 0 || target >= doc.pages.length) return;
+      pushHistory();
+      const [moved] = doc.pages.splice(idx, 1);
+      doc.pages.splice(target, 0, moved);
+      appState.currentPage = target + 1;
+      renderAll();
+      showToast('Urutan halaman diperbarui');
+    }
+
+    function deleteCurrentPage() {
+      const doc = getActiveDoc();
+      if (doc.pages.length <= 1) {
+        showToast('Minimal harus ada 1 halaman', 'warning');
+        return;
+      }
+      pushHistory();
+      doc.pages.splice(appState.currentPage - 1, 1);
+      if (appState.currentPage > doc.pages.length) appState.currentPage = doc.pages.length;
+      renderAll();
+      showToast('Halaman dihapus');
+    }
+
+    function applyHeaderFooter() {
+      const doc = getActiveDoc();
+      doc.headerFooter = {
+        header: document.getElementById('hf-header').value.trim(),
+        footer: document.getElementById('hf-footer').value.trim(),
+        showPageNum: document.getElementById('hf-pagenum').checked
+      };
+      closeModal('header-footer-modal');
+      renderPages();
+      showToast('Header, Footer & Nomor Halaman diterapkan', 'success');
+    }
+
+    function applyWatermark() {
+      const doc = getActiveDoc();
+      doc.watermark = {
+        text: document.getElementById('wm-text').value.trim(),
+        size: parseInt(document.getElementById('wm-size').value) || 72,
+        rotation: parseInt(document.getElementById('wm-rot').value) || -45,
+        opacity: parseInt(document.getElementById('wm-op').value) || 18,
+        color: document.getElementById('wm-color').value || '#64748b'
+      };
+      closeModal('watermark-modal');
+      renderAll();
+      showToast(doc.watermark.text ? 'Watermark diterapkan' : 'Watermark dihapus', 'success');
+    }
+
+    // ---------------------------------------------------------
+    // SIGNATURE PAD (DRAW + TYPE CALLIGRAPHY + SAVED LIST)
+    // ---------------------------------------------------------
+    let sigCtx = null, sigDrawing = false;
+
+    function switchSigMode(mode) {
+      appState.sigMode = mode;
+      document.getElementById('sig-pane-draw').classList.toggle('hidden', mode !== 'draw');
+      document.getElementById('sig-pane-type').classList.toggle('hidden', mode !== 'type');
+      document.getElementById('sig-tab-draw').className = mode === 'draw'
+        ? 'flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-700 text-foxit-600 dark:text-foxit-400 shadow-xs transition'
+        : 'flex-1 py-1.5 rounded-lg text-slate-500 transition';
+      document.getElementById('sig-tab-type').className = mode === 'type'
+        ? 'flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-700 text-foxit-600 dark:text-foxit-400 shadow-xs transition'
+        : 'flex-1 py-1.5 rounded-lg text-slate-500 transition';
+      if (mode === 'type') renderTypedSigPreview();
+    }
+
+    function renderTypedSigPreview() {
+      const text = document.getElementById('sig-type-input').value || 'Tanda Tangan';
+      const font = document.getElementById('sig-font-select').value;
+      const color = document.getElementById('sig-type-color').value;
+      const prev = document.getElementById('sig-type-preview');
+      prev.textContent = text;
+      prev.style.fontFamily = `'${font}', cursive`;
+      prev.style.color = color;
+    }
+
+    function initSignaturePad() {
+      const pad = document.getElementById('signature-pad');
+      sigCtx = pad.getContext('2d');
+      sigCtx.lineWidth = 2.5;
+      sigCtx.lineCap = 'round';
+
+      const getPos = (e) => {
+        const rect = pad.getBoundingClientRect();
+        const pt = e.touches ? e.touches[0] : e;
+        return { x: (pt.clientX - rect.left) * (pad.width / rect.width), y: (pt.clientY - rect.top) * (pad.height / rect.height) };
+      };
+
+      pad.onmousedown = pad.ontouchstart = (e) => {
+        e.preventDefault();
+        sigDrawing = true;
+        sigCtx.strokeStyle = document.getElementById('sig-color-input').value || '#0f172a';
+        const pos = getPos(e);
+        sigCtx.beginPath();
+        sigCtx.moveTo(pos.x, pos.y);
+      };
+      pad.onmousemove = pad.ontouchmove = (e) => {
+        if (!sigDrawing) return;
+        e.preventDefault();
+        const pos = getPos(e);
+        sigCtx.lineTo(pos.x, pos.y);
+        sigCtx.stroke();
+      };
+      window.addEventListener('mouseup', () => sigDrawing = false);
+      window.addEventListener('touchend', () => sigDrawing = false);
+    }
+
+    function clearSignaturePad() {
+      const pad = document.getElementById('signature-pad');
+      pad.getContext('2d').clearRect(0, 0, pad.width, pad.height);
+    }
+
+    function renderSavedSignatures() {
+      const sec = document.getElementById('saved-signatures-section');
+      const list = document.getElementById('saved-signatures-list');
+      sec.classList.toggle('hidden', appState.savedSignatures.length === 0);
+      list.innerHTML = appState.savedSignatures.map((src, i) => `
+        <button onclick="useSavedSignature(${i})" class="shrink-0 h-12 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white hover:border-foxit-500 transition">
+          <img src="${src}" class="h-9 w-auto object-contain" />
+        </button>
+      `).join('');
+    }
+
+    function useSavedSignature(idx) {
+      appState.pendingSignatureData = appState.savedSignatures[idx];
+      closeModal('signature-modal');
+      setTool('signature');
+      showToast('Ketuk halaman untuk menempelkan tanda tangan', 'info');
+    }
+
+    function applySignature() {
+      let dataUrl = '';
+      if (appState.sigMode === 'draw') {
+        dataUrl = document.getElementById('signature-pad').toDataURL('image/png');
+      } else {
+        const c = document.createElement('canvas');
+        c.width = 400; c.height = 120;
+        const ctx = c.getContext('2d');
+        const text = document.getElementById('sig-type-input').value || 'Tanda Tangan';
+        const font = document.getElementById('sig-font-select').value;
+        ctx.fillStyle = document.getElementById('sig-type-color').value || '#0f172a';
+        ctx.font = `54px '${font}', cursive`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 200, 60);
+        dataUrl = c.toDataURL('image/png');
+      }
+      if (!appState.savedSignatures.includes(dataUrl)) {
+        appState.savedSignatures.unshift(dataUrl);
+        if (appState.savedSignatures.length > 5) appState.savedSignatures.pop();
+      }
+      appState.pendingSignatureData = dataUrl;
+      closeModal('signature-modal');
+      setTool('signature');
+      showToast('Ketuk halaman untuk menempelkan tanda tangan', 'info');
+    }
+
+    function handleImageUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        addOverlayItem(appState.currentPage - 1, {
+          id: 'ov-' + Date.now(), type: 'image', x: 120, y: 180, src: ev.target.result, width: 220
+        });
+        showToast('Gambar ditambahkan', 'success');
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    }
+
+    // ---------------------------------------------------------
+    // NAVIGATION, ZOOM, DARK MODE, PRINT & SHORTCUTS
+    // ---------------------------------------------------------
+    function goToPage(num) {
+      const doc = getActiveDoc();
+      num = Math.max(1, Math.min(doc.pages.length, isNaN(num) ? 1 : num));
+      appState.currentPage = num;
+      const pageInput = document.getElementById('page-input');
+      if (pageInput) pageInput.value = num;
+      if (appState.viewMode === 'single') renderPages();
+      else document.getElementById(`page-shell-${num}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      renderLeftPanel();
+      renderRightPanel();
+    }
+
+    function setZoom(val) {
+      appState.zoom = Math.max(40, Math.min(200, val));
+      const slider = document.getElementById('zoom-slider');
+      const label = document.getElementById('zoom-label');
+      const mobLabel = document.getElementById('mobile-zoom-label');
+      if (slider) slider.value = appState.zoom;
+      if (label) label.textContent = `${appState.zoom}%`;
+      if (mobLabel) mobLabel.textContent = `${appState.zoom}%`;
+      renderPages();
+    }
+
+    function changeZoom(delta) { setZoom(appState.zoom + delta); }
+
+    function fitWidth() {
+      const ws = document.getElementById('workspace-scroll');
+      const cur = getActiveDoc().pages[appState.currentPage - 1];
+      const pad = isMobileViewport() ? 24 : 64;
+      setZoom(Math.round(((ws.clientWidth - pad) / (cur?.width || 794)) * 100));
+    }
+
+    function fitPage() {
+      const ws = document.getElementById('workspace-scroll');
+      const cur = getActiveDoc().pages[appState.currentPage - 1];
+      setZoom(Math.round(((ws.clientHeight - 90) / (cur?.height || 1123)) * 100));
+    }
+
+    function setViewMode(mode) { appState.viewMode = mode; renderPages(); renderRibbon(); }
+
+    function toggleDarkMode() {
+      appState.darkMode = !appState.darkMode;
+      document.documentElement.classList.toggle('dark', appState.darkMode);
+      document.getElementById('theme-icon').setAttribute('data-lucide', appState.darkMode ? 'sun' : 'moon');
+      renderRibbon();
+      lucide.createIcons();
+    }
+
+    function saveDocument() {
+      syncPageHtmlFromDOM();
+      const status = document.getElementById('save-status-text');
+      if (status) status.textContent = 'Disimpan ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+      showToast(`"${getActiveDoc().name}" tersimpan`, 'success');
+    }
+
+    function printDocument() {
+      syncPageHtmlFromDOM();
+      hideFloatingToolbar();
+      closeAllMobileDrawers();
+      const prevMode = appState.viewMode;
+      if (prevMode === 'single') { appState.viewMode = 'continuous'; renderPages(); }
+      setTimeout(() => {
+        window.print();
+        if (prevMode === 'single') { appState.viewMode = 'single'; renderPages(); }
+      }, 150);
+    }
+
+    // Hand Tool Panning (Mouse + Touch)
+    (function initHandPan() {
+      const ws = document.getElementById('workspace-scroll');
+      let panning = false, sx, sy, sl, st;
+      const startPan = (e) => {
+        if (appState.activeTool !== 'hand') return;
+        const pt = e.touches ? e.touches[0] : e;
+        panning = true;
+        sx = pt.pageX - ws.offsetLeft;
+        sy = pt.pageY - ws.offsetTop;
+        sl = ws.scrollLeft;
+        st = ws.scrollTop;
+      };
+      const movePan = (e) => {
+        if (!panning) return;
+        if (e.cancelable) e.preventDefault();
+        const pt = e.touches ? e.touches[0] : e;
+        ws.scrollLeft = sl - ((pt.pageX - ws.offsetLeft) - sx);
+        ws.scrollTop = st - ((pt.pageY - ws.offsetTop) - sy);
+      };
+      const endPan = () => { panning = false; };
+      ws.addEventListener('mousedown', startPan);
+      ws.addEventListener('touchstart', startPan, { passive: true });
+      ws.addEventListener('mousemove', movePan);
+      ws.addEventListener('touchmove', movePan, { passive: false });
+      window.addEventListener('mouseup', endPan);
+      window.addEventListener('touchend', endPan);
+    })();
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); triggerPdfUpload(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveDocument(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFindPanel(true); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        if (document.activeElement.isContentEditable) return;
+        e.preventDefault(); undoAction();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        if (document.activeElement.isContentEditable) return;
+        e.preventDefault(); redoAction();
+      }
+    });
+
+    // Responsive Resize Handler
+    let lastIsMobile = null;
+    window.addEventListener('resize', () => {
+      const nowMobile = isMobileViewport();
+      if (nowMobile !== lastIsMobile) {
+        lastIsMobile = nowMobile;
+        if (nowMobile) {
+          appState.leftSidebarOpen = false;
+          appState.rightSidebarOpen = false;
+        } else {
+          appState.leftSidebarOpen = true;
+          appState.rightSidebarOpen = true;
+        }
+        syncResponsiveSidebars();
+        fitWidth();
+      }
+    });
+
+    // ---------------------------------------------------------
+    // INITIALIZE
+    // ---------------------------------------------------------
+    function renderAll() {
+      renderDocTabs();
+      renderRibbon();
+      renderPages();
+      renderLeftPanel();
+      renderRightPanel();
+      updateUndoRedoButtons();
+      syncResponsiveSidebars();
+      lucide.createIcons();
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      lastIsMobile = isMobileViewport();
+      if (lastIsMobile) {
+        appState.leftSidebarOpen = false;
+        appState.rightSidebarOpen = false;
+      }
+      renderAll();
+      if (lastIsMobile) fitWidth();
+    });
+  </script>
+</body>
+</html>

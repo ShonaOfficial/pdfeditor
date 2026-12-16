@@ -1,0 +1,273 @@
+import React from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileEdit,
+  FileSearch,
+  LayoutGrid,
+  Maximize,
+  Minus,
+  MoveHorizontal,
+  PanelLeft,
+  Plus,
+  QrCode,
+  SlidersHorizontal,
+} from 'lucide-react';
+import type { ToolType } from '../types/pdf';
+
+interface StatusBarProps {
+  activeTool: ToolType;
+  activeToolLabel: string;
+  wordCount: number;
+  qrCount: number;
+  currentPage: number;
+  totalPages: number;
+  zoom: number;
+  onToggleLeftSidebar: () => void;
+  onToggleRightSidebar: () => void;
+  onSelectEditTool: () => void;
+  onOpenTextExtractor: () => void;
+  onOpenQrPanel: () => void;
+  onGoToPage: (pageNum: number) => void;
+  onFitWidth: () => void;
+  onFitPage: () => void;
+  onSetZoom: (z: number) => void;
+  onChangeZoom: (delta: number) => void;
+}
+
+export const StatusBar: React.FC<StatusBarProps> = ({
+  activeTool,
+  activeToolLabel,
+  wordCount,
+  qrCount,
+  currentPage,
+  totalPages,
+  zoom,
+  onToggleLeftSidebar,
+  onToggleRightSidebar,
+  onSelectEditTool,
+  onOpenTextExtractor,
+  onOpenQrPanel,
+  onGoToPage,
+  onFitWidth,
+  onFitPage,
+  onSetZoom,
+  onChangeZoom,
+}) => {
+  return (
+    <>
+      {/* Desktop Bottom Status Bar */}
+      <footer className="no-print hidden lg:flex shrink-0 h-9 px-4 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 z-40 select-none">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={onToggleLeftSidebar}
+            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-foxit-600 dark:hover:text-foxit-400 transition-colors"
+            title="Panel Halaman, Font & QR"
+          >
+            <PanelLeft className="w-4 h-4" />
+          </button>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <span className="font-semibold text-foxit-600 dark:text-foxit-400 whitespace-nowrap">{activeToolLabel}</span>
+          <span className="text-slate-300 dark:text-slate-700">·</span>
+          <span className="text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">{wordCount} kata</span>
+          {qrCount > 0 && (
+            <>
+              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <button
+                type="button"
+                onClick={onOpenQrPanel}
+                className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline font-semibold tabular-nums whitespace-nowrap"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>{qrCount} QR</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Center: Page Navigator */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onGoToPage(currentPage - 1)}
+            disabled={currentPage <= 1}
+            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+            title="Halaman Sebelumnya"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <div className="flex items-center gap-1 tabular-nums">
+            <span>Hal.</span>
+            <input
+              type="number"
+              min={1}
+              max={totalPages}
+              value={currentPage}
+              onChange={(e) => onGoToPage(parseInt(e.target.value, 10))}
+              className="w-11 text-center py-0.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-foxit-500"
+            />
+            <span>
+              / <strong className="font-mono text-slate-800 dark:text-slate-200">{totalPages}</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onGoToPage(currentPage + 1)}
+            disabled={currentPage >= totalPages}
+            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+            title="Halaman Berikutnya"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Right: Fit & Zoom Controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onFitWidth}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
+            title="Fit Width"
+          >
+            <MoveHorizontal className="w-3.5 h-3.5" />
+            <span>Fit Width</span>
+          </button>
+          <button
+            type="button"
+            onClick={onFitPage}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
+            title="Fit Page"
+          >
+            <Maximize className="w-3.5 h-3.5" />
+            <span>Fit Page</span>
+          </button>
+          <span className="text-slate-300 dark:text-slate-700 mx-0.5">|</span>
+          <button
+            type="button"
+            onClick={() => onChangeZoom(-10)}
+            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+            title="Perkecil"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <input
+            type="range"
+            min={30}
+            max={350}
+            step={5}
+            value={zoom}
+            onChange={(e) => onSetZoom(parseInt(e.target.value, 10))}
+            className="w-24 accent-foxit-500 cursor-pointer"
+          />
+          <button
+            type="button"
+            onClick={() => onChangeZoom(10)}
+            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+            title="Perbesar"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-10 text-right font-mono font-bold tabular-nums text-slate-700 dark:text-slate-200">
+            {zoom}%
+          </span>
+        </div>
+      </footer>
+
+      {/* Smartphone & Tablet Floating Compact Zoom Pill (sits unobtrusively above bottom nav) */}
+      <div className="no-print lg:hidden fixed right-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-1 bg-white/92 dark:bg-slate-900/92 backdrop-blur-md px-1.5 py-1 rounded-full border border-slate-200/90 dark:border-slate-700/90 shadow-lg select-none">
+        <button
+          type="button"
+          onClick={() => onChangeZoom(-20)}
+          aria-label="Perkecil"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-200 active:bg-slate-200 dark:active:bg-slate-700 transition-colors"
+        >
+          <Minus className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onFitWidth}
+          title="Ketuk untuk Fit Width"
+          className="px-1.5 h-8 text-[11px] font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100 min-w-[44px] text-center"
+        >
+          {zoom}%
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeZoom(20)}
+          aria-label="Perbesar"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-200 active:bg-slate-200 dark:active:bg-slate-700 transition-colors"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Smartphone & Tablet Responsive Bottom Navigation Bar (< lg) */}
+      <nav
+        aria-label="Navigasi Cepat"
+        className="no-print lg:hidden shrink-0 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 select-none pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] px-1.5"
+      >
+        <div className="grid grid-cols-5 items-stretch gap-0.5 max-w-xl mx-auto">
+          <button
+            type="button"
+            onClick={onToggleLeftSidebar}
+            className="min-h-[46px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-1 text-slate-600 dark:text-slate-300 active:bg-slate-100 dark:active:bg-slate-800 hover:text-foxit-600 dark:hover:text-foxit-400 transition-colors"
+          >
+            <LayoutGrid className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none font-semibold whitespace-nowrap truncate max-w-full tabular-nums">
+              {totalPages > 1 ? `Hal ${currentPage}/${totalPages}` : 'Halaman'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSelectEditTool}
+            className={`min-h-[46px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors ${
+              activeTool === 'edit'
+                ? 'text-foxit-600 dark:text-foxit-400 bg-foxit-500/12'
+                : 'text-slate-600 dark:text-slate-300 active:bg-slate-100 dark:active:bg-slate-800 hover:text-foxit-600'
+            }`}
+          >
+            <FileEdit className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none font-semibold whitespace-nowrap truncate max-w-full">
+              Edit Teks
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenTextExtractor}
+            className="min-h-[46px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-1 text-slate-700 dark:text-slate-200 active:bg-slate-100 dark:active:bg-slate-800 hover:text-foxit-600 dark:hover:text-foxit-400 transition-colors"
+          >
+            <FileSearch className="w-[18px] h-[18px] shrink-0 text-foxit-500" />
+            <span className="text-[10px] leading-none font-semibold whitespace-nowrap truncate max-w-full">
+              Ekstrak
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenQrPanel}
+            className="min-h-[46px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-1 text-slate-600 dark:text-slate-300 active:bg-slate-100 dark:active:bg-slate-800 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+          >
+            <QrCode className={`w-[18px] h-[18px] shrink-0 ${qrCount > 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
+            <span className="text-[10px] leading-none font-semibold whitespace-nowrap truncate max-w-full tabular-nums">
+              {qrCount > 0 ? `QR (${qrCount})` : 'QR Code'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleRightSidebar}
+            className="min-h-[46px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-1 text-slate-600 dark:text-slate-300 active:bg-slate-100 dark:active:bg-slate-800 hover:text-foxit-600 dark:hover:text-foxit-400 transition-colors"
+          >
+            <SlidersHorizontal className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none font-semibold whitespace-nowrap truncate max-w-full">
+              Properti
+            </span>
+          </button>
+        </div>
+      </nav>
+    </>
+  );
+};
