@@ -35,6 +35,33 @@ export interface PlanSettings {
   premiumMaxFileMb: number;
 }
 
+export interface PlanPackage {
+  id: string;
+  name: string;
+  tagline: string;
+  tier: PlanTier;
+  durationDays: number;
+  durationLabel: string;
+  priceIdr: number;
+  normalPriceIdr: number;
+  badgeText: string;
+  isPopular: boolean;
+  active: boolean;
+  sortOrder: number;
+  featureKeys: string[];
+  benefits: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PackageSavingsInfo {
+  referencePriceIdr: number;
+  savingsIdr: number;
+  savingsPercent: number;
+  pricePerMonthIdr: number;
+  pricePerDayIdr: number;
+}
+
 export interface CloudPdfFile {
   id: string;
   userId: string;
@@ -132,6 +159,7 @@ export interface BootstrapResponse {
   user: AppUser | null;
   features: FeatureFlag[];
   planSettings: PlanSettings;
+  planPackages?: PlanPackage[];
   googleOAuthConfigured: boolean;
   hasAdmin: boolean;
   adminPasscodeConfigured: boolean;

@@ -6,17 +6,25 @@ import {
   Crown,
   Loader2,
   Lock,
+  Sparkles,
   Ticket,
   X,
 } from 'lucide-react';
-import type { AppUser, FeatureFlag, PlanSettings, VoucherPreview } from '../types/account';
-import { apiClient, ApiError, formatDateId, formatIdr } from '../utils/apiClient';
+import type { AppUser, FeatureFlag, PlanPackage, PlanSettings, VoucherPreview } from '../types/account';
+import {
+  apiClient,
+  ApiError,
+  calculatePackageSavings,
+  formatDateId,
+  formatIdr,
+} from '../utils/apiClient';
 
 interface PremiumVoucherModalProps {
   open: boolean;
   user: AppUser | null;
   features: FeatureFlag[];
   planSettings: PlanSettings;
+  planPackages: PlanPackage[];
   blockedFeatureKey?: string | null;
   onClose: () => void;
   onOpenLogin: () => void;
@@ -28,12 +36,13 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
   user,
   features,
   planSettings,
+  planPackages,
   blockedFeatureKey,
   onClose,
   onOpenLogin,
   onUserUpdated,
 }) => {
-  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [tierFilter, setTierFilter] = useState<'all' | 'premium' | 'free'>('all');
   const [voucherCode, setVoucherCode] = useState('');
   const [preview, setPreview] = useState<VoucherPreview | null>(null);
   const [checking, setChecking] = useState(false);
@@ -55,8 +64,14 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
   const blockedFeature = blockedFeatureKey
     ? features.find((f) => f.featureKey === blockedFeatureKey) || null
     : null;
-  const freeFeatures = features.filter((f) => f.enabled && f.tier === 'free');
-  const premiumFeatures = features.filter((f) => f.enabled && f.tier === 'premium');
+
+  const activePackages = planPackages
+    .filter((p) => p.active)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const visiblePackages = activePackages.filter((p) =>
+    tierFilter === 'all' ? true : p.tier === tierFilter
+  );
 
   const handleCheckVoucher = async (codeOverride?: string) => {
     const code = (codeOverride ?? voucherCode).trim().toUpperCase();
@@ -109,8 +124,6 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
     }
   };
 
-  const yearlySavings = Math.max(0, planSettings.monthlyPriceIdr * 12 - planSettings.yearlyPriceIdr);
-
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
@@ -118,13 +131,13 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
       aria-modal="true"
       aria-labelledby="premium-modal-title"
     >
-      <div className="w-full max-w-4xl my-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="w-full max-w-5xl my-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div>
             <h2 id="premium-modal-title" className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Crown className="w-5 h-5 text-amber-500" />
-              <span>Paket Free &amp; Premium · Kode Voucher</span>
+              <span>Pilihan Paket &amp; Kode Voucher</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {user
@@ -144,7 +157,7 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto space-y-6">
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-6">
           {/* Blocked feature notice */}
           {blockedFeature && !isPremium && (
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70">
@@ -252,138 +265,187 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
             )}
           </div>
 
-          {/* Billing Cycle Toggle */}
+          {/* Package Filter Header */}
           <div className="flex items-center justify-between gap-4 flex-wrap">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Perbandingan Paket</h3>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Daftar Paket, Keuntungan &amp; Perhitungan Hemat
+              </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Pengaturan tier fitur dan kuota dikelola langsung dari Panel Admin.
+                Seluruh paket, harga hemat, keuntungan, dan fitur dikelola langsung dari Panel Admin.
               </p>
             </div>
             <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setBillingCycle('monthly')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  billingCycle === 'monthly'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Bulanan
-              </button>
-              <button
-                type="button"
-                onClick={() => setBillingCycle('yearly')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  billingCycle === 'yearly'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Tahunan{yearlySavings > 0 ? ` · Hemat ${formatIdr(yearlySavings)}` : ''}
-              </button>
+              {(
+                [
+                  { id: 'all', label: `Semua (${activePackages.length})` },
+                  { id: 'premium', label: 'Premium' },
+                  { id: 'free', label: 'Free' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setTierFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                    tierFilter === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Two Plan Columns */}
+          {/* Dynamic Packages Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Free Plan */}
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col justify-between gap-5">
-              <div className="space-y-4">
-                <div>
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Untuk Kebutuhan Harian</p>
-                  <div className="flex items-baseline justify-between mt-1">
-                    <h4 className="text-lg font-bold text-slate-900 dark:text-white">Paket Free</h4>
-                    <span className="text-xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
-                      Rp 0
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                    Kuota Cloud hingga {planSettings.freeMaxFiles} file · Maks. {planSettings.freeMaxFileMb} MB/file
-                  </p>
-                </div>
+            {visiblePackages.map((pkg) => {
+              const sav = calculatePackageSavings(pkg, planSettings.monthlyPriceIdr);
+              const includedFeatures = features.filter(
+                (f) => f.enabled && pkg.featureKeys.includes(f.featureKey)
+              );
+              const isProPkg = pkg.tier === 'premium';
 
-                <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Termasuk {freeFeatures.length} fitur gratis:
-                  </p>
-                  <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                    {freeFeatures.map((f) => (
-                      <li key={f.featureKey} className="flex items-start gap-2">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                        <span>{f.label}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
+              return (
+                <div
+                  key={pkg.id}
+                  className={`p-5 rounded-xl bg-white dark:bg-slate-900 flex flex-col justify-between gap-4 ${
+                    pkg.isPopular
+                      ? 'border-2 border-foxit-500/80 ring-1 ring-foxit-500/20'
+                      : 'border border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="space-y-3.5">
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="text-base font-bold text-slate-900 dark:text-white">{pkg.name}</h4>
+                          {(pkg.badgeText || sav.savingsPercent > 0) && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-foxit-500/12 text-foxit-700 dark:text-foxit-300 text-[10px] font-bold">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              {pkg.badgeText || `Hemat ${sav.savingsPercent}%`}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                          {pkg.tier}
+                        </span>
+                      </div>
+                      {pkg.tagline && (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{pkg.tagline}</p>
+                      )}
 
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-                {user ? (isPremium ? 'Anda sedang menggunakan paket lebih tinggi.' : 'Paket aktif Anda saat ini.') : 'Tersedia otomatis saat mendaftar.'}
-              </div>
-            </div>
+                      <div className="mt-3 flex items-baseline justify-between gap-2 flex-wrap">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-2xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
+                            {isProPkg ? formatIdr(pkg.priceIdr) : 'Rp 0'}
+                          </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            /{pkg.durationLabel}
+                          </span>
+                        </div>
+                        {sav.savingsIdr > 0 && (
+                          <span className="text-xs line-through font-mono tabular-nums text-slate-400">
+                            {formatIdr(sav.referencePriceIdr)}
+                          </span>
+                        )}
+                      </div>
 
-            {/* Premium Plan */}
-            <div className="p-5 rounded-xl border-2 border-foxit-500/70 bg-white dark:bg-slate-900 flex flex-col justify-between gap-5">
-              <div className="space-y-4">
-                <div>
-                  <p className="text-xs font-semibold text-foxit-600 dark:text-foxit-400">Untuk Profesional &amp; Tim</p>
-                  <div className="flex items-baseline justify-between mt-1 gap-2">
-                    <h4 className="text-lg font-bold text-slate-900 dark:text-white">Paket Premium</h4>
-                    <div className="text-right">
-                      <span className="text-xl font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
-                        {formatIdr(billingCycle === 'monthly' ? planSettings.monthlyPriceIdr : planSettings.yearlyPriceIdr)}
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        /{billingCycle === 'monthly' ? 'bulan' : 'tahun'}
-                      </span>
+                      {/* Savings & Effective Cost Box */}
+                      {isProPkg && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                          {sav.savingsIdr > 0 && (
+                            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-400 font-bold">
+                              Hemat {formatIdr(sav.savingsIdr)} ({sav.savingsPercent}%)
+                            </span>
+                          )}
+                          {pkg.durationDays > 0 && (
+                            <span className="text-slate-500 dark:text-slate-400">
+                              Setara {formatIdr(sav.pricePerMonthIdr)}/bulan
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Benefits */}
+                    {pkg.benefits.length > 0 && (
+                      <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-1.5">
+                        <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          Keuntungan Utama:
+                        </p>
+                        <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                          {pkg.benefits.map((b, idx) => (
+                            <li key={idx} className="flex items-start gap-2">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                              <span>{b}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Included Features */}
+                    <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
+                      <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        Termasuk {includedFeatures.length} Fitur:
+                      </p>
+                      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                        {includedFeatures.map((f) => (
+                          <li key={f.featureKey} className="flex items-start gap-1.5">
+                            <Check
+                              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                isProPkg ? 'text-foxit-500' : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            />
+                            <span className="leading-snug">{f.label}</span>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                    Kuota Cloud hingga {planSettings.premiumMaxFiles} file · Maks. {planSettings.premiumMaxFileMb} MB/file
-                  </p>
-                </div>
 
-                <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Semua fitur Free + {premiumFeatures.length} fitur Pro:
-                  </p>
-                  <ul className="space-y-2 text-xs text-slate-700 dark:text-slate-200">
-                    {premiumFeatures.map((f) => (
-                      <li key={f.featureKey} className="flex items-start gap-2">
-                        <Check className="w-3.5 h-3.5 text-foxit-500 shrink-0 mt-0.5" />
-                        <span>{f.label}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  {/* Card Footer Action */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                    {!isProPkg ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {user
+                          ? isPremium
+                            ? 'Anda sedang menggunakan paket Premium.'
+                            : 'Paket aktif Anda saat ini.'
+                          : 'Tersedia otomatis saat mendaftar.'}
+                      </p>
+                    ) : isPremium ? (
+                      <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4" />
+                        Paket Premium Aktif{user?.planExpiresAt ? ` s/d ${formatDateId(user.planExpiresAt)}` : ''}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!user) {
+                            onOpenLogin();
+                          } else {
+                            setVoucherCode('GRATISPRO');
+                            void handleCheckVoucher('GRATISPRO');
+                          }
+                        }}
+                        className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold transition-colors ${
+                          pkg.isPopular
+                            ? 'bg-foxit-500 hover:bg-foxit-600 text-white'
+                            : 'bg-slate-900 dark:bg-white hover:bg-slate-800 dark:hover:bg-slate-200 text-white dark:text-slate-900'
+                        }`}
+                      >
+                        {user ? 'Aktifkan dengan Voucher Promo' : 'Masuk untuk Aktivasi Paket'}
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                {isPremium ? (
-                  <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4" />
-                    Paket Premium Aktif{user?.planExpiresAt ? ` s/d ${formatDateId(user.planExpiresAt)}` : ''}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!user) {
-                        onOpenLogin();
-                      } else {
-                        setVoucherCode('GRATISPRO');
-                        void handleCheckVoucher('GRATISPRO');
-                      }
-                    }}
-                    className="w-full py-2.5 px-4 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold transition-colors"
-                  >
-                    {user ? 'Coba Voucher GRATISPRO (30 Hari)' : 'Masuk untuk Aktivasi Premium'}
-                  </button>
-                )}
-              </div>
-            </div>
+              );
+            })}
           </div>
         </div>
       </div>

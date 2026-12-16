@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Calculator,
+  Check,
   CheckCircle2,
   Copy,
   Crown,
@@ -13,16 +15,20 @@ import {
   Loader2,
   LogOut,
   Moon,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
   Search,
   Shield,
   Sliders,
+  Sparkles,
   Sun,
   Ticket,
   Trash2,
   Users,
+  Wand2,
+  X,
 } from 'lucide-react';
 import type {
   AdminDatabaseInfo,
@@ -30,6 +36,7 @@ import type {
   AppUser,
   CloudPdfFile,
   FeatureFlag,
+  PlanPackage,
   PlanSettings,
   PlanTier,
   UserRole,
@@ -37,7 +44,15 @@ import type {
   VoucherRedemption,
   VoucherType,
 } from '../types/account';
-import { apiClient, ApiError, formatBytes, formatDateId, formatIdr } from '../utils/apiClient';
+import {
+  apiClient,
+  ApiError,
+  calculatePackageSavings,
+  formatBytes,
+  formatDateId,
+  formatIdr,
+  generateRandomVoucherCode,
+} from '../utils/apiClient';
 
 type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'users' | 'files' | 'database';
 
@@ -46,6 +61,7 @@ interface AdminPanelProps {
   authLoading?: boolean;
   features: FeatureFlag[];
   planSettings: PlanSettings;
+  planPackages: PlanPackage[];
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onNavigateEditor: () => void;
@@ -53,6 +69,7 @@ interface AdminPanelProps {
   onOpenAdminLogin: () => void;
   onFeaturesUpdated: (features: FeatureFlag[]) => void;
   onPlanSettingsUpdated: (settings: PlanSettings) => void;
+  onPlanPackagesUpdated: (packages: PlanPackage[]) => void;
   onLogout: () => Promise<void>;
   onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -62,6 +79,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   authLoading = false,
   features,
   planSettings,
+  planPackages,
   darkMode,
   onToggleDarkMode,
   onNavigateEditor,
@@ -69,6 +87,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onOpenAdminLogin,
   onFeaturesUpdated,
   onPlanSettingsUpdated,
+  onPlanPackagesUpdated,
   onLogout,
   onToast,
 }) => {
@@ -88,6 +107,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [planForm, setPlanForm] = useState<PlanSettings>(planSettings);
   const [savingPlan, setSavingPlan] = useState(false);
 
+  // Plan Packages builder state
+  const [editingPkgId, setEditingPkgId] = useState<string | null>(null);
+  const [pkgName, setPkgName] = useState('');
+  const [pkgTagline, setPkgTagline] = useState('');
+  const [pkgTier, setPkgTier] = useState<PlanTier>('premium');
+  const [pkgDurationDays, setPkgDurationDays] = useState(30);
+  const [pkgDurationLabel, setPkgDurationLabel] = useState('30 Hari');
+  const [pkgPriceIdr, setPkgPriceIdr] = useState(49000);
+  const [pkgNormalPriceIdr, setPkgNormalPriceIdr] = useState(59000);
+  const [pkgBadgeText, setPkgBadgeText] = useState('');
+  const [pkgPopular, setPkgPopular] = useState(false);
+  const [pkgSortOrder, setPkgSortOrder] = useState(10);
+  const [pkgFeatureKeys, setPkgFeatureKeys] = useState<string[]>(() => features.map((f) => f.featureKey));
+  const [pkgBenefits, setPkgBenefits] = useState<string[]>([
+    'Akses seluruh alat edit PDF & kunci font 100% identik',
+    'Penyimpanan Cloud Dashboard & berbagi tautan publik',
+  ]);
+  const [newBenefitInput, setNewBenefitInput] = useState('');
+  const [savingPkg, setSavingPkg] = useState(false);
+  const [busyPkgId, setBusyPkgId] = useState<string | null>(null);
+  const [confirmDeletePkgId, setConfirmDeletePkgId] = useState<string | null>(null);
+
   // Feature mutation tracking
   const [busyFeatureKey, setBusyFeatureKey] = useState<string | null>(null);
 
@@ -96,8 +137,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [userFilter, setUserFilter] = useState<'all' | 'premium' | 'free' | 'admin'>('all');
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
-  // Voucher create form
+  // Voucher create form (Manual & Auto Generator)
+  const [voucherMode, setVoucherMode] = useState<'manual' | 'auto'>('manual');
   const [vCode, setVCode] = useState('');
+  const [vPrefix, setVPrefix] = useState('PRO');
+  const [vCodeLength, setVCodeLength] = useState(8);
+  const [vQuantity, setVQuantity] = useState(5);
   const [vDesc, setVDesc] = useState('');
   const [vType, setVType] = useState<VoucherType>('free_premium');
   const [vDiscount, setVDiscount] = useState(50);
@@ -105,6 +150,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [vMaxUses, setVMaxUses] = useState(100);
   const [vExpiresAt, setVExpiresAt] = useState('');
   const [creatingVoucher, setCreatingVoucher] = useState(false);
+  const [lastGeneratedVouchers, setLastGeneratedVouchers] = useState<VoucherItem[]>([]);
+  const [voucherSearch, setVoucherSearch] = useState('');
   const [busyVoucherId, setBusyVoucherId] = useState<string | null>(null);
   const [confirmDeleteVoucherId, setConfirmDeleteVoucherId] = useState<string | null>(null);
 
@@ -129,14 +176,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           setStats(ov.stats);
           onFeaturesUpdated(feat.features);
           onPlanSettingsUpdated(feat.planSettings);
+          if (Array.isArray(feat.planPackages)) onPlanPackagesUpdated(feat.planPackages);
         } else if (tab === 'features' || tab === 'plans') {
           const res = await apiClient.getAdminFeatures();
           onFeaturesUpdated(res.features);
           onPlanSettingsUpdated(res.planSettings);
+          if (Array.isArray(res.planPackages)) onPlanPackagesUpdated(res.planPackages);
         } else if (tab === 'vouchers') {
-          const res = await apiClient.getAdminVouchers();
+          const [res, pkgRes] = await Promise.all([
+            apiClient.getAdminVouchers(),
+            apiClient.getAdminPackages().catch(() => null),
+          ]);
           setVouchers(res.vouchers || []);
           setRedemptions(res.redemptions || []);
+          if (pkgRes?.packages) onPlanPackagesUpdated(pkgRes.packages);
         } else if (tab === 'users') {
           const res = await apiClient.getAdminUsers();
           setUsers(res.users || []);
@@ -153,7 +206,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         setLoading(false);
       }
     },
-    [isAdmin, onFeaturesUpdated, onPlanSettingsUpdated]
+    [isAdmin, onFeaturesUpdated, onPlanSettingsUpdated, onPlanPackagesUpdated]
   );
 
   useEffect(() => {
@@ -161,6 +214,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       void loadTabData(activeTab);
     }
   }, [isAdmin, activeTab, loadTabData]);
+
+  const livePkgSavings = useMemo(
+    () =>
+      calculatePackageSavings(
+        {
+          tier: pkgTier,
+          priceIdr: pkgTier === 'free' ? 0 : pkgPriceIdr,
+          normalPriceIdr: pkgTier === 'free' ? 0 : pkgNormalPriceIdr,
+          durationDays: pkgDurationDays,
+        },
+        planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr
+      ),
+    [pkgTier, pkgPriceIdr, pkgNormalPriceIdr, pkgDurationDays, planForm.monthlyPriceIdr, planSettings.monthlyPriceIdr]
+  );
+
+  const filteredVouchers = useMemo(() => {
+    const q = voucherSearch.trim().toLowerCase();
+    if (!q) return vouchers;
+    return vouchers.filter(
+      (v) => v.code.toLowerCase().includes(q) || v.description.toLowerCase().includes(q)
+    );
+  }, [vouchers, voucherSearch]);
+
+  const autoVoucherPreviewCode = useMemo(() => {
+    const cleanPrefix = vPrefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    const len = Math.max(4, Math.min(16, Math.round(vCodeLength || 8)));
+    const sampleRaw = '8K4M9X2P7R3N5W6Q'.slice(0, len);
+    const formatted =
+      len >= 8 ? `${sampleRaw.slice(0, Math.ceil(len / 2))}-${sampleRaw.slice(Math.ceil(len / 2))}` : sampleRaw;
+    return cleanPrefix ? `${cleanPrefix}-${formatted}` : formatted;
+  }, [vPrefix, vCodeLength]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -200,6 +284,169 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const resetPackageForm = () => {
+    setEditingPkgId(null);
+    setPkgName('');
+    setPkgTagline('');
+    setPkgTier('premium');
+    setPkgDurationDays(30);
+    setPkgDurationLabel('30 Hari');
+    setPkgPriceIdr(planForm.monthlyPriceIdr || 49000);
+    setPkgNormalPriceIdr(Math.round((planForm.monthlyPriceIdr || 49000) * 1.2));
+    setPkgBadgeText('');
+    setPkgPopular(false);
+    setPkgSortOrder(planPackages.length + 1);
+    setPkgFeatureKeys(features.map((f) => f.featureKey));
+    setPkgBenefits([
+      'Akses seluruh alat edit PDF & kunci font 100% identik',
+      'Penyimpanan Cloud Dashboard & berbagi tautan publik',
+    ]);
+    setNewBenefitInput('');
+  };
+
+  const handleStartEditPackage = (pkg: PlanPackage) => {
+    setEditingPkgId(pkg.id);
+    setPkgName(pkg.name);
+    setPkgTagline(pkg.tagline);
+    setPkgTier(pkg.tier);
+    setPkgDurationDays(pkg.durationDays);
+    setPkgDurationLabel(pkg.durationLabel);
+    setPkgPriceIdr(pkg.priceIdr);
+    setPkgNormalPriceIdr(pkg.normalPriceIdr);
+    setPkgBadgeText(pkg.badgeText);
+    setPkgPopular(pkg.isPopular);
+    setPkgSortOrder(pkg.sortOrder);
+    setPkgFeatureKeys(pkg.featureKeys);
+    setPkgBenefits(pkg.benefits);
+    setNewBenefitInput('');
+  };
+
+  const handleAddBenefitItem = () => {
+    const clean = newBenefitInput.trim().slice(0, 180);
+    if (!clean) return;
+    if (!pkgBenefits.includes(clean)) {
+      setPkgBenefits((prev) => [...prev, clean]);
+    }
+    setNewBenefitInput('');
+  };
+
+  const handleTogglePkgFeature = (key: string) => {
+    setPkgFeatureKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const handleSavePackage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = pkgName.trim();
+    if (cleanName.length < 2) {
+      onToast('Nama paket minimal 2 karakter.', 'warning');
+      return;
+    }
+    const finalBenefits = newBenefitInput.trim()
+      ? [...pkgBenefits, newBenefitInput.trim().slice(0, 180)]
+      : pkgBenefits;
+
+    const payload: Omit<PlanPackage, 'id' | 'createdAt' | 'updatedAt'> = {
+      name: cleanName,
+      tagline: pkgTagline.trim(),
+      tier: pkgTier,
+      durationDays: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgDurationDays)),
+      durationLabel: pkgDurationLabel.trim() || (pkgDurationDays > 0 ? `${pkgDurationDays} Hari` : 'Selamanya'),
+      priceIdr: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgPriceIdr)),
+      normalPriceIdr: pkgTier === 'free' ? 0 : Math.max(0, Math.round(pkgNormalPriceIdr)),
+      badgeText: pkgBadgeText.trim(),
+      isPopular: pkgPopular,
+      active: true,
+      sortOrder: Math.max(0, Math.round(pkgSortOrder)),
+      featureKeys: pkgFeatureKeys,
+      benefits: finalBenefits,
+    };
+
+    setSavingPkg(true);
+    try {
+      if (editingPkgId) {
+        const res = await apiClient.updateAdminPackage(editingPkgId, payload);
+        if (res.pkg) {
+          const next = planPackages
+            .map((p) => (p.id === editingPkgId ? res.pkg : p))
+            .sort((a, b) => a.sortOrder - b.sortOrder);
+          onPlanPackagesUpdated(next);
+          onToast(`Paket "${res.pkg.name}" berhasil diperbarui.`, 'success');
+        }
+      } else {
+        const res = await apiClient.createAdminPackage(payload);
+        if (res.pkg) {
+          const next = [...planPackages, res.pkg].sort((a, b) => a.sortOrder - b.sortOrder);
+          onPlanPackagesUpdated(next);
+          onToast(`Paket baru "${res.pkg.name}" berhasil ditambahkan!`, 'success');
+        }
+      }
+      resetPackageForm();
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menyimpan paket.', 'error');
+    } finally {
+      setSavingPkg(false);
+    }
+  };
+
+  const handleTogglePackageActive = async (pkg: PlanPackage) => {
+    setBusyPkgId(pkg.id);
+    try {
+      const res = await apiClient.updateAdminPackage(pkg.id, { active: !pkg.active });
+      if (res.pkg) {
+        onPlanPackagesUpdated(planPackages.map((p) => (p.id === pkg.id ? res.pkg : p)));
+        onToast(`Paket "${pkg.name}" ${res.pkg.active ? 'diaktifkan' : 'dinonaktifkan'}.`, 'success');
+      }
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal mengubah status paket.', 'error');
+    } finally {
+      setBusyPkgId(null);
+    }
+  };
+
+  const handleDuplicatePackage = async (pkg: PlanPackage) => {
+    setBusyPkgId(pkg.id);
+    try {
+      const res = await apiClient.createAdminPackage({
+        name: `${pkg.name} (Salinan)`,
+        tagline: pkg.tagline,
+        tier: pkg.tier,
+        durationDays: pkg.durationDays,
+        durationLabel: pkg.durationLabel,
+        priceIdr: pkg.priceIdr,
+        normalPriceIdr: pkg.normalPriceIdr,
+        badgeText: pkg.badgeText,
+        isPopular: false,
+        active: pkg.active,
+        sortOrder: planPackages.length + 1,
+        featureKeys: pkg.featureKeys,
+        benefits: pkg.benefits,
+      });
+      if (res.pkg) {
+        onPlanPackagesUpdated([...planPackages, res.pkg].sort((a, b) => a.sortOrder - b.sortOrder));
+        onToast(`Paket "${pkg.name}" berhasil diduplikasi.`, 'success');
+      }
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menduplikasi paket.', 'error');
+    } finally {
+      setBusyPkgId(null);
+    }
+  };
+
+  const handleDeletePackage = async (pkgId: string) => {
+    setBusyPkgId(pkgId);
+    try {
+      await apiClient.deleteAdminPackage(pkgId);
+      onPlanPackagesUpdated(planPackages.filter((p) => p.id !== pkgId));
+      if (editingPkgId === pkgId) resetPackageForm();
+      setConfirmDeletePkgId(null);
+      onToast('Paket berhasil dihapus.', 'success');
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menghapus paket.', 'error');
+    } finally {
+      setBusyPkgId(null);
+    }
+  };
+
   const handleSavePlanSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingPlan(true);
@@ -216,33 +463,65 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleCreateVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanCode = vCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    if (cleanCode.length < 3) {
-      onToast('Kode voucher minimal 3 karakter (huruf/angka).', 'warning');
-      return;
-    }
     setCreatingVoucher(true);
     try {
-      const res = await apiClient.createAdminVoucher({
-        code: cleanCode,
-        description: vDesc.trim() || `Voucher ${cleanCode}`,
-        voucherType: vType,
-        discountValue: vType === 'free_premium' ? 100 : vDiscount,
-        durationDays: vDays,
-        maxUses: vMaxUses,
-        expiresAt: vExpiresAt.trim() ? new Date(vExpiresAt).toISOString() : null,
-      });
-      if (res.voucher) {
-        setVouchers((prev) => [res.voucher, ...prev]);
+      if (voucherMode === 'auto') {
+        const qty = Math.max(1, Math.min(50, Math.round(vQuantity || 1)));
+        const res = await apiClient.generateAdminVouchers({
+          prefix: vPrefix.trim(),
+          codeLength: vCodeLength,
+          quantity: qty,
+          description: vDesc.trim() || `Voucher Promo ${vDays} Hari`,
+          voucherType: vType,
+          discountValue: vType === 'free_premium' ? 100 : vDiscount,
+          durationDays: vDays,
+          maxUses: vMaxUses,
+          expiresAt: vExpiresAt.trim() ? new Date(vExpiresAt).toISOString() : null,
+        });
+        if (res.vouchers?.length) {
+          setVouchers((prev) => [...res.vouchers, ...prev]);
+          setLastGeneratedVouchers(res.vouchers);
+        }
+        setVDesc('');
+        setVExpiresAt('');
+        onToast(`${res.count} kode voucher otomatis berhasil dibuat!`, 'success');
+      } else {
+        const cleanCode = vCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        if (cleanCode.length < 3) {
+          onToast('Kode voucher minimal 3 karakter (huruf/angka).', 'warning');
+          setCreatingVoucher(false);
+          return;
+        }
+        const res = await apiClient.createAdminVoucher({
+          code: cleanCode,
+          description: vDesc.trim() || `Voucher ${cleanCode}`,
+          voucherType: vType,
+          discountValue: vType === 'free_premium' ? 100 : vDiscount,
+          durationDays: vDays,
+          maxUses: vMaxUses,
+          expiresAt: vExpiresAt.trim() ? new Date(vExpiresAt).toISOString() : null,
+        });
+        if (res.voucher) {
+          setVouchers((prev) => [res.voucher, ...prev]);
+        }
+        setVCode('');
+        setVDesc('');
+        setVExpiresAt('');
+        onToast(`Voucher "${cleanCode}" berhasil dibuat!`, 'success');
       }
-      setVCode('');
-      setVDesc('');
-      setVExpiresAt('');
-      onToast(`Voucher "${cleanCode}" berhasil dibuat!`, 'success');
     } catch (err) {
       onToast(err instanceof ApiError ? err.message : 'Gagal membuat voucher.', 'error');
     } finally {
       setCreatingVoucher(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(`${label} disalin ke clipboard.`, 'success');
+    } catch {
+      onToast('Gagal menyalin otomatis. Salin kode secara manual.', 'warning');
     }
   };
 
@@ -692,170 +971,891 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </section>
           )}
 
-          {/* 3. PLANS & PRICING */}
+          {/* 3. PLANS & PACKAGES MANAGER */}
           {activeTab === 'plans' && (
-            <form
-              onSubmit={(e) => void handleSavePlanSettings(e)}
-              className="max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5"
-            >
-              <div>
-                <h2 className="text-sm font-bold">Pengaturan Harga &amp; Kuota Paket</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Atur harga langganan Premium (IDR) serta batas penyimpanan Cloud untuk pengguna Free dan Premium.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Harga Premium Bulanan (Rp)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1000}
-                    value={planForm.monthlyPriceIdr}
-                    onChange={(e) => setPlanForm((p) => ({ ...p, monthlyPriceIdr: Number(e.target.value) }))}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Harga Premium Tahunan (Rp)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1000}
-                    value={planForm.yearlyPriceIdr}
-                    onChange={(e) => setPlanForm((p) => ({ ...p, yearlyPriceIdr: Number(e.target.value) }))}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Kuota File Cloud (Free)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={1000}
-                    value={planForm.freeMaxFiles}
-                    onChange={(e) => setPlanForm((p) => ({ ...p, freeMaxFiles: Number(e.target.value) }))}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Kuota File Cloud (Premium)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10000}
-                    value={planForm.premiumMaxFiles}
-                    onChange={(e) => setPlanForm((p) => ({ ...p, premiumMaxFiles: Number(e.target.value) }))}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Batas Ukuran File Free (MB)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={50}
-                    value={planForm.freeMaxFileMb}
-                    onChange={(e) => setPlanForm((p) => ({ ...p, freeMaxFileMb: Number(e.target.value) }))}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Batas Ukuran File Premium (MB)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={planForm.premiumMaxFileMb}
-                    onChange={(e) => setPlanForm((p) => ({ ...p, premiumMaxFileMb: Number(e.target.value) }))}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-2 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingPlan}
-                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold disabled:opacity-50"
-                >
-                  {savingPlan ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  <span>Simpan Pengaturan Paket</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* 4. VOUCHERS */}
-          {activeTab === 'vouchers' && (
             <div className="space-y-6">
-              {/* Create Voucher Form */}
+              {/* Create / Edit Custom Package Form */}
               <form
-                onSubmit={(e) => void handleCreateVoucher(e)}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
+                onSubmit={(e) => void handleSavePackage(e)}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5"
               >
-                <div className="flex items-center gap-2">
-                  <Plus className="w-4 h-4 text-foxit-500" />
-                  <h2 className="text-sm font-bold">Buat Kode Voucher Baru</h2>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Kode Voucher
+                    <h2 className="text-sm font-bold flex items-center gap-2">
+                      <Crown className="w-4 h-4 text-foxit-500" />
+                      <span>{editingPkgId ? 'Edit Paket Langganan' : 'Tambah Paket Baru & Kalkulator Hemat'}</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Buat nama paket kustom, hitung penghematan otomatis, tentukan keuntungan, dan pilih fitur yang didapat.
+                    </p>
+                  </div>
+                  {editingPkgId && (
+                    <button
+                      type="button"
+                      onClick={resetPackageForm}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Batal Edit
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Nama Paket
                     </label>
                     <input
                       type="text"
                       required
-                      minLength={3}
-                      maxLength={32}
-                      value={vCode}
-                      onChange={(e) => setVCode(e.target.value.toUpperCase())}
-                      placeholder="PROMO2026"
-                      className="w-full px-3 py-2 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      minLength={2}
+                      maxLength={80}
+                      value={pkgName}
+                      onChange={(e) => setPkgName(e.target.value)}
+                      placeholder="Mis. Premium 6 Bulan, Paket Bisnis Pro, Paket Pelajar"
+                      className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Tipe Voucher
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Tier Paket
                     </label>
                     <select
-                      value={vType}
-                      onChange={(e) => setVType(e.target.value as VoucherType)}
+                      value={pkgTier}
+                      onChange={(e) => {
+                        const nextTier = e.target.value as PlanTier;
+                        setPkgTier(nextTier);
+                        if (nextTier === 'free') {
+                          setPkgPriceIdr(0);
+                          setPkgNormalPriceIdr(0);
+                          setPkgDurationDays(0);
+                          setPkgDurationLabel('Selamanya');
+                          setPkgFeatureKeys(features.filter((f) => f.tier === 'free').map((f) => f.featureKey));
+                        } else {
+                          if (pkgDurationDays === 0) {
+                            setPkgDurationDays(30);
+                            setPkgDurationLabel('30 Hari');
+                          }
+                          if (pkgPriceIdr === 0) {
+                            setPkgPriceIdr(planForm.monthlyPriceIdr || 49000);
+                          }
+                          setPkgFeatureKeys(features.map((f) => f.featureKey));
+                        }
+                      }}
                       className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                     >
-                      <option value="free_premium">Gratis Premium</option>
-                      <option value="discount_percent">Diskon Persen (%)</option>
-                      <option value="discount_fixed">Potongan Rupiah (Rp)</option>
+                      <option value="premium">Premium (Berbayar)</option>
+                      <option value="free">Free (Gratis)</option>
                     </select>
                   </div>
-                  {vType !== 'free_premium' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Label Promo / Badge (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={pkgBadgeText}
+                      onChange={(e) => setPkgBadgeText(e.target.value)}
+                      placeholder="Mis. Paling Hemat / Terlaris"
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Deskripsi Singkat / Tagline Paket
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={180}
+                      value={pkgTagline}
+                      onChange={(e) => setPkgTagline(e.target.value)}
+                      placeholder="Mis. Cocok untuk tim kantor, UMKM, dan penggunaan dokumen intensif"
+                      className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Urutan Tampil
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={999}
+                      value={pkgSortOrder}
+                      onChange={(e) => setPkgSortOrder(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+
+                  {pkgTier === 'premium' && (
+                    <>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Durasi (Hari)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={3650}
+                          value={pkgDurationDays}
+                          onChange={(e) => {
+                            const d = Math.max(1, Number(e.target.value) || 1);
+                            setPkgDurationDays(d);
+                            if (d === 365) setPkgDurationLabel('1 Tahun');
+                            else if (d === 180) setPkgDurationLabel('6 Bulan');
+                            else if (d === 90) setPkgDurationLabel('3 Bulan');
+                            else if (d === 30) setPkgDurationLabel('30 Hari');
+                            else setPkgDurationLabel(`${d} Hari`);
+                          }}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {[
+                            { d: 7, l: '7 Hari' },
+                            { d: 30, l: '30 Hari' },
+                            { d: 90, l: '3 Bulan' },
+                            { d: 180, l: '6 Bulan' },
+                            { d: 365, l: '1 Tahun' },
+                          ].map((p) => (
+                            <button
+                              key={p.d}
+                              type="button"
+                              onClick={() => {
+                                setPkgDurationDays(p.d);
+                                setPkgDurationLabel(p.l);
+                                const monthlyRef = planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr || 49000;
+                                setPkgNormalPriceIdr(Math.round((monthlyRef * p.d) / 30));
+                              }}
+                              className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
+                            >
+                              {p.l}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Label Durasi
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={pkgDurationLabel}
+                          onChange={(e) => setPkgDurationLabel(e.target.value)}
+                          placeholder="30 Hari / 3 Bulan / 1 Tahun"
+                          className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          Harga Paket (Rp)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1000}
+                          value={pkgPriceIdr}
+                          onChange={(e) => setPkgPriceIdr(Number(e.target.value))}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                            Harga Normal / Coret (Rp)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const monthlyRef = planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr || 49000;
+                              setPkgNormalPriceIdr(Math.round((monthlyRef * Math.max(1, pkgDurationDays)) / 30));
+                            }}
+                            className="text-[10px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline"
+                          >
+                            Hitung otomatis
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1000}
+                          value={pkgNormalPriceIdr}
+                          onChange={(e) => setPkgNormalPriceIdr(Number(e.target.value))}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Live Savings Calculator Summary */}
+                {pkgTier === 'premium' && (
+                  <div className="p-4 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <Calculator className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                          Kalkulator Penghematan Otomatis
+                        </p>
+                        <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 tabular-nums">
+                          Pembanding normal {formatIdr(livePkgSavings.referencePriceIdr)} → Harga paket {formatIdr(pkgPriceIdr)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
+                      <div className="px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/70">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans">Total Hemat</span>
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                          {livePkgSavings.savingsIdr > 0
+                            ? `${formatIdr(livePkgSavings.savingsIdr)} (${livePkgSavings.savingsPercent}%)`
+                            : 'Rp 0 (0%)'}
+                        </span>
+                      </div>
+                      <div className="px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/70">
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans">Biaya Efektif</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
+                          {formatIdr(livePkgSavings.pricePerMonthIdr)}/bln · {formatIdr(livePkgSavings.pricePerDayIdr)}/hr
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Feature Picker */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      Fitur yang Termasuk ({pkgFeatureKeys.length}/{features.length} dipilih)
+                    </label>
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setPkgFeatureKeys(features.map((f) => f.featureKey))}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        Pilih Semua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPkgFeatureKeys(features.filter((f) => f.tier === 'free').map((f) => f.featureKey))}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold text-slate-700 dark:text-slate-200"
+                      >
+                        Hanya Free
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPkgFeatureKeys([])}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold text-slate-500"
+                      >
+                        Kosongkan
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {features.map((f) => {
+                      const checked = pkgFeatureKeys.includes(f.featureKey);
+                      return (
+                        <button
+                          key={f.featureKey}
+                          type="button"
+                          onClick={() => handleTogglePkgFeature(f.featureKey)}
+                          className={`flex items-start gap-2 p-2.5 rounded-xl border text-left text-xs transition-colors ${
+                            checked
+                              ? 'border-foxit-500/60 bg-foxit-50/70 dark:bg-foxit-500/15 text-slate-900 dark:text-white'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700'
+                          }`}
+                        >
+                          <span
+                            className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                              checked
+                                ? 'bg-foxit-500 border-foxit-500 text-white'
+                                : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="font-semibold block truncate">{f.label}</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {f.category} · {f.tier === 'premium' ? 'Pro' : 'Free'}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Custom Benefits List Builder */}
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                    Keuntungan / Benefit Utama Paket ({pkgBenefits.length})
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={180}
+                      value={newBenefitInput}
+                      onChange={(e) => setNewBenefitInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddBenefitItem();
+                        }
+                      }}
+                      placeholder="Ketik keuntungan paket (mis. Dukungan prioritas 24/7, Kuota Cloud 200 file...)"
+                      className="flex-1 px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddBenefitItem}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold whitespace-nowrap"
+                    >
+                      + Tambah Poin
+                    </button>
+                  </div>
+                  {pkgBenefits.length > 0 && (
+                    <ul className="space-y-1.5">
+                      {pkgBenefits.map((b, idx) => (
+                        <li
+                          key={`${b}-${idx}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800 text-xs"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span className="text-slate-700 dark:text-slate-200">{b}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPkgBenefits((prev) => prev.filter((_, i) => i !== idx))}
+                            title="Hapus keuntungan"
+                            className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pkgPopular}
+                      onChange={(e) => setPkgPopular(e.target.checked)}
+                      className="rounded border-slate-300 accent-foxit-500"
+                    />
+                    <span>Tandai sebagai Paket Rekomendasi / Populer</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={savingPkg}
+                    className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {savingPkg ? <Loader2 className="w-4 h-4 animate-spin" /> : editingPkgId ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                    <span>{editingPkgId ? 'Simpan Perubahan Paket' : 'Tambah Paket Baru'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Existing Packages List */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Daftar Paket Langganan ({planPackages.length})
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Paket aktif otomatis tampil di Modal Premium &amp; Dashboard Pengguna
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {planPackages.map((pkg) => {
+                    const sav = calculatePackageSavings(pkg, planForm.monthlyPriceIdr || planSettings.monthlyPriceIdr);
+                    const busy = busyPkgId === pkg.id;
+                    const matchedFeatures = features.filter((f) => pkg.featureKeys.includes(f.featureKey));
+                    return (
+                      <div
+                        key={pkg.id}
+                        className={`p-5 rounded-xl bg-white dark:bg-slate-900 border flex flex-col justify-between gap-4 ${
+                          pkg.isPopular
+                            ? 'border-foxit-500/70 ring-1 ring-foxit-500/20'
+                            : 'border-slate-200 dark:border-slate-800'
+                        } ${!pkg.active ? 'opacity-65' : ''}`}
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <h4 className="text-sm font-bold text-slate-900 dark:text-white">{pkg.name}</h4>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
+                                    pkg.tier === 'premium'
+                                      ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {pkg.tier}
+                                </span>
+                                {pkg.badgeText && (
+                                  <span className="px-2 py-0.5 rounded-md bg-foxit-500/12 text-foxit-700 dark:text-foxit-300 text-[10px] font-bold">
+                                    {pkg.badgeText}
+                                  </span>
+                                )}
+                                {!pkg.active && (
+                                  <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-500 text-[10px] font-semibold">
+                                    Nonaktif
+                                  </span>
+                                )}
+                              </div>
+                              {pkg.tagline && (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{pkg.tagline}</p>
+                              )}
+                            </div>
+                            <div className="text-right shrink-0">
+                              {sav.savingsIdr > 0 && (
+                                <p className="text-[11px] line-through text-slate-400 font-mono tabular-nums">
+                                  {formatIdr(sav.referencePriceIdr)}
+                                </p>
+                              )}
+                              <p className="text-base font-extrabold font-mono tabular-nums text-slate-900 dark:text-white">
+                                {pkg.tier === 'free' ? 'Rp 0' : formatIdr(pkg.priceIdr)}
+                              </p>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400">/{pkg.durationLabel}</p>
+                            </div>
+                          </div>
+
+                          {/* Savings Pill */}
+                          {pkg.tier === 'premium' && (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                              {sav.savingsIdr > 0 ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-400 font-bold">
+                                  Hemat {formatIdr(sav.savingsIdr)} ({sav.savingsPercent}%)
+                                </span>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                  Harga Standar
+                                </span>
+                              )}
+                              <span className="text-slate-500 dark:text-slate-400">
+                                Setara {formatIdr(sav.pricePerMonthIdr)}/bln
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Benefits */}
+                          {pkg.benefits.length > 0 && (
+                            <div className="space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800">
+                              <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Keuntungan:</p>
+                              <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                                {pkg.benefits.map((b, i) => (
+                                  <li key={i} className="flex items-start gap-1.5">
+                                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                    <span>{b}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {/* Included Features */}
+                          <div className="space-y-1 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                              Fitur Termasuk ({matchedFeatures.length}):
+                            </p>
+                            <div className="flex flex-wrap gap-1">
+                              {matchedFeatures.map((f) => (
+                                <span
+                                  key={f.featureKey}
+                                  className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-medium text-slate-700 dark:text-slate-300"
+                                >
+                                  {f.label}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleStartEditPackage(pkg)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleDuplicatePackage(pkg)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Duplikat</span>
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleTogglePackageActive(pkg)}
+                              className={`px-2.5 py-1.5 rounded-lg font-semibold border ${
+                                pkg.active
+                                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                                  : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500'
+                              }`}
+                            >
+                              {pkg.active ? 'Aktif' : 'Nonaktif'}
+                            </button>
+                            {confirmDeletePkgId === pkg.id ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleDeletePackage(pkg.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-semibold"
+                              >
+                                Hapus?
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setConfirmDeletePkgId(pkg.id)}
+                                title="Hapus paket"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Base Pricing & Cloud Quota Settings */}
+              <form
+                onSubmit={(e) => void handleSavePlanSettings(e)}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5"
+              >
+                <div>
+                  <h2 className="text-sm font-bold">Pengaturan Harga Dasar &amp; Kuota Cloud</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Harga bulanan dasar digunakan sebagai acuan perhitungan diskon voucher &amp; kalkulator hemat otomatis.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Harga Dasar Bulanan (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={planForm.monthlyPriceIdr}
+                      onChange={(e) => setPlanForm((p) => ({ ...p, monthlyPriceIdr: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Harga Dasar Tahunan (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1000}
+                      value={planForm.yearlyPriceIdr}
+                      onChange={(e) => setPlanForm((p) => ({ ...p, yearlyPriceIdr: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Kuota File Cloud (Free)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={planForm.freeMaxFiles}
+                      onChange={(e) => setPlanForm((p) => ({ ...p, freeMaxFiles: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Kuota File Cloud (Premium)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={planForm.premiumMaxFiles}
+                      onChange={(e) => setPlanForm((p) => ({ ...p, premiumMaxFiles: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Batas Ukuran File Free (MB)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={planForm.freeMaxFileMb}
+                      onChange={(e) => setPlanForm((p) => ({ ...p, freeMaxFileMb: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Batas Ukuran File Premium (MB)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={planForm.premiumMaxFileMb}
+                      onChange={(e) => setPlanForm((p) => ({ ...p, premiumMaxFileMb: Number(e.target.value) }))}
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingPlan}
+                    className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {savingPlan ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                    <span>Simpan Kuota &amp; Harga Dasar</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* 4. VOUCHERS (MANUAL & AUTO GENERATOR) */}
+          {activeTab === 'vouchers' && (
+            <div className="space-y-6">
+              {/* Create / Generate Voucher Form */}
+              <form
+                onSubmit={(e) => void handleCreateVoucher(e)}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Ticket className="w-4 h-4 text-foxit-500" />
+                    <h2 className="text-sm font-bold">Buat &amp; Generate Kode Voucher</h2>
+                  </div>
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setVoucherMode('manual')}
+                      className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+                        voucherMode === 'manual'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Manual</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoucherMode('auto');
+                        if (vMaxUses === 100) setVMaxUses(1);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+                        voucherMode === 'auto'
+                          ? 'bg-foxit-500 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      <span>Generate Otomatis</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Manual Mode vs Auto Mode Code Inputs */}
+                {voucherMode === 'manual' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        Kode Voucher Manual
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          required
+                          minLength={3}
+                          maxLength={32}
+                          value={vCode}
+                          onChange={(e) => setVCode(e.target.value.toUpperCase())}
+                          placeholder="PROMO2026"
+                          className="flex-1 px-3 py-2 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setVCode(generateRandomVoucherCode(vPrefix || 'PRO', 8))}
+                          title="Isi kode acak otomatis"
+                          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-foxit-500" />
+                          <span>Acak</span>
+                        </button>
+                      </div>
+                    </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                        {vType === 'discount_percent' ? 'Diskon (%)' : 'Potongan (Rp)'}
+                        Tipe Voucher
                       </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={vType === 'discount_percent' ? 100 : 10000000}
-                        value={vDiscount}
-                        onChange={(e) => setVDiscount(Number(e.target.value))}
-                        className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
-                      />
+                      <select
+                        value={vType}
+                        onChange={(e) => setVType(e.target.value as VoucherType)}
+                        className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                      >
+                        <option value="free_premium">Gratis Premium</option>
+                        <option value="discount_percent">Diskon Persen (%)</option>
+                        <option value="discount_fixed">Potongan Rupiah (Rp)</option>
+                      </select>
                     </div>
-                  )}
+                    {vType !== 'free_premium' && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          {vType === 'discount_percent' ? 'Diskon (%)' : 'Potongan (Rp)'}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={vType === 'discount_percent' ? 100 : 10000000}
+                          value={vDiscount}
+                          onChange={(e) => setVDiscount(Number(e.target.value))}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-3 p-4 rounded-xl bg-slate-50/90 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          Prefix Kode (Opsional)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={12}
+                          value={vPrefix}
+                          onChange={(e) => setVPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                          placeholder="PRO / VIP / HEMAT"
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono uppercase bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          Jumlah Kode (1–50)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={vQuantity}
+                          onChange={(e) => setVQuantity(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                        />
+                        <div className="flex gap-1 mt-1">
+                          {[1, 5, 10, 25].map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => setVQuantity(q)}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                                vQuantity === q
+                                  ? 'bg-foxit-500 text-white'
+                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {q}x
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          Panjang Karakter Acak
+                        </label>
+                        <select
+                          value={vCodeLength}
+                          onChange={(e) => setVCodeLength(Number(e.target.value))}
+                          className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                        >
+                          <option value={6}>6 karakter</option>
+                          <option value={8}>8 karakter (XXXX-XXXX)</option>
+                          <option value={10}>10 karakter</option>
+                          <option value={12}>12 karakter</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          Tipe Voucher
+                        </label>
+                        <select
+                          value={vType}
+                          onChange={(e) => setVType(e.target.value as VoucherType)}
+                          className="w-full px-3 py-2 rounded-xl text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                        >
+                          <option value="free_premium">Gratis Premium</option>
+                          <option value="discount_percent">Diskon Persen (%)</option>
+                          <option value="discount_fixed">Potongan Rupiah (Rp)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400 pt-1">
+                      <span>
+                        Preview format kode:{' '}
+                        <strong className="font-mono text-slate-900 dark:text-white bg-white dark:bg-slate-900 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                          {autoVoucherPreviewCode}
+                        </strong>
+                      </span>
+                      {vType !== 'free_premium' && (
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold">
+                            {vType === 'discount_percent' ? 'Diskon (%)' : 'Potongan (Rp)'}:
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={vType === 'discount_percent' ? 100 : 10000000}
+                            value={vDiscount}
+                            onChange={(e) => setVDiscount(Number(e.target.value))}
+                            className="w-28 px-2.5 py-1 rounded-lg text-xs font-mono tabular-nums bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Shared Voucher Fields */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                       Durasi Premium (Hari)
@@ -868,10 +1868,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       onChange={(e) => setVDays(Number(e.target.value))}
                       className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                     />
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {planPackages
+                        .filter((p) => p.tier === 'premium' && p.durationDays > 0)
+                        .slice(0, 4)
+                        .map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setVDays(p.durationDays);
+                              if (!vDesc.trim()) setVDesc(`Voucher ${p.name}`);
+                            }}
+                            className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-foxit-50 dark:hover:bg-foxit-500/20 text-[10px] font-semibold text-slate-600 dark:text-slate-300"
+                          >
+                            {p.durationDays}hr
+                          </button>
+                        ))}
+                    </div>
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Kuota Maks. Pakai
+                      Kuota Pakai / Kode
                     </label>
                     <input
                       type="number"
@@ -882,7 +1900,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       className="w-full px-3 py-2 rounded-xl text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
                     />
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                       Deskripsi Singkat
                     </label>
@@ -913,16 +1931,84 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     disabled={creatingVoucher}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold disabled:opacity-50"
                   >
-                    {creatingVoucher ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                    <span>Tambah Voucher</span>
+                    {creatingVoucher ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : voucherMode === 'auto' ? (
+                      <Wand2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {voucherMode === 'auto'
+                        ? `Generate ${vQuantity} Voucher Otomatis`
+                        : 'Tambah Voucher Manual'}
+                    </span>
                   </button>
                 </div>
               </form>
 
+              {/* Newly Auto-Generated Vouchers Batch Result */}
+              {lastGeneratedVouchers.length > 0 && (
+                <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>{lastGeneratedVouchers.length} Kode Voucher Otomatis Siap Dibagikan</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(
+                            lastGeneratedVouchers.map((v) => v.code).join('\n'),
+                            `${lastGeneratedVouchers.length} kode voucher`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin Semua Kode</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLastGeneratedVouchers([])}
+                        className="p-1.5 rounded-lg text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {lastGeneratedVouchers.map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => void handleCopyText(v.code, `Kode ${v.code}`)}
+                        title="Klik untuk menyalin kode"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs font-mono font-bold text-slate-900 dark:text-white hover:border-emerald-500"
+                      >
+                        <span>{v.code}</span>
+                        <Copy className="w-3 h-3 text-slate-400" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Voucher List */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                  <h3 className="text-sm font-bold">Daftar Voucher ({vouchers.length})</h3>
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-bold">Daftar Voucher ({filteredVouchers.length})</h3>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={voucherSearch}
+                      onChange={(e) => setVoucherSearch(e.target.value)}
+                      placeholder="Cari kode atau deskripsi..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -937,12 +2023,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                      {vouchers.map((v) => {
+                      {filteredVouchers.map((v) => {
                         const busy = busyVoucherId === v.id;
                         return (
                           <tr key={v.id}>
                             <td className="py-3 px-4">
-                              <p className="font-mono font-bold text-slate-900 dark:text-white">{v.code}</p>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-bold text-slate-900 dark:text-white">{v.code}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyText(v.code, `Kode ${v.code}`)}
+                                  title="Salin kode"
+                                  className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </div>
                               <p className="text-[11px] text-slate-500 dark:text-slate-400">{v.description}</p>
                             </td>
                             <td className="py-3 px-3 font-mono tabular-nums whitespace-nowrap">

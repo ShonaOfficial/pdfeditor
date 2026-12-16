@@ -65,6 +65,25 @@ interface PlanSettingsRow {
   premium_max_file_mb: number;
 }
 
+interface PlanPackageRow {
+  id: string;
+  name: string;
+  tagline: string;
+  tier: 'free' | 'premium';
+  duration_days: number;
+  duration_label: string;
+  price_idr: number;
+  normal_price_idr: number;
+  badge_text: string;
+  is_popular: number;
+  active: number;
+  sort_order: number;
+  feature_keys_json: string;
+  benefits_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
 interface PdfFileRow {
   id: string;
   user_id: string;
@@ -197,6 +216,24 @@ const SCHEMA_STATEMENTS: string[] = [
     premium_max_file_mb INTEGER NOT NULL DEFAULT 50,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS plan_packages (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tagline TEXT NOT NULL DEFAULT '',
+    tier TEXT NOT NULL DEFAULT 'premium' CHECK (tier IN ('free', 'premium')),
+    duration_days INTEGER NOT NULL DEFAULT 30,
+    duration_label TEXT NOT NULL DEFAULT '30 Hari',
+    price_idr INTEGER NOT NULL DEFAULT 0,
+    normal_price_idr INTEGER NOT NULL DEFAULT 0,
+    badge_text TEXT NOT NULL DEFAULT '',
+    is_popular INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    feature_keys_json TEXT NOT NULL DEFAULT '[]',
+    benefits_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
   `CREATE TABLE IF NOT EXISTS app_config (
     config_key TEXT PRIMARY KEY,
     config_value TEXT NOT NULL,
@@ -224,6 +261,102 @@ const DEFAULT_VOUCHERS: Array<[string, string, string, 'discount_percent' | 'dis
   ['vch-gratispro', 'GRATISPRO', 'Voucher Paket Premium Gratis 30 Hari penuh untuk mencoba semua fitur Pro', 'free_premium', 100, 30, 500],
   ['vch-diskon50', 'DISKON50', 'Potongan harga 50% untuk upgrade ke paket Premium bulanan', 'discount_percent', 50, 30, 200],
   ['vch-hemat20k', 'HEMAT20K', 'Potongan langsung Rp 20.000 untuk langganan Premium', 'discount_fixed', 20000, 30, 200],
+];
+
+const ALL_DEFAULT_FEATURE_KEYS = DEFAULT_FEATURES.map((f) => f[0]);
+const FREE_DEFAULT_FEATURE_KEYS = DEFAULT_FEATURES.filter((f) => f[4] === 'free').map((f) => f[0]);
+
+const DEFAULT_PLAN_PACKAGES: Array<{
+  id: string;
+  name: string;
+  tagline: string;
+  tier: 'free' | 'premium';
+  durationDays: number;
+  durationLabel: string;
+  priceIdr: number;
+  normalPriceIdr: number;
+  badgeText: string;
+  isPopular: number;
+  sortOrder: number;
+  featureKeys: string[];
+  benefits: string[];
+}> = [
+  {
+    id: 'pkg-free',
+    name: 'Paket Free',
+    tagline: 'Untuk kebutuhan edit PDF harian tanpa biaya',
+    tier: 'free',
+    durationDays: 0,
+    durationLabel: 'Selamanya',
+    priceIdr: 0,
+    normalPriceIdr: 0,
+    badgeText: 'Gratis',
+    isPopular: 0,
+    sortOrder: 1,
+    featureKeys: FREE_DEFAULT_FEATURE_KEYS,
+    benefits: [
+      'Edit teks PDF langsung dengan kunci font 100% identik',
+      'Simpan hingga 5 dokumen di Cloud Dashboard (maks. 10 MB/file)',
+      'Ekspor PDF bersih & bagikan tautan publik',
+    ],
+  },
+  {
+    id: 'pkg-pro-monthly',
+    name: 'Premium Bulanan',
+    tagline: 'Fleksibel untuk kebutuhan profesional & kantor',
+    tier: 'premium',
+    durationDays: 30,
+    durationLabel: '30 Hari',
+    priceIdr: 49000,
+    normalPriceIdr: 59000,
+    badgeText: '',
+    isPopular: 0,
+    sortOrder: 2,
+    featureKeys: ALL_DEFAULT_FEATURE_KEYS,
+    benefits: [
+      'Semua fitur Free + seluruh 8 alat Premium terbuka',
+      'Kuota Cloud hingga 200 file (maks. 50 MB/file)',
+      'Pindai & ganti QR Code otomatis, gabung/pisah PDF & tanda tangan',
+    ],
+  },
+  {
+    id: 'pkg-pro-quarterly',
+    name: 'Premium 3 Bulan',
+    tagline: 'Pilihan hemat untuk proyek dan bisnis aktif',
+    tier: 'premium',
+    durationDays: 90,
+    durationLabel: '90 Hari',
+    priceIdr: 119000,
+    normalPriceIdr: 147000,
+    badgeText: 'Hemat',
+    isPopular: 0,
+    sortOrder: 3,
+    featureKeys: ALL_DEFAULT_FEATURE_KEYS,
+    benefits: [
+      'Akses penuh seluruh fitur Premium selama 90 hari',
+      'Kuota Cloud 200 file + berbagi tautan tanpa batas',
+      'Lebih hemat dibanding perpanjangan bulanan',
+    ],
+  },
+  {
+    id: 'pkg-pro-yearly',
+    name: 'Premium Tahunan',
+    tagline: 'Nilai terbaik untuk profesional, UMKM & tim dokumen',
+    tier: 'premium',
+    durationDays: 365,
+    durationLabel: '1 Tahun',
+    priceIdr: 399000,
+    normalPriceIdr: 588000,
+    badgeText: 'Paling Hemat',
+    isPopular: 1,
+    sortOrder: 4,
+    featureKeys: ALL_DEFAULT_FEATURE_KEYS,
+    benefits: [
+      'Seluruh fitur Pro & pembaruan fitur sepanjang tahun',
+      'Kuota maksimal 200 file Cloud (hingga 50 MB/file)',
+      'Hemat besar dibanding langganan bulanan biasa',
+    ],
+  },
 ];
 
 let schemaReady = false;
@@ -313,6 +446,32 @@ async function ensureSchema(env: WorkerEnv): Promise<void> {
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1)`,
       [id, code, desc, vType, dVal, days, maxUses],
     );
+  }
+  const existingPkgCount = await rawQuery<{ total: number }>(env, `SELECT COUNT(*) AS total FROM plan_packages`);
+  if (Number(existingPkgCount.rows[0]?.total || 0) === 0) {
+    for (const pkg of DEFAULT_PLAN_PACKAGES) {
+      await rawQuery(
+        env,
+        `INSERT OR IGNORE INTO plan_packages
+          (id, name, tagline, tier, duration_days, duration_label, price_idr, normal_price_idr, badge_text, is_popular, active, sort_order, feature_keys_json, benefits_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        [
+          pkg.id,
+          pkg.name,
+          pkg.tagline,
+          pkg.tier,
+          pkg.durationDays,
+          pkg.durationLabel,
+          pkg.priceIdr,
+          pkg.normalPriceIdr,
+          pkg.badgeText,
+          pkg.isPopular,
+          pkg.sortOrder,
+          JSON.stringify(pkg.featureKeys),
+          JSON.stringify(pkg.benefits),
+        ],
+      );
+    }
   }
   schemaReady = true;
 }
@@ -515,6 +674,71 @@ function mapPlanSettings(r: PlanSettingsRow | null) {
     freeMaxFileMb: Number(r?.free_max_file_mb ?? 10),
     premiumMaxFileMb: Number(r?.premium_max_file_mb ?? 50),
   };
+}
+
+function parseJsonStringArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function mapPlanPackage(r: PlanPackageRow) {
+  return {
+    id: r.id,
+    name: r.name,
+    tagline: r.tagline || '',
+    tier: r.tier === 'free' ? ('free' as const) : ('premium' as const),
+    durationDays: Number(r.duration_days || 0),
+    durationLabel: r.duration_label || (Number(r.duration_days) > 0 ? `${Number(r.duration_days)} Hari` : 'Selamanya'),
+    priceIdr: Number(r.price_idr || 0),
+    normalPriceIdr: Number(r.normal_price_idr || 0),
+    badgeText: r.badge_text || '',
+    isPopular: Boolean(r.is_popular),
+    active: Boolean(r.active),
+    sortOrder: Number(r.sort_order || 0),
+    featureKeys: parseJsonStringArray(r.feature_keys_json),
+    benefits: parseJsonStringArray(r.benefits_json),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function sanitizeStringList(input: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(input)) return [];
+  const out: string[] = [];
+  for (const item of input) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, maxLen);
+    if (clean && !out.includes(clean)) {
+      out.push(clean);
+      if (out.length >= maxItems) break;
+    }
+  }
+  return out;
+}
+
+const VOUCHER_CHARSET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateSecureVoucherCode(prefixRaw: string, randomLengthRaw: number): string {
+  const prefix = prefixRaw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  const len = Math.max(4, Math.min(16, Math.round(randomLengthRaw || 8)));
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  let rand = '';
+  for (let i = 0; i < len; i++) {
+    rand += VOUCHER_CHARSET[bytes[i] % VOUCHER_CHARSET.length];
+  }
+  const formatted = len >= 8 ? `${rand.slice(0, Math.ceil(len / 2))}-${rand.slice(Math.ceil(len / 2))}` : rand;
+  const full = prefix ? `${prefix}-${formatted}` : formatted;
+  return full.slice(0, 32);
 }
 
 function mapPdfMeta(r: PdfFileRow) {
@@ -759,15 +983,17 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     // 1. Bootstrap
     if (method === 'GET' && path === '/api/bootstrap') {
       const auth = await resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null }));
-      const [featureRows, planRow, adminCountRow] = await Promise.all([
+      const [featureRows, planRow, packageRows, adminCountRow] = await Promise.all([
         sqlQuery<FeatureFlagRow>(env, `SELECT * FROM feature_flags ORDER BY sort_order ASC, feature_key ASC`),
         sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
+        sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages WHERE active = 1 ORDER BY sort_order ASC, created_at ASC`),
         sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`),
       ]);
       return jsonResponse({
         user: auth.user ? serializeUser(auth.user) : null,
         features: featureRows.map(mapFeatureRow),
         planSettings: mapPlanSettings(planRow),
+        planPackages: packageRows.map(mapPlanPackage),
         googleOAuthConfigured: googleConfigured,
         hasAdmin: Number(adminCountRow?.total || 0) > 0,
         adminPasscodeConfigured: Boolean(cleanEnv(env.ADMIN_PASSCODE)),
@@ -1357,11 +1583,16 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       }
 
       if (method === 'GET' && path === '/api/admin/features') {
-        const [rows, planRow] = await Promise.all([
+        const [rows, planRow, packageRows] = await Promise.all([
           sqlQuery<FeatureFlagRow>(env, `SELECT * FROM feature_flags ORDER BY sort_order ASC, feature_key ASC`),
           sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
+          sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages ORDER BY sort_order ASC, created_at ASC`),
         ]);
-        return jsonResponse({ features: rows.map(mapFeatureRow), planSettings: mapPlanSettings(planRow) });
+        return jsonResponse({
+          features: rows.map(mapFeatureRow),
+          planSettings: mapPlanSettings(planRow),
+          planPackages: packageRows.map(mapPlanPackage),
+        });
       }
 
       const featureMatch = path.match(/^\/api\/admin\/features\/([^/]+)$/);
@@ -1397,6 +1628,149 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         );
         const updated = await sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`);
         return jsonResponse({ planSettings: mapPlanSettings(updated) });
+      }
+
+      // Admin Plan Packages CRUD
+      if (method === 'GET' && path === '/api/admin/packages') {
+        const rows = await sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages ORDER BY sort_order ASC, created_at ASC`);
+        return jsonResponse({ packages: rows.map(mapPlanPackage) });
+      }
+
+      if (method === 'POST' && path === '/api/admin/packages') {
+        const body = await readJsonBody(request);
+        const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+        if (name.length < 2) return jsonResponse({ error: 'Nama paket minimal 2 karakter.' }, 400);
+
+        const tagline = typeof body.tagline === 'string' ? body.tagline.trim().slice(0, 180) : '';
+        const tier: 'free' | 'premium' = body.tier === 'free' ? 'free' : 'premium';
+        const rawDuration = Number(body.durationDays ?? (tier === 'free' ? 0 : 30));
+        const durationDays = Math.max(0, Math.min(3650, Math.round(Number.isFinite(rawDuration) ? rawDuration : (tier === 'free' ? 0 : 30))));
+        const durationLabel =
+          typeof body.durationLabel === 'string' && body.durationLabel.trim()
+            ? body.durationLabel.trim().slice(0, 40)
+            : durationDays === 0
+              ? 'Selamanya'
+              : `${durationDays} Hari`;
+        const rawPrice = Number(body.priceIdr ?? 0);
+        const rawNormalPrice = Number(body.normalPriceIdr ?? 0);
+        const priceIdr = tier === 'free' ? 0 : Math.max(0, Math.min(1_000_000_000, Math.round(Number.isFinite(rawPrice) ? rawPrice : 0)));
+        const normalPriceIdr = tier === 'free' ? 0 : Math.max(0, Math.min(1_000_000_000, Math.round(Number.isFinite(rawNormalPrice) ? rawNormalPrice : 0)));
+        const badgeText = typeof body.badgeText === 'string' ? body.badgeText.trim().slice(0, 40) : '';
+        const isPopular = body.isPopular ? 1 : 0;
+        const active = body.active === false ? 0 : 1;
+        const rawSort = Number(body.sortOrder ?? 10);
+        const sortOrder = Math.max(0, Math.min(999, Math.round(Number.isFinite(rawSort) ? rawSort : 10)));
+        const featureKeys = sanitizeStringList(body.featureKeys, 50, 64);
+        const benefits = sanitizeStringList(body.benefits, 20, 180);
+
+        const id = `pkg_${crypto.randomUUID()}`;
+        await sqlExecute(
+          env,
+          `INSERT INTO plan_packages
+            (id, name, tagline, tier, duration_days, duration_label, price_idr, normal_price_idr, badge_text, is_popular, active, sort_order, feature_keys_json, benefits_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            name,
+            tagline,
+            tier,
+            durationDays,
+            durationLabel,
+            priceIdr,
+            normalPriceIdr,
+            badgeText,
+            isPopular,
+            active,
+            sortOrder,
+            JSON.stringify(featureKeys),
+            JSON.stringify(benefits),
+          ],
+        );
+        const created = await sqlQueryOne<PlanPackageRow>(env, `SELECT * FROM plan_packages WHERE id = ?`, [id]);
+        return jsonResponse({ pkg: created ? mapPlanPackage(created) : null }, 201);
+      }
+
+      const packageMatch = path.match(/^\/api\/admin\/packages\/([^/]+)$/);
+      if (packageMatch) {
+        const id = decodeURIComponent(packageMatch[1]);
+        if (method === 'PATCH') {
+          const existing = await sqlQueryOne<PlanPackageRow>(env, `SELECT * FROM plan_packages WHERE id = ?`, [id]);
+          if (!existing) return jsonResponse({ error: 'Paket tidak ditemukan.' }, 404);
+          const body = await readJsonBody(request);
+
+          const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : existing.name;
+          if (name.length < 2) return jsonResponse({ error: 'Nama paket minimal 2 karakter.' }, 400);
+
+          const tagline = typeof body.tagline === 'string' ? body.tagline.trim().slice(0, 180) : existing.tagline;
+          const tier: 'free' | 'premium' =
+            body.tier === 'free' || body.tier === 'premium' ? body.tier : existing.tier;
+          const durationDays =
+            body.durationDays !== undefined && Number.isFinite(Number(body.durationDays))
+              ? Math.max(0, Math.min(3650, Math.round(Number(body.durationDays))))
+              : Number(existing.duration_days);
+          const durationLabel =
+            typeof body.durationLabel === 'string' && body.durationLabel.trim()
+              ? body.durationLabel.trim().slice(0, 40)
+              : existing.duration_label;
+          const priceIdr =
+            tier === 'free'
+              ? 0
+              : body.priceIdr !== undefined && Number.isFinite(Number(body.priceIdr))
+                ? Math.max(0, Math.min(1_000_000_000, Math.round(Number(body.priceIdr))))
+                : Number(existing.price_idr);
+          const normalPriceIdr =
+            tier === 'free'
+              ? 0
+              : body.normalPriceIdr !== undefined && Number.isFinite(Number(body.normalPriceIdr))
+                ? Math.max(0, Math.min(1_000_000_000, Math.round(Number(body.normalPriceIdr))))
+                : Number(existing.normal_price_idr);
+          const badgeText = typeof body.badgeText === 'string' ? body.badgeText.trim().slice(0, 40) : existing.badge_text;
+          const isPopular = body.isPopular !== undefined ? (body.isPopular ? 1 : 0) : existing.is_popular;
+          const active = body.active !== undefined ? (body.active ? 1 : 0) : existing.active;
+          const sortOrder =
+            body.sortOrder !== undefined && Number.isFinite(Number(body.sortOrder))
+              ? Math.max(0, Math.min(999, Math.round(Number(body.sortOrder))))
+              : Number(existing.sort_order);
+          const featureKeysJson =
+            body.featureKeys !== undefined
+              ? JSON.stringify(sanitizeStringList(body.featureKeys, 50, 64))
+              : existing.feature_keys_json;
+          const benefitsJson =
+            body.benefits !== undefined
+              ? JSON.stringify(sanitizeStringList(body.benefits, 20, 180))
+              : existing.benefits_json;
+
+          await sqlExecute(
+            env,
+            `UPDATE plan_packages
+             SET name = ?, tagline = ?, tier = ?, duration_days = ?, duration_label = ?, price_idr = ?, normal_price_idr = ?,
+                 badge_text = ?, is_popular = ?, active = ?, sort_order = ?, feature_keys_json = ?, benefits_json = ?, updated_at = datetime('now')
+             WHERE id = ?`,
+            [
+              name,
+              tagline,
+              tier,
+              durationDays,
+              durationLabel,
+              priceIdr,
+              normalPriceIdr,
+              badgeText,
+              isPopular,
+              active,
+              sortOrder,
+              featureKeysJson,
+              benefitsJson,
+              id,
+            ],
+          );
+          const updated = await sqlQueryOne<PlanPackageRow>(env, `SELECT * FROM plan_packages WHERE id = ?`, [id]);
+          return jsonResponse({ pkg: updated ? mapPlanPackage(updated) : null });
+        }
+
+        if (method === 'DELETE') {
+          await sqlExecute(env, `DELETE FROM plan_packages WHERE id = ?`, [id]);
+          return jsonResponse({ ok: true });
+        }
       }
 
       if (method === 'GET' && path === '/api/admin/users') {
@@ -1469,6 +1843,70 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         });
       }
 
+      if (method === 'POST' && path === '/api/admin/vouchers/generate') {
+        const body = await readJsonBody(request);
+        const prefix = typeof body.prefix === 'string' ? body.prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) : '';
+        const rawLen = Number(body.codeLength ?? 8);
+        const codeLength = Math.max(4, Math.min(16, Math.round(Number.isFinite(rawLen) ? rawLen : 8)));
+        const rawQty = Number(body.quantity ?? 1);
+        const quantity = Math.max(1, Math.min(50, Math.round(Number.isFinite(rawQty) ? rawQty : 1)));
+        const description = typeof body.description === 'string' ? body.description.trim().slice(0, 240) : '';
+        const voucherType = body.voucherType;
+        const rawDiscount = Number(body.discountValue ?? 0);
+        const rawDuration = Number(body.durationDays ?? 30);
+        const rawMaxUses = Number(body.maxUses ?? 1);
+        const durationDays = Math.max(1, Math.min(3650, Math.round(Number.isFinite(rawDuration) ? rawDuration : 30)));
+        const maxUses = Math.max(1, Math.min(100000, Math.round(Number.isFinite(rawMaxUses) ? rawMaxUses : 1)));
+        const expiresAt = typeof body.expiresAt === 'string' && body.expiresAt.trim() ? body.expiresAt.trim().slice(0, 40) : null;
+
+        if (voucherType !== 'discount_percent' && voucherType !== 'discount_fixed' && voucherType !== 'free_premium') {
+          return jsonResponse({ error: 'Tipe voucher tidak valid.' }, 400);
+        }
+        const discountValue =
+          voucherType === 'discount_percent'
+            ? Math.max(1, Math.min(100, Math.round(Number.isFinite(rawDiscount) ? rawDiscount : 10)))
+            : Math.max(0, Math.min(1_000_000_000, Math.round(Number.isFinite(rawDiscount) ? rawDiscount : 0)));
+
+        const createdList: ReturnType<typeof mapVoucher>[] = [];
+        const generatedSet = new Set<string>();
+
+        for (let i = 0; i < quantity; i++) {
+          let code = '';
+          for (let attempt = 0; attempt < 12; attempt++) {
+            const candidate = generateSecureVoucherCode(prefix, codeLength);
+            if (generatedSet.has(candidate)) continue;
+            const dup = await sqlQueryOne<{ id: string }>(env, `SELECT id FROM vouchers WHERE code = ?`, [candidate]);
+            if (!dup) {
+              code = candidate;
+              generatedSet.add(candidate);
+              break;
+            }
+          }
+          if (!code) continue;
+
+          const id = `vch_${crypto.randomUUID()}`;
+          await sqlExecute(
+            env,
+            `INSERT INTO vouchers (id, code, description, voucher_type, discount_value, duration_days, max_uses, used_count, active, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?)`,
+            [
+              id,
+              code,
+              description || `Voucher Otomatis ${code}`,
+              voucherType,
+              voucherType === 'free_premium' ? 100 : discountValue,
+              durationDays,
+              maxUses,
+              expiresAt,
+            ],
+          );
+          const created = await sqlQueryOne<VoucherRow>(env, `SELECT * FROM vouchers WHERE id = ?`, [id]);
+          if (created) createdList.push(mapVoucher(created));
+        }
+
+        return jsonResponse({ vouchers: createdList, count: createdList.length }, 201);
+      }
+
       if (method === 'POST' && path === '/api/admin/vouchers') {
         const body = await readJsonBody(request);
         const code = typeof body.code === 'string' ? body.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') : '';
@@ -1528,7 +1966,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       }
 
       if (method === 'GET' && path === '/api/admin/database') {
-        const tableNames = ['users', 'sessions', 'pdf_files', 'feature_flags', 'vouchers', 'voucher_redemptions', 'plan_settings'];
+        const tableNames = ['users', 'sessions', 'pdf_files', 'feature_flags', 'vouchers', 'voucher_redemptions', 'plan_settings', 'plan_packages'];
         const tables: Array<{ name: string; count: number }> = [];
         for (const name of tableNames) {
           const row = await sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM ${name}`);

@@ -5,6 +5,8 @@ import type {
   BootstrapResponse,
   CloudPdfFile,
   FeatureFlag,
+  PackageSavingsInfo,
+  PlanPackage,
   PlanSettings,
   PlanTier,
   SharedPdfFile,
@@ -143,6 +145,140 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlag[] = [
     sortOrder: 13,
   },
 ];
+
+export const DEFAULT_PLAN_PACKAGES: PlanPackage[] = [
+  {
+    id: 'pkg-free',
+    name: 'Paket Free',
+    tagline: 'Untuk kebutuhan edit PDF harian tanpa biaya',
+    tier: 'free',
+    durationDays: 0,
+    durationLabel: 'Selamanya',
+    priceIdr: 0,
+    normalPriceIdr: 0,
+    badgeText: 'Gratis',
+    isPopular: false,
+    active: true,
+    sortOrder: 1,
+    featureKeys: ['edit_text', 'export_pdf', 'cloud_save', 'share_pdf', 'extract_text'],
+    benefits: [
+      'Edit teks PDF langsung dengan kunci font 100% identik',
+      'Simpan hingga 5 dokumen di Cloud Dashboard (maks. 10 MB/file)',
+      'Ekspor PDF bersih & bagikan tautan publik',
+    ],
+  },
+  {
+    id: 'pkg-pro-monthly',
+    name: 'Premium Bulanan',
+    tagline: 'Fleksibel untuk kebutuhan profesional & kantor',
+    tier: 'premium',
+    durationDays: 30,
+    durationLabel: '30 Hari',
+    priceIdr: 49000,
+    normalPriceIdr: 59000,
+    badgeText: '',
+    isPopular: false,
+    active: true,
+    sortOrder: 2,
+    featureKeys: DEFAULT_FEATURE_FLAGS.map((f) => f.featureKey),
+    benefits: [
+      'Semua fitur Free + seluruh 8 alat Premium terbuka',
+      'Kuota Cloud hingga 200 file (maks. 50 MB/file)',
+      'Pindai & ganti QR Code otomatis, gabung/pisah PDF & tanda tangan',
+    ],
+  },
+  {
+    id: 'pkg-pro-quarterly',
+    name: 'Premium 3 Bulan',
+    tagline: 'Pilihan hemat untuk proyek dan bisnis aktif',
+    tier: 'premium',
+    durationDays: 90,
+    durationLabel: '90 Hari',
+    priceIdr: 119000,
+    normalPriceIdr: 147000,
+    badgeText: 'Hemat',
+    isPopular: false,
+    active: true,
+    sortOrder: 3,
+    featureKeys: DEFAULT_FEATURE_FLAGS.map((f) => f.featureKey),
+    benefits: [
+      'Akses penuh seluruh fitur Premium selama 90 hari',
+      'Kuota Cloud 200 file + berbagi tautan tanpa batas',
+      'Lebih hemat dibanding perpanjangan bulanan',
+    ],
+  },
+  {
+    id: 'pkg-pro-yearly',
+    name: 'Premium Tahunan',
+    tagline: 'Nilai terbaik untuk profesional, UMKM & tim dokumen',
+    tier: 'premium',
+    durationDays: 365,
+    durationLabel: '1 Tahun',
+    priceIdr: 399000,
+    normalPriceIdr: 588000,
+    badgeText: 'Paling Hemat',
+    isPopular: true,
+    active: true,
+    sortOrder: 4,
+    featureKeys: DEFAULT_FEATURE_FLAGS.map((f) => f.featureKey),
+    benefits: [
+      'Seluruh fitur Pro & pembaruan fitur sepanjang tahun',
+      'Kuota maksimal 200 file Cloud (hingga 50 MB/file)',
+      'Hemat besar dibanding langganan bulanan biasa',
+    ],
+  },
+];
+
+export function calculatePackageSavings(
+  pkg: Pick<PlanPackage, 'tier' | 'priceIdr' | 'normalPriceIdr' | 'durationDays'>,
+  monthlyBasePriceIdr = 49000
+): PackageSavingsInfo {
+  const price = Math.max(0, Math.round(Number(pkg.priceIdr) || 0));
+  const explicitNormal = Math.max(0, Math.round(Number(pkg.normalPriceIdr) || 0));
+  const days = Math.max(0, Math.round(Number(pkg.durationDays) || 0));
+
+  let referencePriceIdr = explicitNormal;
+  if (referencePriceIdr <= price && pkg.tier === 'premium' && days > 30 && monthlyBasePriceIdr > 0) {
+    referencePriceIdr = Math.round((monthlyBasePriceIdr * days) / 30);
+  }
+  if (referencePriceIdr < price) {
+    referencePriceIdr = price;
+  }
+
+  const savingsIdr = Math.max(0, referencePriceIdr - price);
+  const savingsPercent = referencePriceIdr > 0 ? Math.round((savingsIdr / referencePriceIdr) * 100) : 0;
+  const pricePerMonthIdr = days > 0 ? Math.round((price / days) * 30) : price;
+  const pricePerDayIdr = days > 0 ? Math.round(price / days) : 0;
+
+  return {
+    referencePriceIdr,
+    savingsIdr,
+    savingsPercent,
+    pricePerMonthIdr,
+    pricePerDayIdr,
+  };
+}
+
+const VOUCHER_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateRandomVoucherCode(prefix = '', randomLength = 8): string {
+  const cleanPrefix = prefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  const len = Math.max(4, Math.min(16, Math.round(randomLength)));
+  const bytes = new Uint8Array(len);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < len; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let raw = '';
+  for (let i = 0; i < len; i++) {
+    raw += VOUCHER_ALPHABET[bytes[i] % VOUCHER_ALPHABET.length];
+  }
+  const formatted = len >= 8 ? `${raw.slice(0, Math.ceil(len / 2))}-${raw.slice(Math.ceil(len / 2))}` : raw;
+  return cleanPrefix ? `${cleanPrefix}-${formatted}` : formatted;
+}
 
 // Keep session token strictly in memory (never localStorage/sessionStorage);
 // HttpOnly cookie on the Worker maintains persistence across browser reloads.
@@ -355,8 +491,8 @@ export const apiClient = {
     return apiRequest<{ stats: AdminOverviewStats }>('/api/admin/overview');
   },
 
-  getAdminFeatures(): Promise<{ features: FeatureFlag[]; planSettings: PlanSettings }> {
-    return apiRequest<{ features: FeatureFlag[]; planSettings: PlanSettings }>('/api/admin/features');
+  getAdminFeatures(): Promise<{ features: FeatureFlag[]; planSettings: PlanSettings; planPackages?: PlanPackage[] }> {
+    return apiRequest<{ features: FeatureFlag[]; planSettings: PlanSettings; planPackages?: PlanPackage[] }>('/api/admin/features');
   },
 
   updateFeatureFlag(featureKey: string, patch: { tier?: PlanTier; enabled?: boolean }): Promise<{ feature: FeatureFlag }> {
@@ -370,6 +506,34 @@ export const apiClient = {
     return apiRequest<{ planSettings: PlanSettings }>('/api/admin/plan-settings', {
       method: 'PUT',
       body: JSON.stringify(settings),
+    });
+  },
+
+  // Admin Plan Packages
+  getAdminPackages(): Promise<{ packages: PlanPackage[] }> {
+    return apiRequest<{ packages: PlanPackage[] }>('/api/admin/packages');
+  },
+
+  createAdminPackage(payload: Omit<PlanPackage, 'id' | 'createdAt' | 'updatedAt'>): Promise<{ pkg: PlanPackage }> {
+    return apiRequest<{ pkg: PlanPackage }>('/api/admin/packages', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateAdminPackage(
+    packageId: string,
+    patch: Partial<Omit<PlanPackage, 'id' | 'createdAt' | 'updatedAt'>>
+  ): Promise<{ pkg: PlanPackage }> {
+    return apiRequest<{ pkg: PlanPackage }>(`/api/admin/packages/${encodeURIComponent(packageId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteAdminPackage(packageId: string): Promise<{ ok: boolean }> {
+    return apiRequest<{ ok: boolean }>(`/api/admin/packages/${encodeURIComponent(packageId)}`, {
+      method: 'DELETE',
     });
   },
 
@@ -401,6 +565,23 @@ export const apiClient = {
     expiresAt?: string | null;
   }): Promise<{ voucher: VoucherItem }> {
     return apiRequest<{ voucher: VoucherItem }>('/api/admin/vouchers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  generateAdminVouchers(payload: {
+    prefix?: string;
+    codeLength?: number;
+    quantity: number;
+    description: string;
+    voucherType: VoucherType;
+    discountValue: number;
+    durationDays: number;
+    maxUses: number;
+    expiresAt?: string | null;
+  }): Promise<{ vouchers: VoucherItem[]; count: number }> {
+    return apiRequest<{ vouchers: VoucherItem[]; count: number }>('/api/admin/vouchers/generate', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

@@ -47,6 +47,7 @@ import type {
   AppViewRoute,
   CloudPdfFile,
   FeatureFlag,
+  PlanPackage,
   PlanSettings,
   SharedPdfFile,
 } from './types/account';
@@ -54,6 +55,7 @@ import {
   apiClient,
   ApiError,
   DEFAULT_FEATURE_FLAGS,
+  DEFAULT_PLAN_PACKAGES,
   DEFAULT_PLAN_SETTINGS,
 } from './utils/apiClient';
 import { HeaderBar } from './components/HeaderBar';
@@ -254,6 +256,7 @@ export default function App() {
   const [bootstrapLoading, setBootstrapLoading] = useState<boolean>(true);
   const [features, setFeatures] = useState<FeatureFlag[]>(DEFAULT_FEATURE_FLAGS);
   const [planSettings, setPlanSettings] = useState<PlanSettings>(DEFAULT_PLAN_SETTINGS);
+  const [planPackages, setPlanPackages] = useState<PlanPackage[]>(DEFAULT_PLAN_PACKAGES);
   const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState<boolean>(false);
   const [hasAdmin, setHasAdmin] = useState<boolean>(false);
   const [adminPasscodeConfigured, setAdminPasscodeConfigured] = useState<boolean>(false);
@@ -381,6 +384,9 @@ export default function App() {
       }
       if (data.planSettings) {
         setPlanSettings(data.planSettings);
+      }
+      if (Array.isArray(data.planPackages) && data.planPackages.length > 0) {
+        setPlanPackages(data.planPackages);
       }
       setGoogleOAuthConfigured(Boolean(data.googleOAuthConfigured));
       setHasAdmin(Boolean(data.hasAdmin));
@@ -2708,6 +2714,7 @@ export default function App() {
         user={currentUser}
         features={features}
         planSettings={planSettings}
+        planPackages={planPackages}
         blockedFeatureKey={blockedFeatureKey}
         onClose={() => {
           setPremiumModalOpen(false);
@@ -2791,6 +2798,7 @@ export default function App() {
           authLoading={bootstrapLoading}
           features={features}
           planSettings={planSettings}
+          planPackages={planPackages}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onNavigateEditor={() => navigateTo('/')}
@@ -2822,6 +2830,7 @@ export default function App() {
           authLoading={bootstrapLoading}
           features={features}
           planSettings={planSettings}
+          planPackages={planPackages}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onNavigateEditor={() => navigateTo('/')}
@@ -2829,6 +2838,7 @@ export default function App() {
           onOpenAdminLogin={() => handleOpenAuthModal('admin')}
           onFeaturesUpdated={setFeatures}
           onPlanSettingsUpdated={setPlanSettings}
+          onPlanPackagesUpdated={setPlanPackages}
           onLogout={handleLogout}
           onToast={addToast}
         />
