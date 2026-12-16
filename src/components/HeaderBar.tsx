@@ -32,6 +32,7 @@ interface HeaderBarProps {
   canRedo: boolean;
   darkMode: boolean;
   user: AppUser | null;
+  isLoading?: boolean;
   hasAdmin: boolean;
   adminPasscodeConfigured: boolean;
   onToggleLeftSidebar: () => void;
@@ -61,6 +62,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   canRedo,
   darkMode,
   user,
+  isLoading = false,
   hasAdmin,
   adminPasscodeConfigured,
   onToggleLeftSidebar,
@@ -103,6 +105,54 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   const isPremium = user?.plan === 'premium' || user?.role === 'admin';
   const userInitial = (user?.name || user?.email || 'U').trim().charAt(0).toUpperCase();
+
+  if (isLoading) {
+    return (
+      <div
+        aria-busy="true"
+        aria-label="Memuat menu header"
+        className="h-12 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-2 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 select-none"
+      >
+        {/* Left Skeleton: Mobile Menu, Brand & Quick Action Menus */}
+        <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
+          <div className="lg:hidden w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+
+          <div className="flex items-center gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="hidden sm:block w-24 h-3.5 rounded-full skeleton-shimmer" />
+          </div>
+
+          <div className="flex items-center gap-1 min-w-0">
+            <div className="w-8 sm:w-[74px] h-7 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="hidden sm:block w-8 h-8 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="hidden xl:block w-8 h-8 rounded-xl skeleton-shimmer shrink-0" />
+          </div>
+        </div>
+
+        {/* Center Skeleton: Desktop Multi-Document Tabs */}
+        <div className="hidden lg:flex items-center gap-1.5 max-w-md min-w-0 px-1">
+          <div className="w-36 h-7 rounded-full skeleton-shimmer shrink-0" />
+          <div className="w-16 h-7 rounded-full skeleton-shimmer shrink-0" />
+        </div>
+
+        {/* Right Skeleton: Cloud, Premium, Export, Profile Avatar Pill & Theme */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="hidden sm:block w-9 xl:w-28 h-8 rounded-xl skeleton-shimmer shrink-0" />
+          <div className="w-8 md:w-22 h-8 rounded-xl skeleton-shimmer shrink-0" />
+          <div className="w-9 sm:w-20 h-8 rounded-xl skeleton-shimmer shrink-0" />
+          <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
+            <div className="w-6 h-6 rounded-lg skeleton-shimmer shrink-0" />
+            <div className="hidden xl:block w-16 h-3 rounded-full skeleton-shimmer" />
+            <div className="w-3 h-3 rounded-full skeleton-shimmer shrink-0" />
+          </div>
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-12 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-2 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 select-none">

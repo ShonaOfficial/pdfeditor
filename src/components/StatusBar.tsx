@@ -23,6 +23,7 @@ interface StatusBarProps {
   currentPage: number;
   totalPages: number;
   zoom: number;
+  isLoading?: boolean;
   onToggleLeftSidebar: () => void;
   onToggleRightSidebar: () => void;
   onSelectEditTool: () => void;
@@ -35,6 +36,8 @@ interface StatusBarProps {
   onChangeZoom: (delta: number) => void;
 }
 
+const MOBILE_NAV_SKELETON_WIDTHS = ['w-10', 'w-12', 'w-10', 'w-12', 'w-11'];
+
 export const StatusBar: React.FC<StatusBarProps> = ({
   activeTool,
   activeToolLabel,
@@ -43,6 +46,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   currentPage,
   totalPages,
   zoom,
+  isLoading = false,
   onToggleLeftSidebar,
   onToggleRightSidebar,
   onSelectEditTool,
@@ -54,6 +58,69 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   onSetZoom,
   onChangeZoom,
 }) => {
+  if (isLoading) {
+    return (
+      <>
+        {/* Desktop Bottom Status Bar Skeleton */}
+        <footer
+          aria-busy="true"
+          aria-label="Memuat footer status"
+          className="no-print hidden lg:flex shrink-0 h-9 px-4 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 items-center justify-between gap-2 z-40 select-none"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-6 h-6 rounded-lg skeleton-shimmer shrink-0" />
+            <div className="w-20 h-3 rounded-full skeleton-shimmer" />
+            <div className="w-14 h-3 rounded-full skeleton-shimmer" />
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="w-5 h-5 rounded-md skeleton-shimmer" />
+            <div className="w-24 h-6 rounded-lg skeleton-shimmer" />
+            <div className="w-5 h-5 rounded-md skeleton-shimmer" />
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="w-16 h-6 rounded-lg skeleton-shimmer" />
+            <div className="w-16 h-6 rounded-lg skeleton-shimmer" />
+            <div className="w-5 h-5 rounded-md skeleton-shimmer" />
+            <div className="w-24 h-2.5 rounded-full skeleton-shimmer" />
+            <div className="w-5 h-5 rounded-md skeleton-shimmer" />
+            <div className="w-9 h-3 rounded-full skeleton-shimmer" />
+          </div>
+        </footer>
+
+        {/* Mobile Floating Zoom Pill Skeleton */}
+        <div
+          aria-hidden="true"
+          className="no-print lg:hidden fixed right-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-1.5 bg-white/92 dark:bg-slate-900/92 backdrop-blur-md px-2 py-1.5 rounded-full border border-slate-200/90 dark:border-slate-700/90 shadow-lg select-none"
+        >
+          <div className="w-7 h-7 rounded-full skeleton-shimmer" />
+          <div className="w-10 h-3 rounded-full skeleton-shimmer" />
+          <div className="w-7 h-7 rounded-full skeleton-shimmer" />
+        </div>
+
+        {/* Mobile Bottom Navigation Footer Skeleton (< lg) */}
+        <nav
+          aria-busy="true"
+          aria-label="Memuat navigasi footer"
+          className="no-print lg:hidden shrink-0 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-40 select-none pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] px-1.5"
+        >
+          <div className="grid grid-cols-5 items-stretch gap-0.5 max-w-xl mx-auto">
+            {MOBILE_NAV_SKELETON_WIDTHS.map((labelWidth, idx) => (
+              <div
+                key={idx}
+                className="min-h-[46px] px-1 py-1 rounded-xl flex flex-col items-center justify-center gap-1.5"
+              >
+                <div className="w-[18px] h-[18px] rounded-md skeleton-shimmer shrink-0" />
+                <div className={`${labelWidth} h-2.5 rounded-full skeleton-shimmer`} />
+              </div>
+            ))}
+          </div>
+        </nav>
+      </>
+    );
+  }
+
   return (
     <>
       {/* Desktop Bottom Status Bar */}

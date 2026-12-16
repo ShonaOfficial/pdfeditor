@@ -70,6 +70,7 @@ interface RibbonBarProps {
   rightSidebarOpen: boolean;
   darkMode: boolean;
   saveStatusText: string;
+  isLoading?: boolean;
   onSwitchRibbon: (tab: RibbonTab) => void;
   onSetTool: (tool: ToolType) => void;
   onSelectStamp: (stamp: StampLabel) => void;
@@ -114,6 +115,15 @@ const TABS: Array<{ id: RibbonTab; label: string }> = [
   { id: 'view', label: 'View' },
 ];
 
+const SKELETON_TAB_WIDTHS = ['w-16', 'w-12', 'w-20', 'w-20', 'w-16', 'w-14'];
+const SKELETON_TOOL_GROUPS: string[][] = [
+  ['w-16', 'w-11', 'w-18', 'w-15'],
+  ['w-10', 'w-12', 'w-14', 'w-14'],
+  ['w-14', 'w-16'],
+  ['w-14', 'w-10', 'w-20'],
+  ['w-16', 'w-18'],
+];
+
 interface RBtnProps {
   icon: React.ReactNode;
   label: string;
@@ -150,7 +160,48 @@ const RibbonBtn: React.FC<RBtnProps> = ({ icon, label, onClick, active, accent, 
 const Divider = () => <div className="h-7 sm:h-9 w-px bg-slate-200 dark:bg-slate-800 mx-0.5 sm:mx-1 shrink-0" />;
 
 export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
-  const { activeRibbon, activeTool, activeStamp, activeShape } = props;
+  const { activeRibbon, activeTool, activeStamp, activeShape, isLoading = false } = props;
+
+  if (isLoading) {
+    return (
+      <div
+        aria-busy="true"
+        aria-label="Memuat menu tool"
+        className="no-print bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 select-none"
+      >
+        {/* Skeleton Ribbon Tab Row */}
+        <div className="flex items-center justify-between px-2.5 sm:px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5">
+            {SKELETON_TAB_WIDTHS.map((widthClass, idx) => (
+              <div
+                key={idx}
+                className={`${widthClass} h-6 rounded-full skeleton-shimmer shrink-0`}
+              />
+            ))}
+          </div>
+          <div className="hidden xl:block w-52 h-3.5 rounded-full skeleton-shimmer shrink-0" />
+        </div>
+
+        {/* Skeleton Tool Icons & Tool Names Strip */}
+        <div className="px-2.5 sm:px-4 py-2 bg-white dark:bg-slate-950 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {SKELETON_TOOL_GROUPS.map((group, gIdx) => (
+            <React.Fragment key={gIdx}>
+              {gIdx > 0 && <Divider />}
+              {group.map((labelWidth, tIdx) => (
+                <div
+                  key={`${gIdx}-${tIdx}`}
+                  className="flex items-center sm:flex-col justify-center gap-1.5 sm:gap-1.5 min-h-[36px] sm:min-w-[62px] px-3 sm:px-2.5 py-1.5 rounded-xl bg-slate-100/70 sm:bg-transparent dark:bg-slate-900/70 sm:dark:bg-transparent shrink-0"
+                >
+                  <div className="w-4 h-4 rounded-md skeleton-shimmer shrink-0" />
+                  <div className={`${labelWidth} h-2.5 rounded-full skeleton-shimmer`} />
+                </div>
+              ))}
+            </React.Fragment>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="no-print bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 select-none">

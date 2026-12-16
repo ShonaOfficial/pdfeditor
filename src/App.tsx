@@ -251,6 +251,7 @@ export default function App() {
     typeof window !== 'undefined' ? parseRouteFromPath(window.location.pathname) : { view: 'editor' }
   );
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
+  const [bootstrapLoading, setBootstrapLoading] = useState<boolean>(true);
   const [features, setFeatures] = useState<FeatureFlag[]>(DEFAULT_FEATURE_FLAGS);
   const [planSettings, setPlanSettings] = useState<PlanSettings>(DEFAULT_PLAN_SETTINGS);
   const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState<boolean>(false);
@@ -392,7 +393,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void refreshBootstrap();
+    let active = true;
+    const safetyTimer = window.setTimeout(() => {
+      if (active) setBootstrapLoading(false);
+    }, 6000);
+    void refreshBootstrap().finally(() => {
+      window.clearTimeout(safetyTimer);
+      if (active) setBootstrapLoading(false);
+    });
+    return () => {
+      active = false;
+      window.clearTimeout(safetyTimer);
+    };
   }, [refreshBootstrap]);
 
   // Feature gating check (Free vs Premium & Admin feature toggle)
@@ -2776,6 +2788,7 @@ export default function App() {
       <>
         <UserDashboard
           user={currentUser}
+          authLoading={bootstrapLoading}
           features={features}
           planSettings={planSettings}
           darkMode={darkMode}
@@ -2806,6 +2819,7 @@ export default function App() {
       <>
         <AdminPanel
           user={currentUser}
+          authLoading={bootstrapLoading}
           features={features}
           planSettings={planSettings}
           darkMode={darkMode}
@@ -2858,6 +2872,7 @@ export default function App() {
           canRedo={redoStack.length > 0}
           darkMode={darkMode}
           user={currentUser}
+          isLoading={bootstrapLoading}
           hasAdmin={hasAdmin}
           adminPasscodeConfigured={adminPasscodeConfigured}
           onToggleLeftSidebar={() => {
@@ -2904,66 +2919,81 @@ export default function App() {
 
         {/* Mobile / Tablet Document Switcher Strip (< lg) */}
         <div className="lg:hidden px-2.5 py-1.5 bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
-            {documents.map((d) => {
-              const isActive = d.id === activeDocId;
-              return (
+          {bootstrapLoading ? (
+            <>
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <div className="w-40 h-7 rounded-full skeleton-shimmer shrink-0" />
+                <div className="w-7 h-7 rounded-full skeleton-shimmer shrink-0" />
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <div className="w-11 h-7 rounded-lg skeleton-shimmer" />
+                <div className="w-11 h-7 rounded-lg skeleton-shimmer" />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
+                {documents.map((d) => {
+                  const isActive = d.id === activeDocId;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveDocId(d.id);
+                        setCurrentPage(1);
+                        setCompareMode(false);
+                        setHighlightedFontId(null);
+                        setSelectedQrRef(null);
+                      }}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold shrink-0 max-w-[165px] transition-colors ${
+                        isActive
+                          ? 'bg-foxit-500/12 border-foxit-500/40 text-foxit-700 dark:text-foxit-300'
+                          : 'bg-slate-100 dark:bg-slate-800 border-transparent text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <FileText className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{d.name}</span>
+                    </button>
+                  );
+                })}
                 <button
-                  key={d.id}
+                  type="button"
+                  onClick={handleCreateNewDoc}
+                  title="Dokumen Baru"
+                  className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
                   type="button"
                   onClick={() => {
-                    setActiveDocId(d.id);
-                    setCurrentPage(1);
-                    setCompareMode(false);
-                    setHighlightedFontId(null);
-                    setSelectedQrRef(null);
+                    setLeftTab('fonts');
+                    setLeftSidebarOpen(true);
+                    setRightSidebarOpen(false);
                   }}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold shrink-0 max-w-[165px] transition-colors ${
-                    isActive
-                      ? 'bg-foxit-500/12 border-foxit-500/40 text-foxit-700 dark:text-foxit-300'
-                      : 'bg-slate-100 dark:bg-slate-800 border-transparent text-slate-600 dark:text-slate-400'
-                  }`}
+                  className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 whitespace-nowrap"
                 >
-                  <FileText className="w-3 h-3 shrink-0" />
-                  <span className="truncate">{d.name}</span>
+                  <Type className="w-3 h-3 text-foxit-500" />
+                  <span className="tabular-nums">{activeDoc?.detectedFonts.length || 0}</span>
                 </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={handleCreateNewDoc}
-              title="Dokumen Baru"
-              className="p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setLeftTab('fonts');
-                setLeftSidebarOpen(true);
-                setRightSidebarOpen(false);
-              }}
-              className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 whitespace-nowrap"
-            >
-              <Type className="w-3 h-3 text-foxit-500" />
-              <span className="tabular-nums">{activeDoc?.detectedFonts.length || 0}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLeftTab('qrcodes');
-                setLeftSidebarOpen(true);
-                setRightSidebarOpen(false);
-              }}
-              className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1 whitespace-nowrap"
-            >
-              <QrCode className="w-3 h-3" />
-              <span className="tabular-nums">{totalQrCount}</span>
-            </button>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeftTab('qrcodes');
+                    setLeftSidebarOpen(true);
+                    setRightSidebarOpen(false);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1 whitespace-nowrap"
+                >
+                  <QrCode className="w-3 h-3" />
+                  <span className="tabular-nums">{totalQrCount}</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
         <RibbonBar
@@ -2986,6 +3016,7 @@ export default function App() {
           rightSidebarOpen={rightSidebarOpen}
           darkMode={darkMode}
           saveStatusText={saveStatusText}
+          isLoading={bootstrapLoading}
           onSwitchRibbon={setActiveRibbon}
           onSetTool={(tool) => {
             if ((tool === 'redact' || tool === 'crop') && !checkFeatureAccess('redact_crop')) return;
@@ -3352,6 +3383,7 @@ export default function App() {
           currentPage={currentPage}
           totalPages={activeDoc.pages.length}
           zoom={zoom}
+          isLoading={bootstrapLoading}
           onToggleLeftSidebar={() => {
             setLeftSidebarOpen((o) => !o);
             if (window.innerWidth < 1024) setRightSidebarOpen(false);

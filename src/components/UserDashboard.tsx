@@ -37,6 +37,7 @@ type DashboardTab = 'files' | 'plan' | 'vouchers';
 
 interface UserDashboardProps {
   user: AppUser | null;
+  authLoading?: boolean;
   features: FeatureFlag[];
   planSettings: PlanSettings;
   darkMode: boolean;
@@ -54,6 +55,7 @@ interface UserDashboardProps {
 
 export const UserDashboard: React.FC<UserDashboardProps> = ({
   user,
+  authLoading = false,
   features,
   planSettings,
   darkMode,
@@ -247,6 +249,41 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       setVoucherBusy(false);
     }
   };
+
+  if (authLoading) {
+    return (
+      <div
+        aria-busy="true"
+        aria-label="Memuat dashboard akun"
+        className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col"
+      >
+        <header className="h-14 px-4 sm:px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl skeleton-shimmer" />
+            <div className="w-32 h-4 rounded-full skeleton-shimmer" />
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="w-24 h-8 rounded-xl skeleton-shimmer" />
+            <div className="w-28 h-8 rounded-xl skeleton-shimmer" />
+            <div className="w-8 h-8 rounded-xl skeleton-shimmer" />
+          </div>
+        </header>
+        <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="h-24 rounded-2xl skeleton-shimmer" />
+            <div className="h-24 rounded-2xl skeleton-shimmer" />
+            <div className="h-24 rounded-2xl skeleton-shimmer" />
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="w-28 h-9 rounded-xl skeleton-shimmer" />
+            <div className="w-28 h-9 rounded-xl skeleton-shimmer" />
+            <div className="w-28 h-9 rounded-xl skeleton-shimmer" />
+          </div>
+          <div className="h-64 rounded-2xl skeleton-shimmer" />
+        </main>
+      </div>
+    );
+  }
 
   if (!user) {
     return (
