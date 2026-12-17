@@ -256,6 +256,7 @@ const DEFAULT_FEATURES: Array<[string, string, string, string, 'free' | 'premium
   ['redact_crop', 'Sensor (Redact) & Crop Area', 'Menyensor informasi sensitif atau memotong area halaman', 'Alat Pro', 'premium', 12],
   ['compare_mode', 'Bandingkan Asli vs Hasil Edit', 'Slider perbandingan sebelum dan sesudah penyuntingan PDF', 'Alat Pro', 'premium', 13],
   ['compress_pdf', 'Kompres PDF (Small / Normal / High)', 'Memperkecil ukuran file PDF dengan 3 level kompresi & pengaturan kualitas kustom', 'Ekspor', 'free', 14],
+  ['camera_scanner', 'Scanner Kamera Multi-Halaman', 'Memindai banyak halaman dokumen dari kamera HP/laptop menjadi satu file PDF', 'Editor', 'free', 15],
 ];
 
 const DEFAULT_VOUCHERS: Array<[string, string, string, 'discount_percent' | 'discount_fixed' | 'free_premium', number, number, number]> = [

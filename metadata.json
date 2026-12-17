@@ -1,6 +1,6 @@
 {
   "name": "PDF Studio Pro",
   "description": "Editor PDF visual berbasis web yang responsif dengan deteksi font otomatis dan pelestarian tata letak serta latar belakang dokumen asli secara presisi.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

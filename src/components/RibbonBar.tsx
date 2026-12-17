@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Camera,
   Circle,
   Columns2,
   Copy,
@@ -77,6 +78,7 @@ interface RibbonBarProps {
   onSelectStamp: (stamp: StampLabel) => void;
   onSelectShape: (shape: ShapeKind) => void;
   onImportPdf: () => void;
+  onOpenScannerModal: () => void;
   onOpenExportModal: () => void;
   onOpenCompressModal: () => void;
   onToggleCompareMode: () => void;
@@ -242,6 +244,12 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               label="Import PDF"
               onClick={props.onImportPdf}
               accent
+            />
+            <RibbonBtn
+              icon={<Camera className="w-4 h-4" />}
+              label="Scan Kamera"
+              onClick={props.onOpenScannerModal}
+              emerald
             />
             <RibbonBtn
               icon={<Download className="w-4 h-4" />}
@@ -470,6 +478,7 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
             <RibbonBtn icon={<Layers className="w-4 h-4" />} label="Gabung PDF" onClick={props.onOpenMergeModal} accent />
             <RibbonBtn icon={<Scissors className="w-4 h-4" />} label="Pisah PDF" onClick={props.onOpenSplitModal} />
             <RibbonBtn icon={<Minimize2 className="w-4 h-4" />} label="Kompres PDF" onClick={props.onOpenCompressModal} />
+            <RibbonBtn icon={<Camera className="w-4 h-4" />} label="Scan Kamera" onClick={props.onOpenScannerModal} emerald />
             <RibbonBtn
               icon={<Crop className="w-4 h-4" />}
               label="Crop Area"

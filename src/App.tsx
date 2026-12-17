@@ -83,6 +83,7 @@ import {
   type MergeQueueItem,
 } from './components/WorkspaceModals';
 import { CompressPdfModal } from './components/CompressPdfModal';
+import { CameraScannerModal } from './components/CameraScannerModal';
 import { AuthModal } from './components/AuthModal';
 import { PremiumVoucherModal } from './components/PremiumVoucherModal';
 import { CloudSaveModal } from './components/CloudSaveModal';
@@ -234,6 +235,7 @@ export default function App() {
   const [textExtractorOpen, setTextExtractorOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
   const [compressModalOpen, setCompressModalOpen] = useState<boolean>(false);
+  const [scannerModalOpen, setScannerModalOpen] = useState<boolean>(false);
   const [mergeModalOpen, setMergeModalOpen] = useState<boolean>(false);
   const [splitModalOpen, setSplitModalOpen] = useState<boolean>(false);
   const [securityModalOpen, setSecurityModalOpen] = useState<boolean>(false);
@@ -3050,6 +3052,10 @@ export default function App() {
             addToast('Klik pada halaman untuk menambahkan bentuk', 'info');
           }}
           onImportPdf={() => pdfFileInputRef.current?.click()}
+          onOpenScannerModal={() => {
+            if (!checkFeatureAccess('camera_scanner')) return;
+            setScannerModalOpen(true);
+          }}
           onOpenExportModal={() => setExportModalOpen(true)}
           onOpenCompressModal={() => {
             if (!checkFeatureAccess('compress_pdf')) return;
@@ -3536,6 +3542,13 @@ export default function App() {
         doc={activeDoc || null}
         onClose={() => setCompressModalOpen(false)}
         onOpenCompressedInEditor={(file) => void handleImportPdfFile(file)}
+        onToast={addToast}
+      />
+
+      <CameraScannerModal
+        open={scannerModalOpen}
+        onClose={() => setScannerModalOpen(false)}
+        onOpenScannedPdfInEditor={(file) => void handleImportPdfFile(file)}
         onToast={addToast}
       />
 
