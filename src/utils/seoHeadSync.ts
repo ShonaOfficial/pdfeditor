@@ -164,17 +164,29 @@ export function syncHeadWithBrandingAndSeo(
 
   // Google AdSense Auto Ads script (strictly validated ca-pub-... ID; suppressed for Premium FreeAds users)
   const existingClientAdScripts = document.head.querySelectorAll('script[id^="purrpdf-adsense-"]');
+  const existingGptScript = document.getElementById('purrpdf-gpt-js');
   if (suppressAds) {
     existingClientAdScripts.forEach((el) => el.remove());
-  } else if (
-    (seoAds.adsenseAutoAds || Boolean(seoAds.adsenseBannerSlotId)) &&
-    /^ca-pub-\d{10,20}$/.test(seoAds.adsensePublisherId)
-  ) {
-    ensureExternalScript(
-      `purrpdf-adsense-${seoAds.adsensePublisherId}`,
-      `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(seoAds.adsensePublisherId)}`,
-      'anonymous',
-    );
+    if (existingGptScript) existingGptScript.remove();
+  } else {
+    if (
+      (seoAds.adsenseAutoAds || Boolean(seoAds.adsenseBannerSlotId)) &&
+      /^ca-pub-\d{10,20}$/.test(seoAds.adsensePublisherId)
+    ) {
+      ensureExternalScript(
+        `purrpdf-adsense-${seoAds.adsensePublisherId}`,
+        `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(seoAds.adsensePublisherId)}`,
+        'anonymous',
+      );
+    }
+
+    if (seoAds.gamEnabled && (seoAds.gamBannerAdUnitPath || seoAds.gamModalAdUnitPath)) {
+      ensureExternalScript(
+        'purrpdf-gpt-js',
+        'https://securepubads.g.doubleclick.net/tag/js/gpt.js',
+        'anonymous',
+      );
+    }
   }
 
   // Google Analytics 4 (strictly validated G-... / AW-... ID)

@@ -607,13 +607,13 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                 {
                   id: 'split_slots',
                   title: 'Pisah Slot (Rekomendasi)',
-                  desc: 'Banner = AdSense (otomatis Shopee bila belum diterima/kosong). Modal Unduh = Shopee Affiliate.',
+                  desc: 'Banner = AdSense / Google Ad Manager (otomatis Shopee bila belum aktif/kosong). Modal Unduh = Shopee Affiliate.',
                   badge: 'Paling Aman',
                 },
                 {
                   id: 'alternate_per_visit',
                   title: 'Bergantian per Kunjungan',
-                  desc: 'Kunjungan ganjil = AdSense, kunjungan genap = Shopee di Banner (tanpa auto-refresh timer).',
+                  desc: 'Setiap reload bergantian antar AdSense, Google Ad Manager, Shopee & Iklan Kustom (tanpa auto-refresh timer).',
                   badge: 'Aman AdSense',
                 },
                 {

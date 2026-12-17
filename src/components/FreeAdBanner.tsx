@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, ExternalLink, Megaphone, ShoppingBag } from 'lucide-react';
 import type { SiteSeoAdsSettings } from '../types/account';
 import { getPageReloadVisitIndex } from '../utils/adReloadVisit';
+import { GoogleAdManagerSlot, isValidGamAdUnitPath } from './GoogleAdManagerSlot';
 import { SandboxedAdFrame } from './SandboxedAdFrame';
 
 interface FreeAdBannerProps {
@@ -38,6 +39,7 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   const insRef = useRef<HTMLModElement | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const [adsenseUnfilled, setAdsenseUnfilled] = useState(false);
+  const [gamUnfilled, setGamUnfilled] = useState(false);
   const [affiliateIndex, setAffiliateIndex] = useState(0);
   const [transitionPhase, setTransitionPhase] = useState<'in' | 'out'>('in');
   const [cycleKey, setCycleKey] = useState(0);
@@ -166,12 +168,14 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   const hasCustomAd = customPreferredType !== null;
   const hasShopee = Boolean(currentAffiliate);
   const canUseAdsense = hasAdsenseUnit && !adsenseUnfilled;
+  const gamBannerPath = (seoAds.gamBannerAdUnitPath || '').trim();
+  const canUseGam = Boolean(seoAds.gamEnabled && isValidGamAdUnitPath(gamBannerPath) && !gamUnfilled);
 
-  // AdSense-safe strategy & reload-only alternation (never auto-refreshes AdSense or custom embeds on timers):
+  // AdSense-safe strategy & reload-only alternation (never auto-refreshes AdSense, GAM, or custom embeds on timers):
   // - When rotateCustomBannerOnReload is ON and Custom Banner (Image/HTML) is configured,
   //   build a deterministic reload pool and rotate ONLY when the page is reloaded/refreshed.
   // - When rotateCustomBannerOnReload is OFF, respect explicit customBannerMode ('image'/'html') or strategy priority.
-  type BannerSource = 'adsense' | 'shopee' | 'custom' | 'fallback';
+  type BannerSource = 'adsense' | 'gam' | 'shopee' | 'custom' | 'fallback';
   let resolvedSource: BannerSource = 'fallback';
 
   if (forcePreviewSource === 'shopee' && hasShopee) {
@@ -179,22 +183,26 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   } else if (forcePreviewSource === 'custom' && hasCustomAd) {
     resolvedSource = 'custom';
   } else if (rotateCustom && hasCustomAd) {
-    const reloadPool: Array<'adsense' | 'shopee' | 'custom'> = [];
+    const reloadPool: Array<'adsense' | 'gam' | 'shopee' | 'custom'> = [];
     if (strategy === 'alternate_per_visit') {
       if (canUseAdsense) reloadPool.push('adsense');
+      if (canUseGam) reloadPool.push('gam');
       if (hasShopee) reloadPool.push('shopee');
       reloadPool.push('custom');
     } else if (strategy === 'split_slots') {
       if (canUseAdsense) reloadPool.push('adsense');
-      else if (hasShopee) reloadPool.push('shopee');
+      if (canUseGam) reloadPool.push('gam');
+      if (!canUseAdsense && !canUseGam && hasShopee) reloadPool.push('shopee');
       reloadPool.push('custom');
     } else if (strategy === 'shopee_first') {
       if (hasShopee) reloadPool.push('shopee');
+      else if (canUseGam) reloadPool.push('gam');
       reloadPool.push('custom');
     } else {
-      // adsense_first: always attempt AdSense first; if not configured/unfilled, alternate Shopee & Custom on reload
-      if (canUseAdsense) {
-        reloadPool.push('adsense');
+      // adsense_first: prioritize AdSense/GAM if active; otherwise alternate Shopee & Custom on reload
+      if (canUseAdsense || canUseGam) {
+        if (canUseAdsense) reloadPool.push('adsense');
+        if (canUseGam) reloadPool.push('gam');
       } else {
         if (hasShopee) reloadPool.push('shopee');
         reloadPool.push('custom');
@@ -206,27 +214,54 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   } else if (mode === 'image' && (safeBannerImage || hasCustomTextPromo)) {
     resolvedSource = 'custom';
   } else {
-    const bannerPrefersShopee =
-      strategy === 'shopee_first' || (strategy === 'alternate_per_visit' && visitIndex % 2 === 1);
-    if (hasShopee && bannerPrefersShopee) {
-      resolvedSource = 'shopee';
-    } else if (canUseAdsense) {
-      resolvedSource = 'adsense';
-    } else if (hasShopee) {
-      resolvedSource = 'shopee';
-    } else if (hasCustomAd) {
-      resolvedSource = 'custom';
+    if (strategy === 'alternate_per_visit') {
+      const visitPool: Array<'adsense' | 'gam' | 'shopee'> = [];
+      if (canUseAdsense) visitPool.push('adsense');
+      if (canUseGam) visitPool.push('gam');
+      if (hasShopee) visitPool.push('shopee');
+      if (visitPool.length > 0) {
+        resolvedSource = visitPool[visitIndex % visitPool.length];
+      } else if (hasCustomAd) {
+        resolvedSource = 'custom';
+      }
+    } else if (strategy === 'shopee_first') {
+      if (hasShopee) resolvedSource = 'shopee';
+      else if (canUseAdsense) resolvedSource = 'adsense';
+      else if (canUseGam) resolvedSource = 'gam';
+      else if (hasCustomAd) resolvedSource = 'custom';
     } else {
-      resolvedSource = 'fallback';
+      // split_slots or adsense_first
+      const googlePool: Array<'adsense' | 'gam'> = [];
+      if (canUseAdsense) googlePool.push('adsense');
+      if (canUseGam) googlePool.push('gam');
+      if (googlePool.length > 0) {
+        resolvedSource = googlePool[visitIndex % googlePool.length];
+      } else if (hasShopee) {
+        resolvedSource = 'shopee';
+      } else if (hasCustomAd) {
+        resolvedSource = 'custom';
+      }
     }
   }
 
   const tryAdsense = resolvedSource === 'adsense';
+  const tryGam = resolvedSource === 'gam';
 
   useEffect(() => {
     setAdsenseUnfilled(false);
+    setGamUnfilled(false);
     pushedRef.current = false;
-  }, [seoAds.adsensePublisherId, seoAds.adsenseBannerSlotId, mode, strategy, rotateCustom, visitIndex]);
+  }, [
+    seoAds.adsensePublisherId,
+    seoAds.adsenseBannerSlotId,
+    seoAds.gamEnabled,
+    seoAds.gamBannerAdUnitPath,
+    seoAds.gamBannerSizePreset,
+    mode,
+    strategy,
+    rotateCustom,
+    visitIndex,
+  ]);
 
   useEffect(() => {
     if (isPremiumAdFree || !seoAds.showFreeBannerAd || !tryAdsense || pushedRef.current) {
@@ -403,6 +438,18 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
                 data-ad-slot={seoAds.adsenseBannerSlotId}
                 data-ad-format="horizontal"
                 data-full-width-responsive="true"
+              />
+            </div>
+          </div>
+        ) : tryGam ? (
+          <div className="w-full pt-2">
+            <div className="w-full min-h-[54px] flex items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 px-1 py-0.5">
+              <GoogleAdManagerSlot
+                adUnitPath={gamBannerPath}
+                placement="banner"
+                sizePreset={seoAds.gamBannerSizePreset || 'responsive'}
+                onUnfilled={() => setGamUnfilled(true)}
+                className="w-full"
               />
             </div>
           </div>

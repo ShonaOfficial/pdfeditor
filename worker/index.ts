@@ -892,6 +892,12 @@ interface SiteSeoAdsSettings {
   adsenseAutoAds: boolean;
   adsTxtCustomLines: string;
 
+  gamEnabled: boolean;
+  gamNetworkCode: string;
+  gamBannerAdUnitPath: string;
+  gamModalAdUnitPath: string;
+  gamBannerSizePreset: 'responsive' | '728x90' | '320x50' | '300x250';
+
   premiumAdFreeEnabled: boolean;
   showFreeBannerAd: boolean;
   adsenseBannerSlotId: string;
@@ -969,6 +975,12 @@ const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   adsensePublisherId: '',
   adsenseAutoAds: false,
   adsTxtCustomLines: '',
+
+  gamEnabled: false,
+  gamNetworkCode: '',
+  gamBannerAdUnitPath: '',
+  gamModalAdUnitPath: '',
+  gamBannerSizePreset: 'responsive',
 
   premiumAdFreeEnabled: true,
   showFreeBannerAd: true,
@@ -1131,6 +1143,59 @@ function normalizeSeoAdsPayload(
   }
   const adsenseAutoAds = Boolean(raw.adsenseAutoAds) && Boolean(adsensePublisherId);
   const adsTxtCustomLines = cleanMultiLineText(raw.adsTxtCustomLines, 4000);
+
+  const rawGamNet = cleanPlainLine(raw.gamNetworkCode, 24);
+  let gamNetworkCode = '';
+  if (rawGamNet) {
+    if (/^\d{4,20}$/.test(rawGamNet)) {
+      gamNetworkCode = rawGamNet;
+    } else if (strict) {
+      return {
+        value: DEFAULT_SITE_SEO_ADS,
+        error: 'Network Code Google Ad Manager harus berupa angka (contoh: 12345678).',
+      };
+    }
+  }
+
+  const normalizeGamPath = (val: unknown, label: string): { path: string; err?: string } => {
+    let clean = cleanPlainLine(val, 160);
+    if (!clean) return { path: '' };
+    if (!clean.startsWith('/') && gamNetworkCode && !clean.includes('/')) {
+      clean = `/${gamNetworkCode}/${clean}`;
+    }
+    if (!/^\/[a-zA-Z0-9_.\-/]{2,150}$/.test(clean) || clean.includes('..') || clean.includes('//')) {
+      if (strict) {
+        return {
+          path: '',
+          err: `Format ${label} tidak valid. Contoh: /12345678/banner_bawah`,
+        };
+      }
+      return { path: '' };
+    }
+    return { path: clean };
+  };
+
+  const gamBannerPathCheck = normalizeGamPath(raw.gamBannerAdUnitPath, 'Ad Unit Path Banner Google Ad Manager');
+  if (gamBannerPathCheck.err) return { value: DEFAULT_SITE_SEO_ADS, error: gamBannerPathCheck.err };
+  const gamModalPathCheck = normalizeGamPath(raw.gamModalAdUnitPath, 'Ad Unit Path Modal Google Ad Manager');
+  if (gamModalPathCheck.err) return { value: DEFAULT_SITE_SEO_ADS, error: gamModalPathCheck.err };
+
+  const gamBannerAdUnitPath = gamBannerPathCheck.path;
+  const gamModalAdUnitPath = gamModalPathCheck.path;
+
+  if (!gamNetworkCode && gamBannerAdUnitPath) {
+    const inferredNet = gamBannerAdUnitPath.split('/')[1] || '';
+    if (/^\d{4,20}$/.test(inferredNet)) gamNetworkCode = inferredNet;
+  }
+
+  const rawGamPreset = typeof raw.gamBannerSizePreset === 'string' ? raw.gamBannerSizePreset.trim() : '';
+  const gamBannerSizePreset: SiteSeoAdsSettings['gamBannerSizePreset'] =
+    rawGamPreset === '728x90' || rawGamPreset === '320x50' || rawGamPreset === '300x250'
+      ? rawGamPreset
+      : 'responsive';
+
+  const gamEnabled =
+    Boolean(raw.gamEnabled) && Boolean(gamBannerAdUnitPath || gamModalAdUnitPath);
 
   const premiumAdFreeEnabled =
     typeof raw.premiumAdFreeEnabled === 'boolean'
@@ -1395,6 +1460,12 @@ function normalizeSeoAdsPayload(
       adsenseAutoAds,
       adsTxtCustomLines,
 
+      gamEnabled,
+      gamNetworkCode,
+      gamBannerAdUnitPath,
+      gamModalAdUnitPath,
+      gamBannerSizePreset,
+
       premiumAdFreeEnabled,
       showFreeBannerAd,
       adsenseBannerSlotId,
@@ -1647,6 +1718,13 @@ function injectSeoAndAdsIntoHtml(
         `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(seoAds.adsensePublisherId)}" crossorigin="anonymous"></script>`,
       );
     }
+  }
+
+  // Google Ad Manager / GPT (skip when Premium FreeAds applies)
+  if (seoAds.gamEnabled && (seoAds.gamBannerAdUnitPath || seoAds.gamModalAdUnitPath) && !suppressAds) {
+    headTags.push(
+      '<script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js" crossorigin="anonymous"></script>',
+    );
   }
 
   // Google Analytics 4 (validated G-... / AW-... only)

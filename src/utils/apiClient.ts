@@ -51,6 +51,12 @@ export const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   adsenseAutoAds: false,
   adsTxtCustomLines: '',
 
+  gamEnabled: false,
+  gamNetworkCode: '',
+  gamBannerAdUnitPath: '',
+  gamModalAdUnitPath: '',
+  gamBannerSizePreset: 'responsive',
+
   premiumAdFreeEnabled: true,
   showFreeBannerAd: true,
   adsenseBannerSlotId: '',

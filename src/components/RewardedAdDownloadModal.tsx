@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { SiteSeoAdsSettings } from '../types/account';
 import { getPageReloadVisitIndex } from '../utils/adReloadVisit';
+import { GoogleAdManagerSlot, isValidGamAdUnitPath } from './GoogleAdManagerSlot';
 import { SandboxedAdFrame } from './SandboxedAdFrame';
 
 interface RewardedAdDownloadModalProps {
@@ -53,6 +54,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
   const [tabPaused, setTabPaused] = useState<boolean>(false);
   const [videoFailed, setVideoFailed] = useState<boolean>(false);
   const [adsenseUnfilled, setAdsenseUnfilled] = useState<boolean>(false);
+  const [gamUnfilled, setGamUnfilled] = useState<boolean>(false);
   const [affiliateIdx, setAffiliateIdx] = useState<number>(0);
   const [slidePhase, setSlidePhase] = useState<'in' | 'out'>('in');
   const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
@@ -103,27 +105,52 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
   const rotateCustom = seoAds.rotateCustomBannerOnReload !== false;
   const visitIndex = useMemo(() => getPageReloadVisitIndex(), []);
 
+  const gamModalPath = (seoAds.gamModalAdUnitPath || '').trim();
+  const canUseGamModal = Boolean(seoAds.gamEnabled && isValidGamAdUnitPath(gamModalPath) && !gamUnfilled);
+
   const hasCustomModalAd = Boolean(
     (safeVideoUrl && !videoFailed) || customVideoHtml || safePosterImage || fallbackBannerHtml,
   );
+
+  // Build policy-safe modal pool for reload alternation
+  const modalPool: Array<'shopee' | 'gam' | 'custom'> = [];
+  if (currentAffiliate) modalPool.push('shopee');
+  if (canUseGamModal) modalPool.push('gam');
+  if (hasCustomModalAd && rotateCustom) modalPool.push('custom');
+
+  const chosenModalKind =
+    modalPool.length > 1 && (rotateCustom || canUseGamModal)
+      ? modalPool[visitIndex % modalPool.length]
+      : null;
+
   const preferCustomThisVisit =
-    rotateCustom && hasCustomModalAd && Boolean(currentAffiliate) && visitIndex % 2 === 1;
+    chosenModalKind === 'custom' ||
+    (rotateCustom && hasCustomModalAd && Boolean(currentAffiliate) && !canUseGamModal && visitIndex % 2 === 1);
+  const tryGamInModal =
+    canUseGamModal &&
+    (chosenModalKind === 'gam' ||
+      (!currentAffiliate && !hasCustomModalAd));
 
   const showVideoPlayer =
-    Boolean(safeVideoUrl && !videoFailed) && (!rotateCustom || !currentAffiliate || preferCustomThisVisit);
+    Boolean(safeVideoUrl && !videoFailed) &&
+    !tryGamInModal &&
+    (!rotateCustom || !currentAffiliate || preferCustomThisVisit);
   const showAffiliateShowcase =
     !showVideoPlayer &&
+    !tryGamInModal &&
     !preferCustomThisVisit &&
     Boolean(currentAffiliate) &&
     (modalPrefersShopee || !customVideoHtml);
-  const showCustomVideoHtml = !showVideoPlayer && !showAffiliateShowcase && Boolean(customVideoHtml);
+  const showCustomVideoHtml =
+    !showVideoPlayer && !tryGamInModal && !showAffiliateShowcase && Boolean(customVideoHtml);
   const showPosterBanner =
-    !showVideoPlayer && !showAffiliateShowcase && !showCustomVideoHtml && Boolean(safePosterImage);
+    !showVideoPlayer && !tryGamInModal && !showAffiliateShowcase && !showCustomVideoHtml && Boolean(safePosterImage);
   // Google AdSense policy compliance: never inject AdSense display units inside gated popup modals
   // when using split_slots, alternate_per_visit, or shopee_first.
   const tryAdsenseInModal =
     strategy === 'adsense_first' &&
     !showVideoPlayer &&
+    !tryGamInModal &&
     !showAffiliateShowcase &&
     !showCustomVideoHtml &&
     !showPosterBanner &&
@@ -131,6 +158,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     !adsenseUnfilled;
   const showFallbackBannerHtml =
     !showVideoPlayer &&
+    !tryGamInModal &&
     !showAffiliateShowcase &&
     !showCustomVideoHtml &&
     !showPosterBanner &&
@@ -170,6 +198,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     setStarted(true);
     setVideoFailed(false);
     setAdsenseUnfilled(false);
+    setGamUnfilled(false);
     setTabPaused(false);
     setSlidePhase('in');
     setSlideDir('next');
@@ -527,6 +556,16 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   )}
+                </div>
+              </div>
+            ) : tryGamInModal ? (
+              <div className="w-full h-full flex flex-col items-center justify-center p-5 pt-12 text-center bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900">
+                <div className="w-full max-w-md min-h-[220px] flex items-center justify-center rounded-xl bg-white/5 border border-white/10 p-2">
+                  <GoogleAdManagerSlot
+                    adUnitPath={gamModalPath}
+                    placement="modal"
+                    onUnfilled={() => setGamUnfilled(true)}
+                  />
                 </div>
               </div>
             ) : tryAdsenseInModal ? (

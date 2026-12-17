@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type {
   CustomAdMode,
+  GamBannerSizePreset,
   RobotsDirective,
   SiteBranding,
   SiteSeoAdsSettings,
@@ -62,6 +63,25 @@ function extractAdsenseId(input: string): string {
     return lower.startsWith('ca-') ? lower : `ca-${lower}`;
   }
   return trimmed;
+}
+
+/** Extracts GAM Network Code & Ad Unit Path when pasting a GPT `<script>` snippet or defineSlot call. */
+function extractGamTagInfo(input: string): {
+  networkCode?: string;
+  adUnitPath?: string;
+} {
+  const slotMatch = input.match(/defineSlot\s*\(\s*['"](\/[a-zA-Z0-9_.\-/]+)['"]/i);
+  const pathMatch = slotMatch?.[1] || input.match(/(\/\d{4,20}\/[a-zA-Z0-9_.\-/]+)/)?.[1];
+  if (!pathMatch) {
+    const digitsOnly = input.trim().match(/^\d{4,20}$/)?.[0];
+    return digitsOnly ? { networkCode: digitsOnly } : {};
+  }
+  const parts = pathMatch.split('/').filter(Boolean);
+  const netCode = parts[0] && /^\d{4,20}$/.test(parts[0]) ? parts[0] : undefined;
+  return {
+    networkCode: netCode,
+    adUnitPath: pathMatch,
+  };
 }
 
 function generateIndexNowKey(): string {
@@ -286,9 +306,17 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
             </p>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">Google AdSense</p>
-            <p className={`text-xs font-extrabold mt-1 ${stats.adsenseActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
-              {stats.adsenseActive ? (form.adsenseAutoAds ? 'Aktif + Auto Ads' : 'Terverifikasi') : 'Belum Diatur'}
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">AdSense &amp; Ad Manager</p>
+            <p className={`text-xs font-extrabold mt-1 ${stats.adsenseActive || form.gamEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+              {stats.adsenseActive && form.gamEnabled
+                ? 'AdSense + GAM Aktif'
+                : form.gamEnabled
+                  ? 'Google Ad Manager ON'
+                  : stats.adsenseActive
+                    ? form.adsenseAutoAds
+                      ? 'AdSense + Auto Ads'
+                      : 'AdSense Terverifikasi'
+                    : 'Belum Diatur'}
             </p>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
@@ -350,7 +378,7 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
               { id: 'all', label: 'Semua Bagian' },
               { id: 'seo', label: 'SEO & Indexing' },
               { id: 'search', label: 'Google, DuckDuckGo & Brave' },
-              { id: 'adsense', label: 'Google AdSense' },
+              { id: 'adsense', label: 'AdSense & Ad Manager' },
               { id: 'monetization', label: 'FreeAds & Video Iklan' },
               { id: 'meta', label: 'Facebook / Meta & X' },
               { id: 'analytics', label: 'Analytics & Pixel' },
@@ -894,6 +922,174 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
                 <span>
                   Tersedia otomatis di <code className="font-mono">{origin}/ads.txt</code> segera setelah disimpan.
                 </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Google Ad Manager (GPT) Sub-panel */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                    Google Ad Manager (GAM / Google Publisher Tag)
+                  </h4>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      form.gamEnabled
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {form.gamEnabled ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pasang tag unit iklan Google Ad Manager resmi (<code className="font-mono">gpt.js</code>) untuk Banner Bawah &amp; Modal Unduh. Otomatis bersembunyi untuk pengguna Premium FreeAds dan otomatis jatuh ke Shopee / Iklan Kustom jika slot kosong.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href="https://admanager.google.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Buka Ad Manager</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setForm((p) => ({ ...p, gamEnabled: !p.gamEnabled }))}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    form.gamEnabled
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {form.gamEnabled ? 'Aktif — Klik Matikan' : 'Nonaktif — Klik Aktifkan'}
+                </button>
+              </div>
+            </div>
+
+            {/* 1-Click GPT Snippet Auto-Extractor */}
+            <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-500/10 border border-blue-200/80 dark:border-blue-500/25 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-blue-900 dark:text-blue-200 inline-flex items-center gap-1.5">
+                  <Wand2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>Tempel Tag GPT Google Ad Manager (Deteksi Otomatis Network Code &amp; Path)</span>
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Tempel kode GPT dari Google Ad Manager, misal: googletag.defineSlot('/12345678/purrpdf_banner', [[728, 90], [320, 50]], 'div-gpt-ad-...')..."
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const info = extractGamTagInfo(val);
+                  if (info.adUnitPath) {
+                    setForm((p) => ({
+                      ...p,
+                      gamEnabled: true,
+                      gamNetworkCode: info.networkCode || p.gamNetworkCode,
+                      gamBannerAdUnitPath: info.adUnitPath || p.gamBannerAdUnitPath,
+                    }));
+                    onToast(`Tag Google Ad Manager terdeteksi: ${info.adUnitPath}`, 'success');
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-xl text-[11px] font-mono bg-white dark:bg-slate-950 border border-blue-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Network Code Google Ad Manager (Angka)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={form.gamNetworkCode}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      gamNetworkCode: e.target.value.replace(/\D/g, '').slice(0, 20),
+                    }))
+                  }
+                  placeholder="Contoh: 23145678901"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Ditemukan di Google Ad Manager → Admin → Global settings → Network code.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Ukuran Banner Google Ad Manager
+                </label>
+                <select
+                  value={form.gamBannerSizePreset || 'responsive'}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      gamBannerSizePreset: e.target.value as GamBannerSizePreset,
+                    }))
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                >
+                  <option value="responsive">Responsif Otomatis (Desktop 728×90 • HP 320×50)</option>
+                  <option value="728x90">Leaderboard Tetap (728×90)</option>
+                  <option value="320x50">Mobile Banner Tetap (320×50 / 320×100)</option>
+                  <option value="300x250">Medium Rectangle (300×250)</option>
+                </select>
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Mode Responsif otomatis menyesuaikan ukuran layar HP &amp; Desktop via <code className="font-mono">sizeMapping()</code>.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Ad Unit Path Banner Bawah *
+                </label>
+                <input
+                  type="text"
+                  value={form.gamBannerAdUnitPath}
+                  onChange={(e) => {
+                    const parsed = extractGamTagInfo(e.target.value);
+                    setForm((p) => ({
+                      ...p,
+                      gamBannerAdUnitPath: parsed.adUnitPath || e.target.value.trim(),
+                      gamNetworkCode: parsed.networkCode || p.gamNetworkCode,
+                    }));
+                  }}
+                  placeholder="/23145678901/purrpdf_banner_bawah"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Format wajib diawali garis miring, contoh: <code className="font-mono">/12345678/banner_bawah</code>
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Ad Unit Path Modal Unduh (Opsional — 300×250 / 336×280)
+                </label>
+                <input
+                  type="text"
+                  value={form.gamModalAdUnitPath}
+                  onChange={(e) => {
+                    const parsed = extractGamTagInfo(e.target.value);
+                    setForm((p) => ({
+                      ...p,
+                      gamModalAdUnitPath: parsed.adUnitPath || e.target.value.trim(),
+                    }));
+                  }}
+                  placeholder="/23145678901/purrpdf_modal_300x250"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Kosongkan jika modal unduh hanya ingin memakai Shopee Affiliate / Video / Poster kustom.
+                </p>
               </div>
             </div>
           </div>

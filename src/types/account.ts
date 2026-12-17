@@ -186,6 +186,7 @@ export type TwitterCardType = 'summary_large_image' | 'summary';
 export type CustomAdMode = 'auto' | 'image' | 'html';
 export type AffiliateAdPlacement = 'both' | 'banner' | 'video_modal';
 export type AdNetworkStrategy = 'split_slots' | 'alternate_per_visit' | 'shopee_first' | 'adsense_first';
+export type GamBannerSizePreset = 'responsive' | '728x90' | '320x50' | '300x250';
 
 export interface AffiliateAdItem {
   id: string;
@@ -226,6 +227,13 @@ export interface SiteSeoAdsSettings {
   adsensePublisherId: string;
   adsenseAutoAds: boolean;
   adsTxtCustomLines: string;
+
+  // Google Ad Manager (GPT)
+  gamEnabled: boolean;
+  gamNetworkCode: string;
+  gamBannerAdUnitPath: string;
+  gamModalAdUnitPath: string;
+  gamBannerSizePreset: GamBannerSizePreset;
 
   // FreeAds Premium & Rewarded Video Ad Download Gate
   premiumAdFreeEnabled: boolean;
