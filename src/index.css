@@ -150,8 +150,135 @@
   }
 }
 
+@keyframes ad-swap-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.965);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ad-swap-out {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.965);
+  }
+}
+
+@keyframes ad-modal-in-next {
+  0% {
+    opacity: 0;
+    transform: translateX(24px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes ad-modal-out-next {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-24px) scale(0.96);
+  }
+}
+
+@keyframes ad-modal-in-prev {
+  0% {
+    opacity: 0;
+    transform: translateX(-24px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes ad-modal-out-prev {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(24px) scale(0.96);
+  }
+}
+
+@keyframes ad-thumb-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.82) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes ad-rotate-progress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
 .ad-card-enter {
   animation: ad-card-enter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ad-swap-in {
+  animation: ad-swap-in 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ad-swap-out {
+  animation: ad-swap-out 0.3s cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.ad-modal-in-next {
+  animation: ad-modal-in-next 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ad-modal-out-next {
+  animation: ad-modal-out-next 0.28s cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.ad-modal-in-prev {
+  animation: ad-modal-in-prev 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ad-modal-out-prev {
+  animation: ad-modal-out-prev 0.28s cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.ad-thumb-pop {
+  animation: ad-thumb-pop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) 0.06s both;
+}
+
+.ad-rotate-progress {
+  transform-origin: left center;
+  animation-name: ad-rotate-progress;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
 }
 
 .ad-cta-shine {
@@ -183,6 +310,14 @@
 @media (prefers-reduced-motion: reduce) {
   .skeleton-shimmer,
   .ad-card-enter,
+  .ad-swap-in,
+  .ad-swap-out,
+  .ad-modal-in-next,
+  .ad-modal-out-next,
+  .ad-modal-in-prev,
+  .ad-modal-out-prev,
+  .ad-thumb-pop,
+  .ad-rotate-progress,
   .ad-cta-shine,
   .ad-cta-shine::after,
   .ad-img-float,

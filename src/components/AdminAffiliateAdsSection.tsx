@@ -154,6 +154,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
   const [saving, setSaving] = useState<boolean>(false);
   const [uploadingImage, setUploadingImage] = useState<boolean>(false);
   const [modalPreviewOpen, setModalPreviewOpen] = useState<boolean>(false);
+  const [previewReplayKey, setPreviewReplayKey] = useState<number>(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const items = useMemo(() => seoAds.affiliateItems || [], [seoAds.affiliateItems]);
@@ -1184,17 +1185,33 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
 
       {/* Live Rotating Banner Preview */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold text-slate-800 dark:text-slate-100">
             Pratinjau Banner Bawah (Tampilan Pengguna Free)
           </span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            {activeCount > 1 ? `Rotasi tiap ${seoAds.affiliateRotateSeconds || 12} detik` : 'Tampilan aktif'}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {activeCount > 1 ? `Rotasi tiap ${seoAds.affiliateRotateSeconds || 12} detik` : 'Tampilan aktif'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPreviewReplayKey((k) => k + 1)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 dark:bg-orange-500/15 text-[#ee4d2d] dark:text-orange-300 text-[10px] font-bold transition-colors"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Uji Animasi</span>
+            </button>
+          </div>
         </div>
         <div className="p-3 bg-slate-50 dark:bg-slate-950">
           <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800">
-            <FreeAdBanner seoAds={previewSeoAds} isPremiumAdFree={false} compact onOpenUpgrade={() => {}} />
+            <FreeAdBanner
+              seoAds={previewSeoAds}
+              isPremiumAdFree={false}
+              compact
+              replayTrigger={previewReplayKey}
+              onOpenUpgrade={() => {}}
+            />
           </div>
         </div>
       </div>

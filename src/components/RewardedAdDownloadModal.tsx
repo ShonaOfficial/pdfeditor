@@ -53,6 +53,11 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
   const [videoFailed, setVideoFailed] = useState<boolean>(false);
   const [adsenseUnfilled, setAdsenseUnfilled] = useState<boolean>(false);
   const [affiliateIdx, setAffiliateIdx] = useState<number>(0);
+  const [slidePhase, setSlidePhase] = useState<'in' | 'out'>('in');
+  const [slideDir, setSlideDir] = useState<'next' | 'prev'>('next');
+  const [slideKey, setSlideKey] = useState<number>(0);
+  const [adHoverPaused, setAdHoverPaused] = useState<boolean>(false);
+  const swapTimerRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const insRef = useRef<HTMLModElement | null>(null);
   const adPushedRef = useRef<boolean>(false);
@@ -116,6 +121,30 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
 
   const ctaLabel = seoAds.customBannerCtaText?.trim() || 'Kunjungi Sponsor';
 
+  const modalRotateSeconds = Math.max(5, Math.min(12, Math.round(seoAds.affiliateRotateSeconds || 8)));
+
+  const triggerAffiliateSwap = (dir: 'next' | 'prev') => {
+    if (activeModalAffiliates.length <= 1) return;
+    if (swapTimerRef.current) window.clearTimeout(swapTimerRef.current);
+    setSlideDir(dir);
+    setSlidePhase('out');
+    swapTimerRef.current = window.setTimeout(() => {
+      setAffiliateIdx((prev) =>
+        dir === 'next'
+          ? (prev + 1) % activeModalAffiliates.length
+          : (prev - 1 + activeModalAffiliates.length) % activeModalAffiliates.length,
+      );
+      setSlideKey((k) => k + 1);
+      setSlidePhase('in');
+    }, 280);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (swapTimerRef.current) window.clearTimeout(swapTimerRef.current);
+    };
+  }, []);
+
   // Reset countdown and pick a random active Shopee product each time modal opens
   useEffect(() => {
     if (!open) return;
@@ -124,13 +153,42 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     setVideoFailed(false);
     setAdsenseUnfilled(false);
     setTabPaused(false);
+    setSlidePhase('in');
+    setSlideDir('next');
+    setAdHoverPaused(false);
     adPushedRef.current = false;
     if (activeModalAffiliates.length > 1) {
       setAffiliateIdx(Math.floor(Math.random() * activeModalAffiliates.length));
     } else {
       setAffiliateIdx(0);
     }
+    setSlideKey((k) => k + 1);
   }, [open, totalSeconds, activeModalAffiliates.length]);
+
+  // Smooth auto-rotate between multiple Shopee Affiliate products inside the download modal
+  useEffect(() => {
+    if (!open || !showAffiliateShowcase || activeModalAffiliates.length <= 1 || tabPaused || adHoverPaused) {
+      return;
+    }
+    const waitMs = Math.max(2500, modalRotateSeconds * 1000 - 280);
+    const holdTimer = window.setTimeout(() => {
+      setSlideDir('next');
+      setSlidePhase('out');
+      swapTimerRef.current = window.setTimeout(() => {
+        setAffiliateIdx((prev) => (prev + 1) % activeModalAffiliates.length);
+        setSlideKey((k) => k + 1);
+        setSlidePhase('in');
+      }, 280);
+    }, waitMs);
+
+    return () => {
+      window.clearTimeout(holdTimer);
+      if (swapTimerRef.current) {
+        window.clearTimeout(swapTimerRef.current);
+        swapTimerRef.current = null;
+      }
+    };
+  }, [open, showAffiliateShowcase, activeModalAffiliates.length, tabPaused, adHoverPaused, modalRotateSeconds, slideKey]);
 
   // Pause countdown if user switches browser tab
   useEffect(() => {
@@ -290,94 +348,118 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
               </>
             ) : showAffiliateShowcase && currentAffiliate ? (
               <div
-                key={currentAffiliate.id}
-                className="ad-card-enter w-full h-full bg-gradient-to-br from-[#b91c1c] via-[#ee4d2d] to-[#f97316] p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4 relative"
+                className="w-full h-full bg-gradient-to-br from-[#b91c1c] via-[#ee4d2d] to-[#f97316] relative overflow-hidden"
+                onMouseEnter={() => setAdHoverPaused(true)}
+                onMouseLeave={() => setAdHoverPaused(false)}
+                onTouchStart={() => setAdHoverPaused(true)}
+                onTouchEnd={() => setAdHoverPaused(false)}
               >
-                {isSafeImageSrc(currentAffiliate.imageUrl) ? (
-                  <a
-                    href={currentAffiliate.affiliateUrl}
-                    target="_blank"
-                    rel="noopener noreferrer sponsored"
-                    className="ad-img-float w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center shrink-0 hover:scale-[1.03] transition-transform"
-                  >
-                    <img
-                      src={currentAffiliate.imageUrl}
-                      alt={currentAffiliate.title}
-                      className="w-full h-full object-contain rounded-lg"
-                    />
-                  </a>
-                ) : (
-                  <div className="ad-img-float w-32 h-32 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
-                    <ShoppingBag className="w-12 h-12" />
-                  </div>
-                )}
-
-                <div className="flex-1 min-w-0 text-center sm:text-left space-y-1.5">
-                  <span className="ad-badge-pulse inline-block px-2 py-0.5 rounded-md bg-white/20 border border-white/30 text-[10px] font-extrabold uppercase tracking-wider text-white">
-                    {currentAffiliate.badgeText || 'Promo Shopee'}
-                  </span>
-                  <h4 className="text-sm sm:text-base font-black text-white leading-snug line-clamp-2">
-                    {currentAffiliate.title}
-                  </h4>
-                  <p className="text-[11px] sm:text-xs text-orange-100 leading-relaxed line-clamp-2">
-                    {currentAffiliate.description?.trim() ||
-                      'Penawaran spesial hari ini — dapatkan produk pilihan langsung di Shopee sekarang!'}
-                  </p>
-                  {(currentAffiliate.priceText || currentAffiliate.originalPriceText) && (
-                    <div className="flex items-baseline justify-center sm:justify-start gap-2 flex-wrap pt-0.5">
-                      {currentAffiliate.priceText && (
-                        <span className="text-lg sm:text-xl font-black text-amber-200 drop-shadow-xs">
-                          {currentAffiliate.priceText}
-                        </span>
-                      )}
-                      {currentAffiliate.originalPriceText && (
-                        <span className="text-xs text-orange-100/80 line-through">
-                          {currentAffiliate.originalPriceText}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  <div className="pt-1 flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+                <div
+                  key={`${currentAffiliate.id}-${slideKey}`}
+                  className={`${
+                    slidePhase === 'out'
+                      ? slideDir === 'next'
+                        ? 'ad-modal-out-next'
+                        : 'ad-modal-out-prev'
+                      : slideDir === 'next'
+                        ? 'ad-modal-in-next'
+                        : 'ad-modal-in-prev'
+                  } w-full h-full p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4`}
+                >
+                  {isSafeImageSrc(currentAffiliate.imageUrl) ? (
                     <a
                       href={currentAffiliate.affiliateUrl}
                       target="_blank"
                       rel="noopener noreferrer sponsored"
-                      className="ad-cta-shine inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-orange-50 text-[#ee4d2d] text-xs font-extrabold shadow-lg transition-colors"
+                      className="ad-img-float w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center shrink-0 hover:scale-[1.03] transition-transform"
                     >
-                      <span>{currentAffiliate.ctaText || 'Beli di Shopee'}</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
+                      <img
+                        src={currentAffiliate.imageUrl}
+                        alt={currentAffiliate.title}
+                        className="w-full h-full object-contain rounded-lg"
+                      />
                     </a>
-                    {activeModalAffiliates.length > 1 && (
-                      <div className="inline-flex items-center gap-1 bg-black/25 rounded-lg p-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAffiliateIdx(
-                              (p) => (p - 1 + activeModalAffiliates.length) % activeModalAffiliates.length,
-                            )
-                          }
-                          className="p-1.5 rounded-md hover:bg-white/20 text-white"
-                          title="Produk sebelumnya"
-                        >
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="text-[10px] font-mono text-white/90 px-1">
-                          {(affiliateIdx % activeModalAffiliates.length) + 1}/{activeModalAffiliates.length}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAffiliateIdx((p) => (p + 1) % activeModalAffiliates.length)
-                          }
-                          className="p-1.5 rounded-md hover:bg-white/20 text-white"
-                          title="Produk berikutnya"
-                        >
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
+                  ) : (
+                    <div className="ad-img-float w-32 h-32 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                      <ShoppingBag className="w-12 h-12" />
+                    </div>
+                  )}
+
+                  <div className="flex-1 min-w-0 text-center sm:text-left space-y-1.5">
+                    <span className="ad-badge-pulse inline-block px-2 py-0.5 rounded-md bg-white/20 border border-white/30 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                      {currentAffiliate.badgeText || 'Promo Shopee'}
+                    </span>
+                    <h4 className="text-sm sm:text-base font-black text-white leading-snug line-clamp-2">
+                      {currentAffiliate.title}
+                    </h4>
+                    <p className="text-[11px] sm:text-xs text-orange-100 leading-relaxed line-clamp-2">
+                      {currentAffiliate.description?.trim() ||
+                        'Penawaran spesial hari ini — dapatkan produk pilihan langsung di Shopee sekarang!'}
+                    </p>
+                    {(currentAffiliate.priceText || currentAffiliate.originalPriceText) && (
+                      <div className="flex items-baseline justify-center sm:justify-start gap-2 flex-wrap pt-0.5">
+                        {currentAffiliate.priceText && (
+                          <span className="text-lg sm:text-xl font-black text-amber-200 drop-shadow-xs">
+                            {currentAffiliate.priceText}
+                          </span>
+                        )}
+                        {currentAffiliate.originalPriceText && (
+                          <span className="text-xs text-orange-100/80 line-through">
+                            {currentAffiliate.originalPriceText}
+                          </span>
+                        )}
                       </div>
                     )}
+                    <div className="pt-1 flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+                      <a
+                        href={currentAffiliate.affiliateUrl}
+                        target="_blank"
+                        rel="noopener noreferrer sponsored"
+                        className="ad-cta-shine inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-orange-50 text-[#ee4d2d] text-xs font-extrabold shadow-lg transition-colors"
+                      >
+                        <span>{currentAffiliate.ctaText || 'Beli di Shopee'}</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      {activeModalAffiliates.length > 1 && (
+                        <div className="inline-flex items-center gap-1 bg-black/25 rounded-lg p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => triggerAffiliateSwap('prev')}
+                            className="p-1.5 rounded-md hover:bg-white/20 text-white"
+                            title="Produk sebelumnya"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-[10px] font-mono text-white/90 px-1 tabular-nums">
+                            {(affiliateIdx % activeModalAffiliates.length) + 1}/{activeModalAffiliates.length}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => triggerAffiliateSwap('next')}
+                            className="p-1.5 rounded-md hover:bg-white/20 text-white"
+                            title="Produk berikutnya"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
+
+                {/* Subtle hairline showing next-product rotation cadence */}
+                {activeModalAffiliates.length > 1 && (
+                  <span
+                    key={`mbar-${slideKey}`}
+                    aria-hidden="true"
+                    className="ad-rotate-progress absolute bottom-0 left-0 right-0 h-[3px] bg-amber-300/90 pointer-events-none"
+                    style={{
+                      animationDuration: `${modalRotateSeconds}s`,
+                      animationPlayState:
+                        tabPaused || adHoverPaused || slidePhase === 'out' ? 'paused' : 'running',
+                    }}
+                  />
+                )}
               </div>
             ) : showCustomVideoHtml ? (
               <div className="ad-card-enter w-full h-full min-h-[220px] relative">

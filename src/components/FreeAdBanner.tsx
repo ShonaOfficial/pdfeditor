@@ -8,6 +8,7 @@ interface FreeAdBannerProps {
   isPremiumAdFree: boolean;
   onOpenUpgrade: () => void;
   compact?: boolean;
+  replayTrigger?: number;
 }
 
 function isSafeImageSrc(url: string): boolean {
@@ -19,16 +20,23 @@ function isSafeImageSrc(url: string): boolean {
   return false;
 }
 
+const BANNER_EXIT_MS = 310;
+
 export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   seoAds,
   isPremiumAdFree,
   onOpenUpgrade,
   compact = false,
+  replayTrigger = 0,
 }) => {
   const pushedRef = useRef(false);
   const insRef = useRef<HTMLModElement | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
   const [adsenseUnfilled, setAdsenseUnfilled] = useState(false);
   const [affiliateIndex, setAffiliateIndex] = useState(0);
+  const [transitionPhase, setTransitionPhase] = useState<'in' | 'out'>('in');
+  const [cycleKey, setCycleKey] = useState(0);
+  const [hoverPaused, setHoverPaused] = useState(false);
 
   const activeAffiliateItems = useMemo(() => {
     if (!seoAds.affiliateAdsEnabled || !Array.isArray(seoAds.affiliateItems)) return [];
@@ -40,18 +48,58 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
     );
   }, [seoAds.affiliateAdsEnabled, seoAds.affiliateItems]);
 
-  // Rotate Shopee Affiliate products smoothly
+  const rotateSeconds = Math.max(5, Math.min(120, Math.round(seoAds.affiliateRotateSeconds || 12)));
+
+  // Cleanup exit timer on unmount
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current) window.clearTimeout(exitTimerRef.current);
+    };
+  }, []);
+
+  // Reset index when active items change length
   useEffect(() => {
     if (activeAffiliateItems.length <= 1) {
       setAffiliateIndex(0);
-      return;
+      setTransitionPhase('in');
     }
-    const sec = Math.max(5, Math.min(120, Math.round(seoAds.affiliateRotateSeconds || 12)));
-    const timer = window.setInterval(() => {
-      setAffiliateIndex((prev) => (prev + 1) % activeAffiliateItems.length);
-    }, sec * 1000);
-    return () => window.clearInterval(timer);
-  }, [activeAffiliateItems.length, seoAds.affiliateRotateSeconds]);
+  }, [activeAffiliateItems.length]);
+
+  // Two-phase smooth Exit -> Switch -> Enter auto-rotation
+  useEffect(() => {
+    if (activeAffiliateItems.length <= 1 || hoverPaused) return;
+    const waitMs = Math.max(1200, rotateSeconds * 1000 - BANNER_EXIT_MS);
+    const holdTimer = window.setTimeout(() => {
+      setTransitionPhase('out');
+      exitTimerRef.current = window.setTimeout(() => {
+        setAffiliateIndex((prev) => (prev + 1) % activeAffiliateItems.length);
+        setCycleKey((k) => k + 1);
+        setTransitionPhase('in');
+      }, BANNER_EXIT_MS);
+    }, waitMs);
+
+    return () => {
+      window.clearTimeout(holdTimer);
+      if (exitTimerRef.current) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, [activeAffiliateItems.length, rotateSeconds, hoverPaused, cycleKey]);
+
+  // Allow Admin Preview "Uji Animasi" button to replay the full Exit -> Enter swap on demand
+  useEffect(() => {
+    if (!replayTrigger) return;
+    if (exitTimerRef.current) window.clearTimeout(exitTimerRef.current);
+    setTransitionPhase('out');
+    exitTimerRef.current = window.setTimeout(() => {
+      if (activeAffiliateItems.length > 1) {
+        setAffiliateIndex((prev) => (prev + 1) % activeAffiliateItems.length);
+      }
+      setCycleKey((k) => k + 1);
+      setTransitionPhase('in');
+    }, BANNER_EXIT_MS);
+  }, [replayTrigger, activeAffiliateItems.length]);
 
   const currentAffiliate =
     activeAffiliateItems.length > 0
@@ -156,77 +204,101 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
         {upgradeBtn}
 
         {showAffiliateCard && currentAffiliate ? (
-          <div key={currentAffiliate.id} className="ad-card-enter w-full">
-            <a
-              href={currentAffiliate.affiliateUrl}
-              target="_blank"
-              rel="noopener noreferrer sponsored"
-              className="w-full min-w-0 flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-50 via-white to-orange-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 border border-orange-200/90 dark:border-orange-500/35 hover:border-[#ee4d2d] px-2 py-1.5 shadow-xs transition-all group"
+          <div
+            className="w-full overflow-hidden rounded-xl"
+            onMouseEnter={() => setHoverPaused(true)}
+            onMouseLeave={() => setHoverPaused(false)}
+            onTouchStart={() => setHoverPaused(true)}
+            onTouchEnd={() => setHoverPaused(false)}
+          >
+            <div
+              key={`${currentAffiliate.id}-${cycleKey}`}
+              className={`${transitionPhase === 'out' ? 'ad-swap-out' : 'ad-swap-in'} w-full relative`}
             >
-              {isSafeImageSrc(currentAffiliate.imageUrl) ? (
-                <div
-                  className={`${compact ? 'w-10 h-10' : 'w-12 h-12'} rounded-lg bg-white border border-orange-200/80 p-0.5 shrink-0 flex items-center justify-center shadow-xs overflow-hidden group-hover:scale-105 transition-transform`}
-                >
-                  <img
-                    src={currentAffiliate.imageUrl}
-                    alt={currentAffiliate.title}
-                    className="w-full h-full object-contain rounded"
+              <a
+                href={currentAffiliate.affiliateUrl}
+                target="_blank"
+                rel="noopener noreferrer sponsored"
+                className="relative w-full min-w-0 flex items-center gap-2 rounded-xl overflow-hidden bg-gradient-to-r from-orange-50 via-white to-orange-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 border border-orange-200/90 dark:border-orange-500/35 hover:border-[#ee4d2d] px-2 py-1.5 shadow-xs transition-all group"
+              >
+                {isSafeImageSrc(currentAffiliate.imageUrl) ? (
+                  <div
+                    className={`ad-thumb-pop ${compact ? 'w-10 h-10' : 'w-12 h-12'} rounded-lg bg-white border border-orange-200/80 p-0.5 shrink-0 flex items-center justify-center shadow-xs overflow-hidden group-hover:scale-105 transition-transform`}
+                  >
+                    <img
+                      src={currentAffiliate.imageUrl}
+                      alt={currentAffiliate.title}
+                      className="w-full h-full object-contain rounded"
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className={`ad-thumb-pop ${compact ? 'w-10 h-10' : 'w-12 h-12'} rounded-lg bg-gradient-to-br from-[#f97316] to-[#ee4d2d] text-white flex items-center justify-center shrink-0 shadow-xs`}
+                  >
+                    <ShoppingBag className="w-4 h-4" />
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="ad-badge-pulse px-1 py-[1px] rounded bg-[#ee4d2d] text-white text-[8px] leading-tight font-extrabold uppercase tracking-tight shrink-0">
+                      {currentAffiliate.badgeText || 'Promo'}
+                    </span>
+                    <p className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                      {currentAffiliate.title}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {currentAffiliate.priceText && (
+                      <span className="px-1.5 py-[1px] rounded bg-orange-100/95 dark:bg-orange-500/20 text-[10.5px] sm:text-[11px] font-black text-[#ee4d2d] dark:text-orange-300 shrink-0 tabular-nums">
+                        {currentAffiliate.priceText}
+                      </span>
+                    )}
+                    {currentAffiliate.originalPriceText && (
+                      <span className="text-[9.5px] text-slate-400 line-through shrink-0 hidden sm:inline tabular-nums">
+                        {currentAffiliate.originalPriceText}
+                      </span>
+                    )}
+                    <p className="text-[10px] sm:text-[11px] text-slate-600 dark:text-slate-300 truncate min-w-0">
+                      {(() => {
+                        const rawDesc =
+                          currentAffiliate.description?.trim() ||
+                          'Promo spesial terbatas — dapatkan langsung di Shopee sekarang!';
+                        if (!currentAffiliate.priceText) return rawDesc;
+                        const stripped = rawDesc
+                          .replace(/^harga\s+spesial\s+rp\.?\s*[\d.,]+\s*[•\-–—|:]?\s*/i, '')
+                          .trim();
+                        return stripped || rawDesc;
+                      })()}
+                    </p>
+                    {activeAffiliateItems.length > 1 && (
+                      <span className="hidden md:inline text-[10px] text-slate-400 shrink-0 ml-1 tabular-nums">
+                        ({(affiliateIndex % activeAffiliateItems.length) + 1}/{activeAffiliateItems.length})
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <span className="ad-cta-shine inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#f97316] to-[#ee4d2d] group-hover:from-[#ea580c] group-hover:to-[#d73d1f] text-white text-[10px] sm:text-[11px] font-extrabold shrink-0 transition-all">
+                  <span className="whitespace-nowrap">{currentAffiliate.ctaText || 'Beli di Shopee'}</span>
+                  <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+                </span>
+
+                {/* Subtle hairline rotation timer bar when rotating across multiple products */}
+                {activeAffiliateItems.length > 1 && (
+                  <span
+                    key={`bar-${cycleKey}`}
+                    aria-hidden="true"
+                    className="ad-rotate-progress absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#f97316] via-[#ee4d2d] to-amber-400 pointer-events-none"
+                    style={{
+                      animationDuration: `${rotateSeconds}s`,
+                      animationPlayState: hoverPaused || transitionPhase === 'out' ? 'paused' : 'running',
+                    }}
                   />
-                </div>
-              ) : (
-                <div
-                  className={`${compact ? 'w-10 h-10' : 'w-12 h-12'} rounded-lg bg-gradient-to-br from-[#f97316] to-[#ee4d2d] text-white flex items-center justify-center shrink-0 shadow-xs`}
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                </div>
-              )}
-
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center gap-1 min-w-0">
-                  <span className="ad-badge-pulse px-1 py-[1px] rounded bg-[#ee4d2d] text-white text-[8px] leading-tight font-extrabold uppercase tracking-tight shrink-0">
-                    {currentAffiliate.badgeText || 'Promo'}
-                  </span>
-                  <p className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                    {currentAffiliate.title}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {currentAffiliate.priceText && (
-                    <span className="px-1.5 py-[1px] rounded bg-orange-100/95 dark:bg-orange-500/20 text-[10.5px] sm:text-[11px] font-black text-[#ee4d2d] dark:text-orange-300 shrink-0 tabular-nums">
-                      {currentAffiliate.priceText}
-                    </span>
-                  )}
-                  {currentAffiliate.originalPriceText && (
-                    <span className="text-[9.5px] text-slate-400 line-through shrink-0 hidden sm:inline tabular-nums">
-                      {currentAffiliate.originalPriceText}
-                    </span>
-                  )}
-                  <p className="text-[10px] sm:text-[11px] text-slate-600 dark:text-slate-300 truncate min-w-0">
-                    {(() => {
-                      const rawDesc =
-                        currentAffiliate.description?.trim() ||
-                        'Promo spesial terbatas — dapatkan langsung di Shopee sekarang!';
-                      if (!currentAffiliate.priceText) return rawDesc;
-                      const stripped = rawDesc
-                        .replace(/^harga\s+spesial\s+rp\.?\s*[\d.,]+\s*[•\-–—|:]?\s*/i, '')
-                        .trim();
-                      return stripped || rawDesc;
-                    })()}
-                  </p>
-                  {activeAffiliateItems.length > 1 && (
-                    <span className="hidden md:inline text-[10px] text-slate-400 shrink-0 ml-1 tabular-nums">
-                      ({(affiliateIndex % activeAffiliateItems.length) + 1}/{activeAffiliateItems.length})
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <span className="ad-cta-shine inline-flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#f97316] to-[#ee4d2d] group-hover:from-[#ea580c] group-hover:to-[#d73d1f] text-white text-[10px] sm:text-[11px] font-extrabold shrink-0 transition-all">
-                <span className="whitespace-nowrap">{currentAffiliate.ctaText || 'Beli di Shopee'}</span>
-                <ExternalLink className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
-              </span>
-            </a>
+                )}
+              </a>
+            </div>
           </div>
         ) : tryAdsense ? (
           <div className="w-full min-h-[50px] flex items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800">
