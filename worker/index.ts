@@ -912,6 +912,7 @@ interface SiteSeoAdsSettings {
   rewardedVideoCustomHtml: string;
 
   adNetworkStrategy: 'split_slots' | 'alternate_per_visit' | 'shopee_first' | 'adsense_first';
+  rotateCustomBannerOnReload: boolean;
   affiliateAdsEnabled: boolean;
   affiliatePriorityOverAdsense: boolean;
   affiliateRotateSeconds: number;
@@ -989,6 +990,7 @@ const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   rewardedVideoCustomHtml: '',
 
   adNetworkStrategy: 'split_slots',
+  rotateCustomBannerOnReload: true,
   affiliateAdsEnabled: true,
   affiliatePriorityOverAdsense: true,
   affiliateRotateSeconds: 12,
@@ -1241,6 +1243,10 @@ function normalizeSeoAdsPayload(
           ? 'shopee_first'
           : 'adsense_first'
         : DEFAULT_SITE_SEO_ADS.adNetworkStrategy;
+  const rotateCustomBannerOnReload =
+    typeof raw.rotateCustomBannerOnReload === 'boolean'
+      ? raw.rotateCustomBannerOnReload
+      : DEFAULT_SITE_SEO_ADS.rotateCustomBannerOnReload;
   const rawRotate = Number(raw.affiliateRotateSeconds ?? DEFAULT_SITE_SEO_ADS.affiliateRotateSeconds);
   const affiliateRotateSeconds = Number.isFinite(rawRotate)
     ? Math.max(5, Math.min(120, Math.round(rawRotate)))
@@ -1409,6 +1415,7 @@ function normalizeSeoAdsPayload(
       rewardedVideoCustomHtml,
 
       adNetworkStrategy,
+      rotateCustomBannerOnReload,
       affiliateAdsEnabled,
       affiliatePriorityOverAdsense,
       affiliateRotateSeconds,

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, ExternalLink, Megaphone, ShoppingBag } from 'lucide-react';
 import type { SiteSeoAdsSettings } from '../types/account';
+import { getPageReloadVisitIndex } from '../utils/adReloadVisit';
 import { SandboxedAdFrame } from './SandboxedAdFrame';
 
 interface FreeAdBannerProps {
@@ -9,6 +10,8 @@ interface FreeAdBannerProps {
   onOpenUpgrade: () => void;
   compact?: boolean;
   replayTrigger?: number;
+  previewVisitIndexOverride?: number;
+  forcePreviewSource?: 'auto' | 'custom' | 'shopee';
 }
 
 function isSafeImageSrc(url: string): boolean {
@@ -22,28 +25,14 @@ function isSafeImageSrc(url: string): boolean {
 
 const BANNER_EXIT_MS = 310;
 
-// Computed once per page load so AdSense is NEVER swapped or refreshed mid-visit by timers/re-renders
-let cachedVisitParity: 0 | 1 | null = null;
-function getPageVisitAdParity(): 0 | 1 {
-  if (cachedVisitParity !== null) return cachedVisitParity;
-  try {
-    const key = 'purrpdf_ad_visit_counter';
-    const prev = Number(window.sessionStorage.getItem(key) || '0');
-    const next = Number.isFinite(prev) ? prev + 1 : 1;
-    window.sessionStorage.setItem(key, String(next));
-    cachedVisitParity = (next % 2) as 0 | 1;
-  } catch {
-    cachedVisitParity = 0;
-  }
-  return cachedVisitParity;
-}
-
 export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   seoAds,
   isPremiumAdFree,
   onOpenUpgrade,
   compact = false,
   replayTrigger = 0,
+  previewVisitIndexOverride,
+  forcePreviewSource = 'auto',
 }) => {
   const pushedRef = useRef(false);
   const insRef = useRef<HTMLModElement | null>(null);
@@ -139,23 +128,105 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   const mode = seoAds.customBannerMode || 'auto';
   const strategy =
     seoAds.adNetworkStrategy || (seoAds.affiliatePriorityOverAdsense ? 'shopee_first' : 'adsense_first');
-  const visitParity = useMemo(() => getPageVisitAdParity(), []);
+  const rotateCustom = seoAds.rotateCustomBannerOnReload !== false;
+  const visitIndex = useMemo(
+    () =>
+      typeof previewVisitIndexOverride === 'number'
+        ? Math.max(0, Math.floor(previewVisitIndexOverride))
+        : getPageReloadVisitIndex(),
+    [previewVisitIndexOverride],
+  );
 
-  // AdSense-safe strategy resolution (never auto-refreshes an AdSense unit with a timer):
-  // - split_slots: Banner uses AdSense (falls back to Shopee if AdSense not approved/unfilled); Modal uses Shopee.
-  // - alternate_per_visit: Odd page visits show AdSense (with Shopee fallback), even page visits show Shopee.
-  // - shopee_first: Banner prioritizes Shopee Affiliate catalog.
-  // - adsense_first: Banner prioritizes AdSense, falls back to Shopee only if unfilled/blocked.
-  const bannerPrefersShopee =
-    strategy === 'shopee_first' || (strategy === 'alternate_per_visit' && visitParity === 0);
+  const hasCustomTextPromo = Boolean(safeClickUrl && seoAds.customBannerText?.trim());
+  const customPreferredType: 'html' | 'image' | 'text' | null =
+    mode === 'html'
+      ? customHtml
+        ? 'html'
+        : safeBannerImage
+          ? 'image'
+          : hasCustomTextPromo
+            ? 'text'
+            : null
+      : mode === 'image'
+        ? safeBannerImage
+          ? 'image'
+          : hasCustomTextPromo
+            ? 'text'
+            : customHtml
+              ? 'html'
+              : null
+        : customHtml
+          ? 'html'
+          : safeBannerImage
+            ? 'image'
+            : hasCustomTextPromo
+              ? 'text'
+              : null;
 
-  const showAffiliateFirst = Boolean(currentAffiliate && bannerPrefersShopee);
-  const tryAdsense = !showAffiliateFirst && mode === 'auto' && hasAdsenseUnit && !adsenseUnfilled;
+  const hasCustomAd = customPreferredType !== null;
+  const hasShopee = Boolean(currentAffiliate);
+  const canUseAdsense = hasAdsenseUnit && !adsenseUnfilled;
+
+  // AdSense-safe strategy & reload-only alternation (never auto-refreshes AdSense or custom embeds on timers):
+  // - When rotateCustomBannerOnReload is ON and Custom Banner (Image/HTML) is configured,
+  //   build a deterministic reload pool and rotate ONLY when the page is reloaded/refreshed.
+  // - When rotateCustomBannerOnReload is OFF, respect explicit customBannerMode ('image'/'html') or strategy priority.
+  type BannerSource = 'adsense' | 'shopee' | 'custom' | 'fallback';
+  let resolvedSource: BannerSource = 'fallback';
+
+  if (forcePreviewSource === 'shopee' && hasShopee) {
+    resolvedSource = 'shopee';
+  } else if (forcePreviewSource === 'custom' && hasCustomAd) {
+    resolvedSource = 'custom';
+  } else if (rotateCustom && hasCustomAd) {
+    const reloadPool: Array<'adsense' | 'shopee' | 'custom'> = [];
+    if (strategy === 'alternate_per_visit') {
+      if (canUseAdsense) reloadPool.push('adsense');
+      if (hasShopee) reloadPool.push('shopee');
+      reloadPool.push('custom');
+    } else if (strategy === 'split_slots') {
+      if (canUseAdsense) reloadPool.push('adsense');
+      else if (hasShopee) reloadPool.push('shopee');
+      reloadPool.push('custom');
+    } else if (strategy === 'shopee_first') {
+      if (hasShopee) reloadPool.push('shopee');
+      reloadPool.push('custom');
+    } else {
+      // adsense_first: always attempt AdSense first; if not configured/unfilled, alternate Shopee & Custom on reload
+      if (canUseAdsense) {
+        reloadPool.push('adsense');
+      } else {
+        if (hasShopee) reloadPool.push('shopee');
+        reloadPool.push('custom');
+      }
+    }
+    resolvedSource = reloadPool[visitIndex % reloadPool.length] || 'custom';
+  } else if (mode === 'html' && customHtml) {
+    resolvedSource = 'custom';
+  } else if (mode === 'image' && (safeBannerImage || hasCustomTextPromo)) {
+    resolvedSource = 'custom';
+  } else {
+    const bannerPrefersShopee =
+      strategy === 'shopee_first' || (strategy === 'alternate_per_visit' && visitIndex % 2 === 1);
+    if (hasShopee && bannerPrefersShopee) {
+      resolvedSource = 'shopee';
+    } else if (canUseAdsense) {
+      resolvedSource = 'adsense';
+    } else if (hasShopee) {
+      resolvedSource = 'shopee';
+    } else if (hasCustomAd) {
+      resolvedSource = 'custom';
+    } else {
+      resolvedSource = 'fallback';
+    }
+  }
+
+  const tryAdsense = resolvedSource === 'adsense';
 
   useEffect(() => {
     setAdsenseUnfilled(false);
     pushedRef.current = false;
-  }, [seoAds.adsensePublisherId, seoAds.adsenseBannerSlotId, mode, showAffiliateFirst, strategy]);
+  }, [seoAds.adsensePublisherId, seoAds.adsenseBannerSlotId, mode, strategy, rotateCustom, visitIndex]);
 
   useEffect(() => {
     if (isPremiumAdFree || !seoAds.showFreeBannerAd || !tryAdsense || pushedRef.current) {
@@ -190,17 +261,11 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
     return null;
   }
 
-  const showAffiliateCard =
-    Boolean(currentAffiliate) && (showAffiliateFirst || (!tryAdsense && mode === 'auto'));
+  const showAffiliateCard = resolvedSource === 'shopee' && Boolean(currentAffiliate);
   const showCustomHtml =
-    !tryAdsense &&
-    !showAffiliateCard &&
-    ((mode === 'html' && Boolean(customHtml)) || (mode === 'auto' && Boolean(customHtml)));
+    resolvedSource === 'custom' && customPreferredType === 'html' && Boolean(customHtml);
   const showCustomImage =
-    !tryAdsense &&
-    !showAffiliateCard &&
-    !showCustomHtml &&
-    Boolean(safeBannerImage);
+    resolvedSource === 'custom' && customPreferredType === 'image' && Boolean(safeBannerImage);
 
   const ctaLabel = seoAds.customBannerCtaText?.trim() || 'Beli di Shopee';
   const bannerSponsorTitle = seoAds.rewardedVideoSponsorName?.trim() || 'Promo Pilihan Shopee';

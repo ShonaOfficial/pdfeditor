@@ -250,6 +250,7 @@ export interface SiteSeoAdsSettings {
 
   // Shopee Affiliate / Product Ads Catalog & AdSense Co-Display Strategy
   adNetworkStrategy: AdNetworkStrategy;
+  rotateCustomBannerOnReload: boolean;
   affiliateAdsEnabled: boolean;
   affiliatePriorityOverAdsense: boolean;
   affiliateRotateSeconds: number;

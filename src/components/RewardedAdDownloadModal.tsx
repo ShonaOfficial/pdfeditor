@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SiteSeoAdsSettings } from '../types/account';
+import { getPageReloadVisitIndex } from '../utils/adReloadVisit';
 import { SandboxedAdFrame } from './SandboxedAdFrame';
 
 interface RewardedAdDownloadModalProps {
@@ -99,10 +100,22 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
   const strategy =
     seoAds.adNetworkStrategy || (seoAds.affiliatePriorityOverAdsense ? 'shopee_first' : 'adsense_first');
   const modalPrefersShopee = strategy !== 'adsense_first' || seoAds.affiliatePriorityOverAdsense;
+  const rotateCustom = seoAds.rotateCustomBannerOnReload !== false;
+  const visitIndex = useMemo(() => getPageReloadVisitIndex(), []);
 
-  const showVideoPlayer = Boolean(safeVideoUrl && !videoFailed);
+  const hasCustomModalAd = Boolean(
+    (safeVideoUrl && !videoFailed) || customVideoHtml || safePosterImage || fallbackBannerHtml,
+  );
+  const preferCustomThisVisit =
+    rotateCustom && hasCustomModalAd && Boolean(currentAffiliate) && visitIndex % 2 === 1;
+
+  const showVideoPlayer =
+    Boolean(safeVideoUrl && !videoFailed) && (!rotateCustom || !currentAffiliate || preferCustomThisVisit);
   const showAffiliateShowcase =
-    !showVideoPlayer && Boolean(currentAffiliate) && (modalPrefersShopee || !customVideoHtml);
+    !showVideoPlayer &&
+    !preferCustomThisVisit &&
+    Boolean(currentAffiliate) &&
+    (modalPrefersShopee || !customVideoHtml);
   const showCustomVideoHtml = !showVideoPlayer && !showAffiliateShowcase && Boolean(customVideoHtml);
   const showPosterBanner =
     !showVideoPlayer && !showAffiliateShowcase && !showCustomVideoHtml && Boolean(safePosterImage);

@@ -80,6 +80,7 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
   const [saving, setSaving] = useState(false);
   const [sectionFilter, setSectionFilter] = useState<SectionFilter>('all');
   const [previewVideoModalOpen, setPreviewVideoModalOpen] = useState(false);
+  const [previewReloadTurn, setPreviewReloadTurn] = useState(0);
   const bannerUploadRef = useRef<HTMLInputElement | null>(null);
   const posterUploadRef = useRef<HTMLInputElement | null>(null);
 
@@ -1249,6 +1250,48 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
               </div>
             </div>
 
+            {/* Reload-Only Alternation Toggle with Shopee Affiliate & AdSense */}
+            <div className="p-3.5 rounded-xl bg-gradient-to-r from-orange-50/80 via-white to-emerald-50/60 dark:from-orange-500/10 dark:via-slate-950 dark:to-emerald-500/10 border border-orange-200/80 dark:border-orange-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                    Bergantian dengan Shopee Affiliate &amp; AdSense Saat Reload Halaman
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      form.rotateCustomBannerOnReload !== false
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {form.rotateCustomBannerOnReload !== false ? 'Aktif • Per Reload' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Jika aktif, iklan kustom ini (Banner Gambar/URL atau Kode HTML) akan tampil bergantian secara adil
+                  dengan iklan <strong>Shopee Affiliate</strong> (dan <strong>AdSense</strong> bila sudah aktif) setiap
+                  kali halaman di-reload / refresh — tanpa timer auto-refresh sehingga tetap aman kebijakan Google
+                  AdSense.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((p) => ({
+                    ...p,
+                    rotateCustomBannerOnReload: !(p.rotateCustomBannerOnReload !== false),
+                  }))
+                }
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors shrink-0 ${
+                  form.rotateCustomBannerOnReload !== false
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {form.rotateCustomBannerOnReload !== false ? 'Aktif — Klik Matikan' : 'Nonaktif — Klik Aktifkan'}
+              </button>
+            </div>
+
             {/* Custom Banner Fields: Image/GIF + Click URL + Text + CTA */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
@@ -1439,18 +1482,32 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
 
             {/* Live Banner Preview inside Admin Panel */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-              <div className="px-3.5 py-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="px-3.5 py-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                   Pratinjau Langsung Banner Iklan Pengguna Free
                 </span>
-                <span className="text-[10px] text-slate-400">
-                  {form.showFreeBannerAd ? 'Tampil untuk Free / Tamu' : 'Banner sedang Nonaktif'}
-                </span>
+                <div className="flex items-center gap-2">
+                  {form.showFreeBannerAd && form.rotateCustomBannerOnReload !== false && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewReloadTurn((n) => n + 1)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-orange-200 dark:border-orange-500/30 hover:border-foxit-500 text-[10px] font-bold text-foxit-600 dark:text-foxit-400 transition-colors"
+                      title="Simulasikan pengunjung me-reload halaman untuk melihat giliran iklan berikutnya"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Simulasi Reload (#{previewReloadTurn + 1})</span>
+                    </button>
+                  )}
+                  <span className="text-[10px] text-slate-400">
+                    {form.showFreeBannerAd ? 'Tampil untuk Free / Tamu' : 'Banner sedang Nonaktif'}
+                  </span>
+                </div>
               </div>
               {form.showFreeBannerAd ? (
                 <FreeAdBanner
                   seoAds={form}
                   isPremiumAdFree={false}
+                  previewVisitIndexOverride={previewReloadTurn}
                   onOpenUpgrade={() => onToast('Tombol ini membuka modal Upgrade Premium.', 'info')}
                 />
               ) : (

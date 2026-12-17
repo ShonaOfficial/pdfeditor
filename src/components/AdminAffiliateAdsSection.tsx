@@ -282,7 +282,6 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
       ...seoAds,
       adNetworkStrategy: strategy,
       affiliatePriorityOverAdsense: strategy === 'shopee_first',
-      customBannerMode: 'auto',
     };
     const labels: Record<AdNetworkStrategy, string> = {
       split_slots: 'Mode Pisah Slot aktif: Banner = AdSense (cadangan Shopee), Modal Unduh = Shopee Affiliate.',
@@ -291,6 +290,19 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
       adsense_first: 'Mode Utamakan AdSense aktif (Shopee tampil sebagai cadangan bila AdSense kosong).',
     };
     await persistSeoAds(next, labels[strategy]);
+  };
+
+  const handleToggleRotateCustomOnReload = async (value: boolean) => {
+    const next: SiteSeoAdsSettings = {
+      ...seoAds,
+      rotateCustomBannerOnReload: value,
+    };
+    await persistSeoAds(
+      next,
+      value
+        ? 'Iklan Kustom aktif bergantian dengan Shopee & AdSense saat halaman di-reload.'
+        : 'Rotasi Iklan Kustom saat reload dimatikan.',
+    );
   };
 
   const handleChangeRotateSeconds = async (seconds: number) => {
@@ -365,7 +377,6 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
       affiliateAdsEnabled: true,
       affiliatePriorityOverAdsense: true,
       showFreeBannerAd: true,
-      customBannerMode: 'auto',
       affiliateItems: nextItems,
     };
 
@@ -649,6 +660,25 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
               );
             })}
           </div>
+
+          <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 cursor-pointer">
+            <div className="min-w-0">
+              <div className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">
+                Ikutkan Iklan Kustom (Banner Gambar / HTML) Bergantian Saat Reload
+              </div>
+              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                Iklan kustom yang diatur di tab <strong>SEO, Search &amp; AdSense</strong> ikut bergantian dengan Shopee
+                &amp; AdSense setiap halaman di-refresh / reload (tanpa timer auto-refresh).
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={seoAds.rotateCustomBannerOnReload !== false}
+              disabled={saving}
+              onChange={(e) => void handleToggleRotateCustomOnReload(e.target.checked)}
+              className="w-4 h-4 accent-emerald-600 rounded cursor-pointer shrink-0"
+            />
+          </label>
 
           <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
             <strong>Perlindungan Kebijakan AdSense:</strong> Unit iklan AdSense tidak pernah di-refresh otomatis memakai
@@ -1293,6 +1323,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
               seoAds={previewSeoAds}
               isPremiumAdFree={false}
               compact
+              forcePreviewSource="shopee"
               replayTrigger={previewReplayKey}
               onOpenUpgrade={() => {}}
             />

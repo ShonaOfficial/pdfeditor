@@ -71,6 +71,7 @@ export const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   rewardedVideoCustomHtml: '',
 
   adNetworkStrategy: 'split_slots',
+  rotateCustomBannerOnReload: true,
   affiliateAdsEnabled: true,
   affiliatePriorityOverAdsense: true,
   affiliateRotateSeconds: 12,
