@@ -289,13 +289,16 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                 </button>
               </>
             ) : showAffiliateShowcase && currentAffiliate ? (
-              <div className="w-full h-full bg-gradient-to-br from-[#c2410c] via-[#ee4d2d] to-[#ea580c] p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4 relative">
+              <div
+                key={currentAffiliate.id}
+                className="ad-card-enter w-full h-full bg-gradient-to-br from-[#b91c1c] via-[#ee4d2d] to-[#f97316] p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4 relative"
+              >
                 {isSafeImageSrc(currentAffiliate.imageUrl) ? (
                   <a
                     href={currentAffiliate.affiliateUrl}
                     target="_blank"
                     rel="noopener noreferrer sponsored"
-                    className="w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center shrink-0 hover:scale-[1.02] transition-transform"
+                    className="ad-img-float w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center shrink-0 hover:scale-[1.03] transition-transform"
                   >
                     <img
                       src={currentAffiliate.imageUrl}
@@ -304,22 +307,26 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                     />
                   </a>
                 ) : (
-                  <div className="w-32 h-32 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                  <div className="ad-img-float w-32 h-32 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
                     <ShoppingBag className="w-12 h-12" />
                   </div>
                 )}
 
-                <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
-                  <span className="inline-block px-2 py-0.5 rounded-md bg-white/20 border border-white/25 text-[10px] font-extrabold uppercase tracking-wider text-white">
-                    {currentAffiliate.badgeText || 'Rekomendasi Shopee'}
+                <div className="flex-1 min-w-0 text-center sm:text-left space-y-1.5">
+                  <span className="ad-badge-pulse inline-block px-2 py-0.5 rounded-md bg-white/20 border border-white/30 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    {currentAffiliate.badgeText || 'Promo Shopee'}
                   </span>
-                  <h4 className="text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-3">
+                  <h4 className="text-sm sm:text-base font-black text-white leading-snug line-clamp-2">
                     {currentAffiliate.title}
                   </h4>
+                  <p className="text-[11px] sm:text-xs text-orange-100 leading-relaxed line-clamp-2">
+                    {currentAffiliate.description?.trim() ||
+                      'Penawaran spesial hari ini — dapatkan produk pilihan langsung di Shopee sekarang!'}
+                  </p>
                   {(currentAffiliate.priceText || currentAffiliate.originalPriceText) && (
-                    <div className="flex items-baseline justify-center sm:justify-start gap-2 flex-wrap">
+                    <div className="flex items-baseline justify-center sm:justify-start gap-2 flex-wrap pt-0.5">
                       {currentAffiliate.priceText && (
-                        <span className="text-lg sm:text-xl font-black text-amber-200">
+                        <span className="text-lg sm:text-xl font-black text-amber-200 drop-shadow-xs">
                           {currentAffiliate.priceText}
                         </span>
                       )}
@@ -335,13 +342,13 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                       href={currentAffiliate.affiliateUrl}
                       target="_blank"
                       rel="noopener noreferrer sponsored"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-orange-50 text-[#ee4d2d] text-xs font-extrabold shadow-lg transition-colors"
+                      className="ad-cta-shine inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-orange-50 text-[#ee4d2d] text-xs font-extrabold shadow-lg transition-colors"
                     >
                       <span>{currentAffiliate.ctaText || 'Beli di Shopee'}</span>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                     {activeModalAffiliates.length > 1 && (
-                      <div className="inline-flex items-center gap-1 bg-black/20 rounded-lg p-0.5">
+                      <div className="inline-flex items-center gap-1 bg-black/25 rounded-lg p-0.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -373,27 +380,16 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                 </div>
               </div>
             ) : showCustomVideoHtml ? (
-              <div className="w-full h-full min-h-[220px] relative">
+              <div className="ad-card-enter w-full h-full min-h-[220px] relative">
                 <SandboxedAdFrame
                   html={customVideoHtml}
                   title="Iklan Video / HTML Kustom"
                   heightClassName="h-full min-h-[220px]"
                   darkBg
                 />
-                {safeClickUrl && (
-                  <a
-                    href={safeClickUrl}
-                    target="_blank"
-                    rel="noopener noreferrer sponsored"
-                    className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-foxit-500/95 hover:bg-foxit-600 text-white text-xs font-bold shadow-lg transition-colors"
-                  >
-                    <span>{ctaLabel}</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
               </div>
             ) : showPosterBanner ? (
-              <div className="w-full h-full bg-gradient-to-br from-orange-50 via-white to-slate-100 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900 p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4">
+              <div className="ad-card-enter w-full h-full bg-gradient-to-br from-[#b91c1c] via-[#ee4d2d] to-[#f97316] p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4">
                 <a
                   href={safeClickUrl || '#'}
                   target={safeClickUrl ? '_blank' : undefined}
@@ -401,37 +397,37 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                   onClick={(e) => {
                     if (!safeClickUrl) e.preventDefault();
                   }}
-                  className="max-h-44 sm:max-h-52 rounded-2xl bg-white p-2 shadow-md border border-slate-200/80 flex items-center justify-center overflow-hidden"
+                  className="ad-img-float w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center overflow-hidden shrink-0"
                 >
                   <img
                     src={safePosterImage}
                     alt={seoAds.rewardedVideoSponsorName || 'Banner Iklan'}
-                    className="max-h-40 sm:max-h-48 w-auto object-contain rounded-lg"
+                    className="w-full h-full object-contain rounded-lg"
                   />
                 </a>
-                {(seoAds.customBannerText || safeClickUrl) && (
-                  <div className="text-center sm:text-left space-y-2 max-w-[220px]">
-                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">
-                      {seoAds.rewardedVideoSponsorName || 'Sponsor Promo'}
-                    </p>
-                    {seoAds.customBannerText && (
-                      <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-3">
-                        {seoAds.customBannerText}
-                      </p>
-                    )}
-                    {safeClickUrl && (
-                      <a
-                        href={safeClickUrl}
-                        target="_blank"
-                        rel="noopener noreferrer sponsored"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-bold shadow-md transition-colors"
-                      >
-                        <span>{ctaLabel}</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                  </div>
-                )}
+                <div className="text-center sm:text-left space-y-2 flex-1 min-w-0">
+                  <span className="ad-badge-pulse inline-block px-2 py-0.5 rounded-md bg-white/20 border border-white/30 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    Promo Pilihan
+                  </span>
+                  <p className="text-sm sm:text-base font-black text-white leading-snug line-clamp-2">
+                    {seoAds.rewardedVideoSponsorName || 'Promo Spesial Shopee'}
+                  </p>
+                  <p className="text-[11px] sm:text-xs text-orange-100 line-clamp-3 leading-relaxed">
+                    {seoAds.customBannerText?.trim() ||
+                      'Penawaran spesial pilihan hari ini — klik tombol di bawah untuk lihat detail & harga terbaik!'}
+                  </p>
+                  {safeClickUrl && (
+                    <a
+                      href={safeClickUrl}
+                      target="_blank"
+                      rel="noopener noreferrer sponsored"
+                      className="ad-cta-shine inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-orange-50 text-[#ee4d2d] text-xs font-extrabold shadow-lg transition-colors"
+                    >
+                      <span>{ctaLabel}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
               </div>
             ) : tryAdsenseInModal ? (
               <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900">

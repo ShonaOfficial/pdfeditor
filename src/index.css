@@ -96,9 +96,98 @@
   animation: skeleton-shimmer 1.35s ease-in-out infinite;
 }
 
+/* Eye-Catching Promotional Ad Animations (Shopee Affiliate & Banner) */
+@keyframes ad-card-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ad-cta-shine-sweep {
+  0%,
+  58% {
+    transform: translateX(-140%) skewX(-24deg);
+  }
+  100% {
+    transform: translateX(270%) skewX(-24deg);
+  }
+}
+
+@keyframes ad-cta-glow {
+  0%,
+  100% {
+    box-shadow: 0 2px 8px rgba(238, 77, 45, 0.25);
+  }
+  50% {
+    box-shadow: 0 4px 16px rgba(238, 77, 45, 0.5);
+  }
+}
+
+@keyframes ad-img-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes ad-badge-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.88;
+  }
+}
+
+.ad-card-enter {
+  animation: ad-card-enter 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ad-cta-shine {
+  position: relative;
+  overflow: hidden;
+  animation: ad-cta-glow 2.8s ease-in-out infinite;
+}
+
+.ad-cta-shine::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  pointer-events: none;
+  animation: ad-cta-shine-sweep 3.2s ease-in-out infinite;
+}
+
+.ad-img-float {
+  animation: ad-img-float 3.4s ease-in-out infinite;
+}
+
+.ad-badge-pulse {
+  animation: ad-badge-pulse 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .skeleton-shimmer {
-    animation: none;
+  .skeleton-shimmer,
+  .ad-card-enter,
+  .ad-cta-shine,
+  .ad-cta-shine::after,
+  .ad-img-float,
+  .ad-badge-pulse {
+    animation: none !important;
   }
 }
 

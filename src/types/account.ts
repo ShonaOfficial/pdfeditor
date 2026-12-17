@@ -189,6 +189,7 @@ export type AffiliateAdPlacement = 'both' | 'banner' | 'video_modal';
 export interface AffiliateAdItem {
   id: string;
   title: string;
+  description?: string;
   priceText: string;
   originalPriceText: string;
   badgeText: string;

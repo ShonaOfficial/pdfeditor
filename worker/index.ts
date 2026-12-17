@@ -917,6 +917,7 @@ interface SiteSeoAdsSettings {
   affiliateItems: Array<{
     id: string;
     title: string;
+    description: string;
     priceText: string;
     originalPriceText: string;
     badgeText: string;
@@ -1276,9 +1277,10 @@ function normalizeSeoAdsPayload(
       affiliateItems.push({
         id: rawId || `aff-${i + 1}-${Date.now()}`,
         title,
+        description: cleanPlainLine(item.description, 220),
         priceText: cleanPlainLine(item.priceText, 40),
         originalPriceText: cleanPlainLine(item.originalPriceText, 40),
-        badgeText: cleanPlainLine(item.badgeText, 30) || 'Shopee Affiliate',
+        badgeText: cleanPlainLine(item.badgeText, 30) || 'Promo Shopee',
         ctaText: cleanPlainLine(item.ctaText, 32) || 'Beli di Shopee',
         imageUrl: imgUrl === '__INVALID__' ? '' : imgUrl,
         affiliateUrl: affUrl,

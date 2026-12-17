@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ClipboardPaste,
   Code2,
   Copy,
   ExternalLink,
@@ -19,10 +20,15 @@ import {
   Upload,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import type { AffiliateAdItem, AffiliateAdPlacement, SiteSeoAdsSettings } from '../types/account';
 import { apiClient, ApiError } from '../utils/apiClient';
-import { buildAffiliateBannerHtml, buildAffiliateVideoCardHtml } from '../utils/affiliateHtmlGenerator';
+import {
+  buildAffiliateBannerHtml,
+  buildAffiliateVideoCardHtml,
+  parseShopeeShareText,
+} from '../utils/affiliateHtmlGenerator';
 import { FreeAdBanner } from './FreeAdBanner';
 import { RewardedAdDownloadModal } from './RewardedAdDownloadModal';
 import { SandboxedAdFrame } from './SandboxedAdFrame';
@@ -36,6 +42,7 @@ interface AdminAffiliateAdsSectionProps {
 interface ProductDraft {
   id: string | null;
   title: string;
+  description: string;
   priceText: string;
   originalPriceText: string;
   badgeText: string;
@@ -49,9 +56,10 @@ interface ProductDraft {
 const EMPTY_DRAFT: ProductDraft = {
   id: null,
   title: '',
+  description: '',
   priceText: '',
   originalPriceText: '',
-  badgeText: 'Shopee Pilihan',
+  badgeText: 'Promo Shopee',
   ctaText: 'Beli di Shopee',
   imageUrl: '',
   affiliateUrl: '',
@@ -83,7 +91,6 @@ async function compressProductImageToDataUrl(file: File): Promise<string> {
     throw new Error('Ukuran file terlalu besar (maksimal 4 MB sebelum kompresi).');
   }
 
-  // Keep small GIFs intact if under 300 KB
   if (file.type === 'image/gif' && file.size <= 300 * 1024) {
     return new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -139,6 +146,8 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
   onToast,
 }) => {
   const [draft, setDraft] = useState<ProductDraft>(EMPTY_DRAFT);
+  const [rawShareText, setRawShareText] = useState<string>('');
+  const [lastDetected, setLastDetected] = useState<Array<'title' | 'description' | 'price' | 'url'>>([]);
   const [previewModeTab, setPreviewModeTab] = useState<'banner' | 'video'>('banner');
   const [showCodeBox, setShowCodeBox] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -153,9 +162,11 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
   const generatedBannerHtml = useMemo(
     () =>
       buildAffiliateBannerHtml({
-        title: draft.title || 'Sandal Gunung Pria Anti Slip Nyaman Dipakai',
-        priceText: draft.priceText || 'Rp 79.000',
-        originalPriceText: draft.originalPriceText || 'Rp 145.000',
+        title: draft.title || 'TEKIRO SOLDER 60 WATT / SOLDERING / TOOLS / PERKAKAS',
+        description:
+          draft.description || 'Harga spesial Rp85.555 • Dapatkan di Shopee sekarang!',
+        priceText: draft.priceText || 'Rp85.555',
+        originalPriceText: draft.originalPriceText,
         badgeText: draft.badgeText || 'Shopee Pilihan',
         ctaText: draft.ctaText || 'Beli di Shopee',
         imageUrl: draft.imageUrl,
@@ -167,9 +178,11 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
   const generatedVideoHtml = useMemo(
     () =>
       buildAffiliateVideoCardHtml({
-        title: draft.title || 'Sandal Gunung Pria Anti Slip Nyaman Dipakai',
-        priceText: draft.priceText || 'Rp 79.000',
-        originalPriceText: draft.originalPriceText || 'Rp 145.000',
+        title: draft.title || 'TEKIRO SOLDER 60 WATT / SOLDERING / TOOLS / PERKAKAS',
+        description:
+          draft.description || 'Harga spesial Rp85.555 • Dapatkan di Shopee sekarang!',
+        priceText: draft.priceText || 'Rp85.555',
+        originalPriceText: draft.originalPriceText,
         badgeText: draft.badgeText || 'Shopee Pilihan',
         ctaText: draft.ctaText || 'Cek Promo di Shopee',
         imageUrl: draft.imageUrl,
@@ -179,6 +192,56 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
   );
 
   const activeGeneratedHtml = previewModeTab === 'banner' ? generatedBannerHtml : generatedVideoHtml;
+
+  const applyParsedShareText = (input: string) => {
+    const clean = input.trim();
+    if (!clean) {
+      onToast('Tempel teks share Shopee terlebih dahulu.', 'warning');
+      return;
+    }
+    const parsed = parseShopeeShareText(clean);
+    if (parsed.detectedFields.length === 0) {
+      onToast('Tidak menemukan judul, harga, atau tautan dari teks tersebut.', 'warning');
+      return;
+    }
+
+    setDraft((prev) => ({
+      ...prev,
+      title: parsed.title || prev.title,
+      description: parsed.description || prev.description,
+      priceText: parsed.priceText || prev.priceText,
+      originalPriceText: parsed.originalPriceText || prev.originalPriceText,
+      affiliateUrl: parsed.affiliateUrl || prev.affiliateUrl,
+      badgeText: parsed.badgeText || prev.badgeText,
+      ctaText: parsed.ctaText || prev.ctaText,
+    }));
+    setLastDetected(parsed.detectedFields);
+
+    const summary = [
+      parsed.title ? 'Judul' : '',
+      parsed.description ? 'Deskripsi' : '',
+      parsed.priceText ? `Harga (${parsed.priceText})` : '',
+      parsed.affiliateUrl ? 'Link Shopee' : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    onToast(`Berhasil deteksi otomatis: ${summary}!`, 'success');
+  };
+
+  const handlePasteFromClipboardAndDetect = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        onToast('Clipboard kosong. Salin dulu teks bagikan dari aplikasi Shopee.', 'warning');
+        return;
+      }
+      setRawShareText(text);
+      applyParsedShareText(text);
+    } catch {
+      onToast('Browser memblokir baca clipboard otomatis. Tempel teks di kotak lalu klik Deteksi.', 'info');
+    }
+  };
 
   const persistSeoAds = async (nextSettings: SiteSeoAdsSettings, successMsg: string) => {
     setSaving(true);
@@ -250,12 +313,19 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
     e.preventDefault();
     if (!validateDraft()) return;
 
+    const autoDesc =
+      draft.description.trim() ||
+      (draft.priceText.trim()
+        ? `Promo spesial harga ${draft.priceText.trim()} • Dapatkan langsung di Shopee sekarang!`
+        : 'Promo produk pilihan — cek penawaran menarik di Shopee sekarang!');
+
     const cleanItem: AffiliateAdItem = {
       id: draft.id || createItemId(),
       title: draft.title.trim().slice(0, 140),
+      description: autoDesc.slice(0, 220),
       priceText: draft.priceText.trim().slice(0, 40),
       originalPriceText: draft.originalPriceText.trim().slice(0, 40),
-      badgeText: (draft.badgeText.trim() || 'Shopee Pilihan').slice(0, 32),
+      badgeText: (draft.badgeText.trim() || 'Promo Shopee').slice(0, 32),
       ctaText: (draft.ctaText.trim() || 'Beli di Shopee').slice(0, 40),
       imageUrl: draft.imageUrl.trim(),
       affiliateUrl: draft.affiliateUrl.trim(),
@@ -276,15 +346,19 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
     const nextSettings: SiteSeoAdsSettings = {
       ...seoAds,
       affiliateAdsEnabled: true,
+      affiliatePriorityOverAdsense: true,
+      showFreeBannerAd: true,
       affiliateItems: nextItems,
     };
 
     const saved = await persistSeoAds(
       nextSettings,
-      exists ? 'Produk Shopee Affiliate diperbarui.' : 'Produk Shopee Affiliate ditambahkan & aktif tayang.',
+      exists ? 'Produk Shopee Affiliate diperbarui.' : 'Produk Shopee Affiliate ditambahkan & langsung tayang!',
     );
     if (saved) {
       setDraft(EMPTY_DRAFT);
+      setRawShareText('');
+      setLastDetected([]);
     }
   };
 
@@ -294,6 +368,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
   ) => {
     const src: Partial<AffiliateAdItem> = sourceItem || {
       title: draft.title,
+      description: draft.description,
       priceText: draft.priceText,
       originalPriceText: draft.originalPriceText,
       badgeText: draft.badgeText,
@@ -304,7 +379,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
       active: draft.active,
     };
     if (!src.title?.trim()) {
-      onToast('Isi nama produk terlebih dahulu sebelum membuat HTML.', 'warning');
+      onToast('Isi nama produk (atau tempel teks share Shopee) terlebih dahulu.', 'warning');
       return;
     }
     if (!isValidHttpsUrl(src.affiliateUrl || '')) {
@@ -314,6 +389,10 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
 
     const bannerHtml = buildAffiliateBannerHtml(src);
     const videoHtml = buildAffiliateVideoCardHtml(src);
+    const composedDesc = [src.priceText, src.description || 'Dapatkan di Shopee sekarang!']
+      .filter(Boolean)
+      .join(' • ')
+      .slice(0, 180);
 
     const nextSettings: SiteSeoAdsSettings = {
       ...seoAds,
@@ -323,8 +402,9 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
             customBannerHtml: bannerHtml,
             customBannerImageUrl: src.imageUrl || seoAds.customBannerImageUrl,
             customBannerClickUrl: src.affiliateUrl || seoAds.customBannerClickUrl,
-            customBannerText: [src.title, src.priceText].filter(Boolean).join(' • ').slice(0, 180),
+            customBannerText: composedDesc,
             customBannerCtaText: (src.ctaText || 'Beli di Shopee').slice(0, 40),
+            rewardedVideoSponsorName: (src.title || 'Promo Shopee').slice(0, 60),
           }
         : {}),
       ...(target === 'video' || target === 'both'
@@ -332,17 +412,17 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
             rewardedVideoDownloadEnabled: true,
             rewardedVideoCustomHtml: videoHtml,
             rewardedVideoClickUrl: src.affiliateUrl || seoAds.rewardedVideoClickUrl,
-            rewardedVideoSponsorName: (src.badgeText || 'Shopee Affiliate').slice(0, 60),
+            rewardedVideoSponsorName: (src.title || src.badgeText || 'Promo Shopee').slice(0, 60),
           }
         : {}),
     };
 
     const label =
       target === 'both'
-        ? 'HTML Banner & Modal Unduh berhasil dibuat otomatis dan langsung terpasang!'
+        ? 'HTML Banner & Modal Unduh (beranimasi + deskripsi) berhasil dibuat & langsung terpasang!'
         : target === 'banner'
-          ? 'HTML Banner Shopee berhasil dibuat otomatis & terpasang!'
-          : 'HTML Kartu Modal Unduh Shopee berhasil dibuat otomatis & terpasang!';
+          ? 'HTML Banner Shopee beranimasi berhasil dibuat otomatis & terpasang!'
+          : 'HTML Kartu Modal Unduh Shopee beranimasi berhasil dibuat otomatis & terpasang!';
 
     await persistSeoAds(nextSettings, label);
     setShowCodeBox(true);
@@ -377,6 +457,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
     setDraft({
       id: item.id,
       title: item.title,
+      description: item.description || '',
       priceText: item.priceText,
       originalPriceText: item.originalPriceText,
       badgeText: item.badgeText,
@@ -415,8 +496,8 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                 </span>
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
-                Kelola banyak produk Shopee Affiliate sekaligus (tampil bergantian otomatis di Banner Bawah &amp; Modal
-                Unduh PDF) serta buat kode HTML promosi siap klik (Gambar + Link + CTA) hanya dalam 1x klik.
+                Tempel teks share dari aplikasi Shopee — <strong>1x klik otomatis mendeteksi</strong> Judul, Deskripsi,
+                Harga, &amp; Link Affiliate, lengkap dengan tampilan beranimasi menarik di Banner Bawah &amp; Modal Unduh.
               </p>
             </div>
           </div>
@@ -491,16 +572,84 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
 
       {/* Main Split: Form Tambah/Edit Produk + 1x Klik Generator HTML */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        {/* Left: Product Form */}
+        {/* Left: Smart Auto-Fill + Product Form */}
         <form
           onSubmit={(e) => void handleSaveProduct(e)}
           className="xl:col-span-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
         >
-          <div className="flex items-center justify-between gap-2">
+          {/* 1-Click Smart Shopee Share-Text Detector */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-orange-50 to-amber-50/70 dark:from-[#ee4d2d]/15 dark:to-slate-950 border border-orange-200 dark:border-orange-500/30 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#c2410c] dark:text-orange-300">
+                <Zap className="w-4 h-4 text-[#ee4d2d]" />
+                <span>1x Klik Isi Otomatis dari Teks Share Shopee</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handlePasteFromClipboardAndDetect()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-orange-200 dark:border-orange-500/30 hover:border-[#ee4d2d] text-[11px] font-bold text-[#ee4d2d] dark:text-orange-300 shadow-xs transition-colors"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                <span>Tempel &amp; Deteksi</span>
+              </button>
+            </div>
+
+            <textarea
+              rows={3}
+              value={rawShareText}
+              onChange={(e) => setRawShareText(e.target.value)}
+              placeholder="Tempel teks bagikan dari Shopee, contoh: Cek TEKIRO SOLDER 60 WATT / SOLDERING / TOOLS / PERKAKAS dengan harga Rp85.555. Dapatkan di Shopee sekarang! https://s.shopee.co.id/4VfCu4lnOt"
+              className="w-full px-3 py-2 rounded-xl text-[11px] leading-relaxed bg-white dark:bg-slate-950 border border-orange-200/90 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#ee4d2d]"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {lastDetected.length > 0 ? (
+                  <>
+                    {lastDetected.includes('title') && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                        ✓ Judul
+                      </span>
+                    )}
+                    {lastDetected.includes('description') && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                        ✓ Deskripsi
+                      </span>
+                    )}
+                    {lastDetected.includes('price') && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                        ✓ Harga
+                      </span>
+                    )}
+                    {lastDetected.includes('url') && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                        ✓ Link Shopee
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Deteksi otomatis judul, deskripsi, harga Rp &amp; tautan.
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => applyParsedShareText(rawShareText)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#ee4d2d] hover:bg-[#d73d1f] text-white text-[11px] font-extrabold shadow-xs transition-colors"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>Deteksi &amp; Isi Semua</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
             <div className="flex items-center gap-2">
               <Plus className="w-4 h-4 text-[#ee4d2d]" />
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                {draft.id ? 'Edit Produk Shopee Affiliate' : 'Tambah Produk Shopee Affiliate'}
+                {draft.id ? 'Edit Produk Shopee Affiliate' : 'Detail Produk Promosi'}
               </h3>
             </div>
             {draft.id && (
@@ -518,14 +667,28 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
           <div className="space-y-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                Nama / Judul Produk Promosi *
+                Judul Produk Promosi *
               </label>
               <input
                 type="text"
                 value={draft.title}
                 onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
-                placeholder="Contoh: Sandal Gunung Pria Anti Slip Original"
+                placeholder="Contoh: TEKIRO SOLDER 60 WATT / SOLDERING / TOOLS / PERKAKAS"
                 maxLength={140}
+                className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#ee4d2d]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Teks Deskriptif / Kalimat Promosi
+              </label>
+              <input
+                type="text"
+                value={draft.description}
+                onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+                placeholder="Contoh: Harga spesial Rp85.555 • Dapatkan di Shopee sekarang!"
+                maxLength={220}
                 className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#ee4d2d]"
               />
             </div>
@@ -538,7 +701,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                 type="url"
                 value={draft.affiliateUrl}
                 onChange={(e) => setDraft((prev) => ({ ...prev, affiliateUrl: e.target.value }))}
-                placeholder="https://s.shopee.co.id/xxxxxxx"
+                placeholder="https://s.shopee.co.id/4VfCu4lnOt"
                 className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#ee4d2d]"
               />
             </div>
@@ -552,7 +715,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                   type="text"
                   value={draft.priceText}
                   onChange={(e) => setDraft((prev) => ({ ...prev, priceText: e.target.value }))}
-                  placeholder="Rp 79.000"
+                  placeholder="Rp85.555"
                   maxLength={40}
                   className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#ee4d2d]"
                 />
@@ -565,7 +728,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                   type="text"
                   value={draft.originalPriceText}
                   onChange={(e) => setDraft((prev) => ({ ...prev, originalPriceText: e.target.value }))}
-                  placeholder="Rp 145.000"
+                  placeholder="Rp120.000"
                   maxLength={40}
                   className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#ee4d2d]"
                 />
@@ -581,7 +744,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                   type="text"
                   value={draft.badgeText}
                   onChange={(e) => setDraft((prev) => ({ ...prev, badgeText: e.target.value }))}
-                  placeholder="Shopee Pilihan"
+                  placeholder="Promo Shopee"
                   maxLength={32}
                   className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#ee4d2d]"
                 />
@@ -701,7 +864,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
           </div>
         </form>
 
-        {/* Right: 1-Click Automatic HTML Generator (Image + Link + CTA) */}
+        {/* Right: 1-Click Automatic Animated HTML Generator */}
         <div className="xl:col-span-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 flex flex-col justify-between gap-4">
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -711,10 +874,10 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    Generator HTML Otomatis (1x Klik)
+                    Generator HTML Beranimasi (1x Klik)
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Otomatis membuat kode HTML rapi lengkap dengan Gambar, Harga, Link Affiliate &amp; tombol CTA.
+                    Otomatis membuat HTML promosi lengkap: Gambar, Judul, Deskripsi, Harga, Link &amp; CTA berkilau.
                   </p>
                 </div>
               </div>
@@ -751,7 +914,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                 <span>
                   Pratinjau Langsung ({previewModeTab === 'banner' ? 'Banner Bawah' : 'Kartu Modal Unduh 16:9'})
                 </span>
-                <span className="text-emerald-600 dark:text-emerald-400">Klik Aktif</span>
+                <span className="text-emerald-600 dark:text-emerald-400">Animasi &amp; Klik Aktif</span>
               </div>
               {previewModeTab === 'banner' ? (
                 <div className="p-2 bg-white dark:bg-slate-950">
@@ -759,7 +922,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                     <SandboxedAdFrame
                       html={generatedBannerHtml}
                       title="Pratinjau HTML Banner Shopee"
-                      heightClassName="h-[58px]"
+                      heightClassName="h-[66px]"
                     />
                   </div>
                 </div>
@@ -864,8 +1027,8 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
               Daftar Produk Shopee Affiliate ({items.length}/30)
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Semua produk berstatus <strong>Aktif</strong> akan bergantian otomatis di Banner Bawah dan Modal Unduh
-              PDF.
+              Semua produk berstatus <strong>Aktif</strong> akan bergantian otomatis dengan animasi halus di Banner
+              Bawah &amp; Modal Unduh PDF.
             </p>
           </div>
         </div>
@@ -877,7 +1040,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
               Belum ada produk Shopee Affiliate di katalog.
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-              Tambahkan produk di formulir atas (isi judul, unggah gambar, tempel link Shopee Affiliate), lalu klik
+              Tempel teks bagikan dari aplikasi Shopee di kotak deteksi otomatis atas, unggah foto produk, lalu klik
               <strong> Tambah ke Katalog &amp; Tayangkan</strong>.
             </p>
           </div>
@@ -904,7 +1067,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="px-1.5 py-0.5 rounded bg-[#ee4d2d] text-white text-[9px] font-extrabold uppercase">
-                        {item.badgeText || 'Shopee'}
+                        {item.badgeText || 'Promo Shopee'}
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[9px] font-bold">
                         {item.placement === 'both'
@@ -924,14 +1087,20 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                       </span>
                     </div>
 
-                    <div className="text-xs font-bold text-slate-900 dark:text-white line-clamp-2 leading-snug">
+                    <div className="text-xs font-extrabold text-slate-900 dark:text-white line-clamp-2 leading-snug">
                       {item.title}
                     </div>
+
+                    {item.description && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
+                        {item.description}
+                      </p>
+                    )}
 
                     {(item.priceText || item.originalPriceText) && (
                       <div className="flex items-baseline gap-1.5">
                         {item.priceText && (
-                          <span className="text-xs font-extrabold text-[#ee4d2d]">{item.priceText}</span>
+                          <span className="text-xs font-black text-[#ee4d2d]">{item.priceText}</span>
                         )}
                         {item.originalPriceText && (
                           <span className="text-[10px] text-slate-400 line-through">{item.originalPriceText}</span>
@@ -959,7 +1128,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                       disabled={saving}
                       onClick={() => void handleApplyOneClickHtml('banner', item)}
                       className="px-2 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 dark:bg-orange-500/15 text-[#ee4d2d] dark:text-orange-300 text-[10px] font-bold inline-flex items-center gap-1"
-                      title="Buat HTML Banner dari produk ini & langsung terapkan"
+                      title="Buat HTML Banner beranimasi dari produk ini & langsung terapkan"
                     >
                       <Wand2 className="w-3 h-3" />
                       <span>HTML Banner</span>
@@ -969,7 +1138,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
                       disabled={saving}
                       onClick={() => void handleApplyOneClickHtml('video', item)}
                       className="px-2 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 dark:bg-orange-500/15 text-[#ee4d2d] dark:text-orange-300 text-[10px] font-bold inline-flex items-center gap-1"
-                      title="Buat HTML Modal Unduh dari produk ini & langsung terapkan"
+                      title="Buat HTML Modal Unduh beranimasi dari produk ini & langsung terapkan"
                     >
                       <Film className="w-3 h-3" />
                       <span>HTML Modal</span>

@@ -3290,11 +3290,11 @@ export default function App() {
           onScroll={handleWorkspaceScroll}
           className={`flex-1 overflow-auto studio-canvas-bg relative py-3.5 sm:py-6 px-2.5 sm:px-6 ${workspaceCursor}`}
         >
-          {/* Live Pinch-to-Zoom HUD indicator (compact top-center pill so it never blocks document headings) */}
+          {/* Live Pinch-to-Zoom HUD indicator (transient bottom-center pill inside workspace so it never overlaps toolbar or headings) */}
           <div
             ref={pinchHudRef}
             aria-hidden="true"
-            className="no-print fixed left-1/2 top-28 sm:top-32 -translate-x-1/2 z-50 px-3 py-1 rounded-full bg-slate-900/85 text-white font-mono text-xs font-bold tabular-nums shadow-lg pointer-events-none transition-opacity duration-200"
+            className="no-print fixed left-1/2 bottom-40 lg:bottom-14 -translate-x-1/2 z-50 px-3 py-1 rounded-full bg-slate-900/85 text-white font-mono text-xs font-bold tabular-nums shadow-lg pointer-events-none transition-opacity duration-200"
             style={{ opacity: 0 }}
           >
             {zoom}%
