@@ -184,6 +184,20 @@ export type RobotsDirective =
 export type TwitterCardType = 'summary_large_image' | 'summary';
 
 export type CustomAdMode = 'auto' | 'image' | 'html';
+export type AffiliateAdPlacement = 'both' | 'banner' | 'video_modal';
+
+export interface AffiliateAdItem {
+  id: string;
+  title: string;
+  priceText: string;
+  originalPriceText: string;
+  badgeText: string;
+  ctaText: string;
+  imageUrl: string;
+  affiliateUrl: string;
+  placement: AffiliateAdPlacement;
+  active: boolean;
+}
 
 export interface SiteSeoAdsSettings {
   // Basic SEO & Indexing
@@ -231,6 +245,12 @@ export interface SiteSeoAdsSettings {
   customBannerHtml: string;
   rewardedVideoPosterUrl: string;
   rewardedVideoCustomHtml: string;
+
+  // Shopee Affiliate / Product Ads Catalog
+  affiliateAdsEnabled: boolean;
+  affiliatePriorityOverAdsense: boolean;
+  affiliateRotateSeconds: number;
+  affiliateItems: AffiliateAdItem[];
 
   // Facebook / Meta & Social OpenGraph / Twitter
   facebookDomainVerification: string;

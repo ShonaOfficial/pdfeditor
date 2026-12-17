@@ -1,12 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Crown,
   Download,
   ExternalLink,
   Film,
   Lock,
   Play,
+  ShoppingBag,
   Volume2,
   VolumeX,
   X,
@@ -49,9 +52,25 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
   const [tabPaused, setTabPaused] = useState<boolean>(false);
   const [videoFailed, setVideoFailed] = useState<boolean>(false);
   const [adsenseUnfilled, setAdsenseUnfilled] = useState<boolean>(false);
+  const [affiliateIdx, setAffiliateIdx] = useState<number>(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const insRef = useRef<HTMLModElement | null>(null);
   const adPushedRef = useRef<boolean>(false);
+
+  const activeModalAffiliates = useMemo(() => {
+    if (!seoAds.affiliateAdsEnabled || !Array.isArray(seoAds.affiliateItems)) return [];
+    return seoAds.affiliateItems.filter(
+      (item) =>
+        item.active &&
+        (item.placement === 'both' || item.placement === 'video_modal') &&
+        item.affiliateUrl.startsWith('https://'),
+    );
+  }, [seoAds.affiliateAdsEnabled, seoAds.affiliateItems]);
+
+  const currentAffiliate =
+    activeModalAffiliates.length > 0
+      ? activeModalAffiliates[affiliateIdx % activeModalAffiliates.length]
+      : null;
 
   const safeVideoUrl = (seoAds.rewardedVideoUrl || '').startsWith('https://')
     ? seoAds.rewardedVideoUrl.trim()
@@ -73,12 +92,23 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     /^\d{6,20}$/.test(seoAds.adsenseBannerSlotId);
 
   const showVideoPlayer = Boolean(safeVideoUrl && !videoFailed);
-  const showCustomVideoHtml = !showVideoPlayer && Boolean(customVideoHtml);
-  const showPosterBanner = !showVideoPlayer && !showCustomVideoHtml && Boolean(safePosterImage);
+  const showAffiliateShowcase =
+    !showVideoPlayer &&
+    Boolean(currentAffiliate) &&
+    (seoAds.affiliatePriorityOverAdsense || !customVideoHtml);
+  const showCustomVideoHtml = !showVideoPlayer && !showAffiliateShowcase && Boolean(customVideoHtml);
+  const showPosterBanner =
+    !showVideoPlayer && !showAffiliateShowcase && !showCustomVideoHtml && Boolean(safePosterImage);
   const tryAdsenseInModal =
-    !showVideoPlayer && !showCustomVideoHtml && !showPosterBanner && hasAdsenseSlot && !adsenseUnfilled;
+    !showVideoPlayer &&
+    !showAffiliateShowcase &&
+    !showCustomVideoHtml &&
+    !showPosterBanner &&
+    hasAdsenseSlot &&
+    !adsenseUnfilled;
   const showFallbackBannerHtml =
     !showVideoPlayer &&
+    !showAffiliateShowcase &&
     !showCustomVideoHtml &&
     !showPosterBanner &&
     !tryAdsenseInModal &&
@@ -86,7 +116,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
 
   const ctaLabel = seoAds.customBannerCtaText?.trim() || 'Kunjungi Sponsor';
 
-  // Reset countdown every time modal opens
+  // Reset countdown and pick a random active Shopee product each time modal opens
   useEffect(() => {
     if (!open) return;
     setRemaining(totalSeconds);
@@ -95,7 +125,12 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     setAdsenseUnfilled(false);
     setTabPaused(false);
     adPushedRef.current = false;
-  }, [open, totalSeconds]);
+    if (activeModalAffiliates.length > 1) {
+      setAffiliateIdx(Math.floor(Math.random() * activeModalAffiliates.length));
+    } else {
+      setAffiliateIdx(0);
+    }
+  }, [open, totalSeconds, activeModalAffiliates.length]);
 
   // Pause countdown if user switches browser tab
   useEffect(() => {
@@ -171,7 +206,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-foxit-500/15 text-foxit-600 dark:text-foxit-400 flex items-center justify-center shrink-0">
-              <Film className="w-4 h-4" />
+              {showAffiliateShowcase ? <ShoppingBag className="w-4 h-4" /> : <Film className="w-4 h-4" />}
             </div>
             <div className="min-w-0">
               <h3 id="rewarded-ad-title" className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
@@ -193,20 +228,24 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
           </button>
         </div>
 
-        {/* Video / Custom Ad Stage */}
+        {/* Video / Shopee Affiliate / Custom Ad Stage */}
         <div className="p-4 space-y-3 overflow-y-auto">
-          <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
+          <div className="relative w-full min-h-[220px] sm:aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-center">
             {/* Top-left Sponsor Badge */}
-            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-xs border border-white/15 text-[11px] font-semibold text-white pointer-events-none">
+            <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-xs border border-white/15 text-[10px] sm:text-[11px] font-semibold text-white pointer-events-none">
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-              <span>Iklan • {seoAds.rewardedVideoSponsorName || 'Sponsor'}</span>
+              <span>
+                {showAffiliateShowcase && currentAffiliate
+                  ? `Iklan • ${currentAffiliate.badgeText || 'Shopee Affiliate'}`
+                  : `Iklan • ${seoAds.rewardedVideoSponsorName || 'Sponsor'}`}
+              </span>
             </div>
 
             {/* Top-right Countdown Badge */}
             <div
-              className={`absolute top-3 right-3 z-20 px-2.5 py-1 rounded-lg text-[11px] font-bold backdrop-blur-xs border pointer-events-none ${
+              className={`absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold backdrop-blur-xs border pointer-events-none ${
                 unlocked
-                  ? 'bg-emerald-500/90 text-white border-emerald-400/50'
+                  ? 'bg-emerald-500/95 text-white border-emerald-400/50'
                   : 'bg-slate-950/85 text-amber-300 border-white/15'
               }`}
             >
@@ -249,12 +288,96 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                   {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
               </>
+            ) : showAffiliateShowcase && currentAffiliate ? (
+              <div className="w-full h-full bg-gradient-to-br from-[#c2410c] via-[#ee4d2d] to-[#ea580c] p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4 relative">
+                {isSafeImageSrc(currentAffiliate.imageUrl) ? (
+                  <a
+                    href={currentAffiliate.affiliateUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    className="w-36 h-36 sm:w-44 sm:h-44 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center shrink-0 hover:scale-[1.02] transition-transform"
+                  >
+                    <img
+                      src={currentAffiliate.imageUrl}
+                      alt={currentAffiliate.title}
+                      className="w-full h-full object-contain rounded-lg"
+                    />
+                  </a>
+                ) : (
+                  <div className="w-32 h-32 rounded-2xl bg-white/15 border border-white/25 text-white flex items-center justify-center shrink-0">
+                    <ShoppingBag className="w-12 h-12" />
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
+                  <span className="inline-block px-2 py-0.5 rounded-md bg-white/20 border border-white/25 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                    {currentAffiliate.badgeText || 'Rekomendasi Shopee'}
+                  </span>
+                  <h4 className="text-sm sm:text-base font-extrabold text-white leading-snug line-clamp-3">
+                    {currentAffiliate.title}
+                  </h4>
+                  {(currentAffiliate.priceText || currentAffiliate.originalPriceText) && (
+                    <div className="flex items-baseline justify-center sm:justify-start gap-2 flex-wrap">
+                      {currentAffiliate.priceText && (
+                        <span className="text-lg sm:text-xl font-black text-amber-200">
+                          {currentAffiliate.priceText}
+                        </span>
+                      )}
+                      {currentAffiliate.originalPriceText && (
+                        <span className="text-xs text-orange-100/80 line-through">
+                          {currentAffiliate.originalPriceText}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div className="pt-1 flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+                    <a
+                      href={currentAffiliate.affiliateUrl}
+                      target="_blank"
+                      rel="noopener noreferrer sponsored"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-orange-50 text-[#ee4d2d] text-xs font-extrabold shadow-lg transition-colors"
+                    >
+                      <span>{currentAffiliate.ctaText || 'Beli di Shopee'}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                    {activeModalAffiliates.length > 1 && (
+                      <div className="inline-flex items-center gap-1 bg-black/20 rounded-lg p-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAffiliateIdx(
+                              (p) => (p - 1 + activeModalAffiliates.length) % activeModalAffiliates.length,
+                            )
+                          }
+                          className="p-1.5 rounded-md hover:bg-white/20 text-white"
+                          title="Produk sebelumnya"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-[10px] font-mono text-white/90 px-1">
+                          {(affiliateIdx % activeModalAffiliates.length) + 1}/{activeModalAffiliates.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAffiliateIdx((p) => (p + 1) % activeModalAffiliates.length)
+                          }
+                          className="p-1.5 rounded-md hover:bg-white/20 text-white"
+                          title="Produk berikutnya"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             ) : showCustomVideoHtml ? (
-              <div className="w-full h-full relative">
+              <div className="w-full h-full min-h-[220px] relative">
                 <SandboxedAdFrame
                   html={customVideoHtml}
                   title="Iklan Video / HTML Kustom"
-                  heightClassName="h-full"
+                  heightClassName="h-full min-h-[220px]"
                   darkBg
                 />
                 {safeClickUrl && (
@@ -270,30 +393,46 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                 )}
               </div>
             ) : showPosterBanner ? (
-              safeClickUrl ? (
+              <div className="w-full h-full bg-gradient-to-br from-orange-50 via-white to-slate-100 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900 p-4 pt-12 pb-5 flex flex-col sm:flex-row items-center justify-center gap-4">
                 <a
-                  href={safeClickUrl}
-                  target="_blank"
-                  rel="noopener noreferrer sponsored"
-                  className="w-full h-full relative flex items-center justify-center bg-slate-950 group"
+                  href={safeClickUrl || '#'}
+                  target={safeClickUrl ? '_blank' : undefined}
+                  rel={safeClickUrl ? 'noopener noreferrer sponsored' : undefined}
+                  onClick={(e) => {
+                    if (!safeClickUrl) e.preventDefault();
+                  }}
+                  className="max-h-44 sm:max-h-52 rounded-2xl bg-white p-2 shadow-md border border-slate-200/80 flex items-center justify-center overflow-hidden"
                 >
                   <img
                     src={safePosterImage}
                     alt={seoAds.rewardedVideoSponsorName || 'Banner Iklan'}
-                    className="w-full h-full object-contain"
+                    className="max-h-40 sm:max-h-48 w-auto object-contain rounded-lg"
                   />
-                  <span className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-foxit-500 group-hover:bg-foxit-600 text-white text-xs font-bold shadow-lg transition-colors">
-                    <span>{ctaLabel}</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </span>
                 </a>
-              ) : (
-                <img
-                  src={safePosterImage}
-                  alt={seoAds.rewardedVideoSponsorName || 'Banner Iklan'}
-                  className="w-full h-full object-contain bg-slate-950"
-                />
-              )
+                {(seoAds.customBannerText || safeClickUrl) && (
+                  <div className="text-center sm:text-left space-y-2 max-w-[220px]">
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      {seoAds.rewardedVideoSponsorName || 'Sponsor Promo'}
+                    </p>
+                    {seoAds.customBannerText && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-3">
+                        {seoAds.customBannerText}
+                      </p>
+                    )}
+                    {safeClickUrl && (
+                      <a
+                        href={safeClickUrl}
+                        target="_blank"
+                        rel="noopener noreferrer sponsored"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-bold shadow-md transition-colors"
+                      >
+                        <span>{ctaLabel}</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
             ) : tryAdsenseInModal ? (
               <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900">
                 <div className="w-full max-w-md min-h-[140px] flex items-center justify-center rounded-xl bg-white/5 border border-white/10 p-2">
@@ -319,11 +458,11 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                 )}
               </div>
             ) : showFallbackBannerHtml ? (
-              <div className="w-full h-full relative">
+              <div className="w-full h-full min-h-[220px] relative">
                 <SandboxedAdFrame
                   html={fallbackBannerHtml}
                   title="Iklan Fallback HTML"
-                  heightClassName="h-full"
+                  heightClassName="h-full min-h-[220px]"
                   darkBg
                 />
                 {safeClickUrl && (
@@ -375,10 +514,10 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
             )}
 
             {/* Bottom Progress Bar */}
-            <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/15 z-20 pointer-events-none">
+            <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-black/25 z-20 pointer-events-none">
               <div
                 className={`h-full transition-all duration-500 ${
-                  unlocked ? 'bg-emerald-400' : 'bg-foxit-500'
+                  unlocked ? 'bg-emerald-400' : 'bg-amber-300'
                 }`}
                 style={{ width: `${progressPercent}%` }}
               />

@@ -36,6 +36,126 @@ interface StatusBarProps {
   onChangeZoom: (delta: number) => void;
 }
 
+interface MobileZoomBarProps {
+  currentPage: number;
+  totalPages: number;
+  zoom: number;
+  isLoading?: boolean;
+  onGoToPage: (pageNum: number) => void;
+  onFitWidth: () => void;
+  onFitPage: () => void;
+  onChangeZoom: (delta: number) => void;
+}
+
+export const MobileZoomBar: React.FC<MobileZoomBarProps> = ({
+  currentPage,
+  totalPages,
+  zoom,
+  isLoading = false,
+  onGoToPage,
+  onFitWidth,
+  onFitPage,
+  onChangeZoom,
+}) => {
+  if (isLoading) {
+    return (
+      <div
+        aria-hidden="true"
+        className="no-print lg:hidden shrink-0 h-9 px-3 bg-white/95 dark:bg-slate-950/95 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2 select-none"
+      >
+        <div className="flex items-center gap-1.5">
+          <div className="w-12 h-5 rounded-md skeleton-shimmer" />
+          <div className="w-14 h-5 rounded-md skeleton-shimmer" />
+        </div>
+        <div className="w-28 h-6 rounded-lg skeleton-shimmer" />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      aria-label="Kontrol Zoom & Tampilan"
+      className="no-print lg:hidden shrink-0 h-9 px-2.5 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200/85 dark:border-slate-800/85 flex items-center justify-between gap-2 select-none z-30"
+    >
+      {/* Left: Fit & Page Quick Actions */}
+      <div className="flex items-center gap-1 min-w-0">
+        <button
+          type="button"
+          onClick={onFitWidth}
+          className="inline-flex items-center gap-1 px-2 h-6 rounded-md text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:scale-95 transition-all whitespace-nowrap"
+          title="Sesuaikan Lebar Layar"
+        >
+          <MoveHorizontal className="w-3 h-3 text-foxit-500 shrink-0" />
+          <span>Fit</span>
+        </button>
+        <button
+          type="button"
+          onClick={onFitPage}
+          className="inline-flex items-center gap-1 px-2 h-6 rounded-md text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-900 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:scale-95 transition-all whitespace-nowrap"
+          title="Satu Halaman Penuh"
+        >
+          <Maximize className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
+          <span>1 Hal</span>
+        </button>
+
+        {totalPages > 1 && (
+          <div className="inline-flex items-center gap-0.5 ml-0.5 pl-1.5 border-l border-slate-200 dark:border-slate-800 text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+            <button
+              type="button"
+              onClick={() => onGoToPage(currentPage - 1)}
+              disabled={currentPage <= 1}
+              aria-label="Halaman Sebelumnya"
+              className="w-5 h-5 rounded flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+            >
+              <ChevronLeft className="w-3 h-3" />
+            </button>
+            <span className="px-0.5 whitespace-nowrap">
+              {currentPage}/{totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => onGoToPage(currentPage + 1)}
+              disabled={currentPage >= totalPages}
+              aria-label="Halaman Berikutnya"
+              className="w-5 h-5 rounded flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
+            >
+              <ChevronRight className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Right: Clean Docked Zoom Control (- 47% +) */}
+      <div className="inline-flex items-center rounded-lg bg-slate-100/90 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-0.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => onChangeZoom(-15)}
+          aria-label="Perkecil"
+          className="w-7 h-6 rounded-md flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 active:scale-95 transition-all"
+        >
+          <Minus className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onFitWidth}
+          title="Ketuk untuk Fit Width"
+          className="px-1.5 h-6 text-[11px] font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100 min-w-[44px] text-center hover:text-foxit-600 dark:hover:text-foxit-400 transition-colors"
+        >
+          {zoom}%
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeZoom(15)}
+          aria-label="Perbesar"
+          className="w-7 h-6 rounded-md flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 active:scale-95 transition-all"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const MOBILE_NAV_SKELETON_WIDTHS = ['w-10', 'w-12', 'w-10', 'w-12', 'w-11'];
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -88,16 +208,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <div className="w-9 h-3 rounded-full skeleton-shimmer" />
           </div>
         </footer>
-
-        {/* Mobile Floating Zoom Pill Skeleton */}
-        <div
-          aria-hidden="true"
-          className="no-print lg:hidden fixed right-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-1.5 bg-white/92 dark:bg-slate-900/92 backdrop-blur-md px-2 py-1.5 rounded-full border border-slate-200/90 dark:border-slate-700/90 shadow-lg select-none"
-        >
-          <div className="w-7 h-7 rounded-full skeleton-shimmer" />
-          <div className="w-10 h-3 rounded-full skeleton-shimmer" />
-          <div className="w-7 h-7 rounded-full skeleton-shimmer" />
-        </div>
 
         {/* Mobile Bottom Navigation Footer Skeleton (< lg) */}
         <nav
@@ -240,34 +350,6 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           </span>
         </div>
       </footer>
-
-      {/* Smartphone & Tablet Floating Compact Zoom Pill (sits unobtrusively above bottom nav) */}
-      <div className="no-print lg:hidden fixed right-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] z-30 flex items-center gap-1 bg-white/92 dark:bg-slate-900/92 backdrop-blur-md px-1.5 py-1 rounded-full border border-slate-200/90 dark:border-slate-700/90 shadow-lg select-none">
-        <button
-          type="button"
-          onClick={() => onChangeZoom(-20)}
-          aria-label="Perkecil"
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-200 active:bg-slate-200 dark:active:bg-slate-700 transition-colors"
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onFitWidth}
-          title="Ketuk untuk Fit Width"
-          className="px-1.5 h-8 text-[11px] font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100 min-w-[44px] text-center"
-        >
-          {zoom}%
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeZoom(20)}
-          aria-label="Perbesar"
-          className="w-8 h-8 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-200 active:bg-slate-200 dark:active:bg-slate-700 transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" />
-        </button>
-      </div>
 
       {/* Smartphone & Tablet Responsive Bottom Navigation Bar (< lg) */}
       <nav

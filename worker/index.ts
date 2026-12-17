@@ -911,6 +911,22 @@ interface SiteSeoAdsSettings {
   rewardedVideoPosterUrl: string;
   rewardedVideoCustomHtml: string;
 
+  affiliateAdsEnabled: boolean;
+  affiliatePriorityOverAdsense: boolean;
+  affiliateRotateSeconds: number;
+  affiliateItems: Array<{
+    id: string;
+    title: string;
+    priceText: string;
+    originalPriceText: string;
+    badgeText: string;
+    ctaText: string;
+    imageUrl: string;
+    affiliateUrl: string;
+    placement: 'both' | 'banner' | 'video_modal';
+    active: boolean;
+  }>;
+
   facebookDomainVerification: string;
   facebookAppId: string;
   metaPixelId: string;
@@ -969,6 +985,11 @@ const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   customBannerHtml: '',
   rewardedVideoPosterUrl: '',
   rewardedVideoCustomHtml: '',
+
+  affiliateAdsEnabled: true,
+  affiliatePriorityOverAdsense: true,
+  affiliateRotateSeconds: 12,
+  affiliateItems: [],
 
   facebookDomainVerification: '',
   facebookAppId: '',
@@ -1197,6 +1218,76 @@ function normalizeSeoAdsPayload(
 
   const rewardedVideoCustomHtml = cleanMultiLineText(raw.rewardedVideoCustomHtml, 8000);
 
+  const affiliateAdsEnabled =
+    typeof raw.affiliateAdsEnabled === 'boolean'
+      ? raw.affiliateAdsEnabled
+      : DEFAULT_SITE_SEO_ADS.affiliateAdsEnabled;
+  const affiliatePriorityOverAdsense =
+    typeof raw.affiliatePriorityOverAdsense === 'boolean'
+      ? raw.affiliatePriorityOverAdsense
+      : DEFAULT_SITE_SEO_ADS.affiliatePriorityOverAdsense;
+  const rawRotate = Number(raw.affiliateRotateSeconds ?? DEFAULT_SITE_SEO_ADS.affiliateRotateSeconds);
+  const affiliateRotateSeconds = Number.isFinite(rawRotate)
+    ? Math.max(5, Math.min(120, Math.round(rawRotate)))
+    : DEFAULT_SITE_SEO_ADS.affiliateRotateSeconds;
+
+  const affiliateItems: SiteSeoAdsSettings['affiliateItems'] = [];
+  if (Array.isArray(raw.affiliateItems)) {
+    const sliced = raw.affiliateItems.slice(0, 30);
+    for (let i = 0; i < sliced.length; i++) {
+      const item = sliced[i] as Record<string, unknown>;
+      if (!item || typeof item !== 'object') continue;
+      const title = cleanPlainLine(item.title, 120);
+      if (!title) {
+        if (strict) {
+          return { value: DEFAULT_SITE_SEO_ADS, error: `Nama produk Shopee Affiliate #${i + 1} wajib diisi.` };
+        }
+        continue;
+      }
+      const affUrl = sanitizeHttpsUrl(item.affiliateUrl, false);
+      if (!affUrl || affUrl === '__INVALID__') {
+        if (strict) {
+          return {
+            value: DEFAULT_SITE_SEO_ADS,
+            error: `Link Shopee Affiliate untuk "${title}" harus berupa tautan HTTPS yang valid (mis. https://s.shopee.co.id/...).`,
+          };
+        }
+        continue;
+      }
+      const rawImg = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+      if (rawImg.length > MAX_BRANDING_IMAGE_CHARS && strict) {
+        return {
+          value: DEFAULT_SITE_SEO_ADS,
+          error: `Ukuran gambar produk "${title}" terlalu besar (maksimal ~450 KB).`,
+        };
+      }
+      const imgUrl = rawImg === '' ? '' : sanitizeBrandingImageUrl(rawImg, '__INVALID__');
+      if (imgUrl === '__INVALID__' && strict) {
+        return {
+          value: DEFAULT_SITE_SEO_ADS,
+          error: `Format gambar produk "${title}" tidak valid. Gunakan upload PNG/JPG/WebP/GIF atau tautan HTTPS.`,
+        };
+      }
+      const rawId = cleanPlainLine(item.id, 60).replace(/[^a-zA-Z0-9_-]/g, '');
+      const rawPlacement = typeof item.placement === 'string' ? item.placement.trim() : 'both';
+      const placement: 'both' | 'banner' | 'video_modal' =
+        rawPlacement === 'banner' || rawPlacement === 'video_modal' ? rawPlacement : 'both';
+
+      affiliateItems.push({
+        id: rawId || `aff-${i + 1}-${Date.now()}`,
+        title,
+        priceText: cleanPlainLine(item.priceText, 40),
+        originalPriceText: cleanPlainLine(item.originalPriceText, 40),
+        badgeText: cleanPlainLine(item.badgeText, 30) || 'Shopee Affiliate',
+        ctaText: cleanPlainLine(item.ctaText, 32) || 'Beli di Shopee',
+        imageUrl: imgUrl === '__INVALID__' ? '' : imgUrl,
+        affiliateUrl: affUrl,
+        placement,
+        active: typeof item.active === 'boolean' ? item.active : true,
+      });
+    }
+  }
+
   const rawFbAppId = cleanPlainLine(raw.facebookAppId, 30);
   let facebookAppId = '';
   if (rawFbAppId) {
@@ -1300,6 +1391,11 @@ function normalizeSeoAdsPayload(
       customBannerHtml,
       rewardedVideoPosterUrl: rewardedVideoPosterUrl === '__INVALID__' ? '' : rewardedVideoPosterUrl,
       rewardedVideoCustomHtml,
+
+      affiliateAdsEnabled,
+      affiliatePriorityOverAdsense,
+      affiliateRotateSeconds,
+      affiliateItems,
 
       facebookDomainVerification: fbDomVer.val,
       facebookAppId,

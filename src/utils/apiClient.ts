@@ -70,6 +70,11 @@ export const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   rewardedVideoPosterUrl: '',
   rewardedVideoCustomHtml: '',
 
+  affiliateAdsEnabled: true,
+  affiliatePriorityOverAdsense: true,
+  affiliateRotateSeconds: 12,
+  affiliateItems: [],
+
   facebookDomainVerification: '',
   facebookAppId: '',
   metaPixelId: '',

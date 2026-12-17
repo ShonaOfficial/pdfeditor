@@ -70,7 +70,7 @@ import { RightInspector } from './components/RightInspector';
 import { PageCanvas } from './components/PageCanvas';
 import { FloatingTextToolbar } from './components/FloatingTextToolbar';
 import { FindReplacePanel } from './components/FindReplacePanel';
-import { StatusBar } from './components/StatusBar';
+import { MobileZoomBar, StatusBar } from './components/StatusBar';
 import {
   HeaderFooterModal,
   ProgressModal,
@@ -3290,11 +3290,11 @@ export default function App() {
           onScroll={handleWorkspaceScroll}
           className={`flex-1 overflow-auto studio-canvas-bg relative py-3.5 sm:py-6 px-2.5 sm:px-6 ${workspaceCursor}`}
         >
-          {/* Live Pinch-to-Zoom HUD indicator */}
+          {/* Live Pinch-to-Zoom HUD indicator (compact top-center pill so it never blocks document headings) */}
           <div
             ref={pinchHudRef}
             aria-hidden="true"
-            className="no-print fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 px-4 py-2 rounded-2xl bg-slate-900/85 text-white font-mono text-base font-bold tabular-nums shadow-xl pointer-events-none transition-opacity duration-200"
+            className="no-print fixed left-1/2 top-28 sm:top-32 -translate-x-1/2 z-50 px-3 py-1 rounded-full bg-slate-900/85 text-white font-mono text-xs font-bold tabular-nums shadow-lg pointer-events-none transition-opacity duration-200"
             style={{ opacity: 0 }}
           >
             {zoom}%
@@ -3438,7 +3438,7 @@ export default function App() {
           <div
             ref={pagesContainerRef}
             id="pages-container"
-            className={`w-max min-w-full mx-auto flex flex-col items-center gap-6 pb-24 lg:pb-12 ${
+            className={`w-max min-w-full mx-auto flex flex-col items-center gap-6 pb-8 lg:pb-12 ${
               activeTool === 'edit' && !compareMode ? 'edit-mode-active' : ''
             }`}
           >
@@ -3504,6 +3504,20 @@ export default function App() {
           />
         )}
       </div>
+
+      {/* Clean Docked Mobile Zoom & Fit Strip (sits neatly above FreeAdBanner — zero overlap!) */}
+      {activeDoc && (
+        <MobileZoomBar
+          currentPage={currentPage}
+          totalPages={activeDoc.pages.length}
+          zoom={zoom}
+          isLoading={bootstrapLoading}
+          onGoToPage={handleGoToPage}
+          onFitWidth={handleFitWidth}
+          onFitPage={handleFitPage}
+          onChangeZoom={(d) => setZoom((z) => Math.max(30, Math.min(350, z + d)))}
+        />
+      )}
 
       {/* Free-User Ad Banner (hidden automatically for Premium & Admin when FreeAds is enabled) */}
       <FreeAdBanner

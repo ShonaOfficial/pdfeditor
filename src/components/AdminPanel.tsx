@@ -28,6 +28,7 @@ import {
   Save,
   Search,
   Shield,
+  ShoppingBag,
   Sliders,
   Sparkles,
   Sun,
@@ -67,8 +68,19 @@ import {
   getBaseReferencePackage,
 } from '../utils/apiClient';
 import { AdminSeoAdsSection } from './AdminSeoAdsSection';
+import { AdminAffiliateAdsSection } from './AdminAffiliateAdsSection';
 
-type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'branding' | 'seo' | 'users' | 'files' | 'database';
+type AdminTab =
+  | 'overview'
+  | 'features'
+  | 'plans'
+  | 'vouchers'
+  | 'branding'
+  | 'seo'
+  | 'affiliate'
+  | 'users'
+  | 'files'
+  | 'database';
 type DurationUnit = 'day' | 'month' | 'year';
 type VoucherDurationUnit = DurationUnit | 'permanent';
 
@@ -1084,6 +1096,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'vouchers', label: 'Voucher & Promo', icon: <Ticket className="w-4 h-4" /> },
     { id: 'branding', label: 'Logo & Favicon', icon: <ImageIcon className="w-4 h-4" /> },
     { id: 'seo', label: 'SEO, Search & AdSense', icon: <Globe className="w-4 h-4" /> },
+    { id: 'affiliate', label: 'Shopee Affiliate', icon: <ShoppingBag className="w-4 h-4" /> },
     { id: 'users', label: 'Pengguna', icon: <Users className="w-4 h-4" /> },
     { id: 'files', label: 'Semua Dokumen', icon: <FolderOpen className="w-4 h-4" /> },
     { id: 'database', label: 'Database D1', icon: <Database className="w-4 h-4" /> },
@@ -3534,6 +3547,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <AdminSeoAdsSection
               seoAds={seoAds}
               branding={branding}
+              onSeoAdsUpdated={onSeoAdsUpdated}
+              onToast={onToast}
+            />
+          )}
+
+          {/* 10. SHOPEE AFFILIATE ADS & 1-CLICK HTML GENERATOR */}
+          {activeTab === 'affiliate' && (
+            <AdminAffiliateAdsSection
+              seoAds={seoAds}
               onSeoAdsUpdated={onSeoAdsUpdated}
               onToast={onToast}
             />
