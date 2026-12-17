@@ -793,6 +793,78 @@ function sanitizeFilenameForHeader(name: string): string {
   return clean.toLowerCase().endsWith('.pdf') ? clean : `${clean}.pdf`;
 }
 
+interface SiteBranding {
+  siteName: string;
+  siteTagline: string;
+  logoUrl: string;
+  faviconUrl: string;
+}
+
+const DEFAULT_SITE_BRANDING: SiteBranding = {
+  siteName: 'PurrPDF',
+  siteTagline: 'Visual PDF Editor',
+  logoUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
+  faviconUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
+};
+
+const MAX_BRANDING_IMAGE_CHARS = 600_000;
+
+function sanitizeBrandingImageUrl(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const val = raw.trim();
+  if (!val) return '';
+  if (val.length > MAX_BRANDING_IMAGE_CHARS) return fallback;
+  // Allow safe local asset paths (no directory traversal or protocol-relative //)
+  if (val.startsWith('/assets/') && !val.includes('..') && !val.startsWith('//')) {
+    return val;
+  }
+  // Allow strictly raster data URLs (block SVG/HTML/JS schemes)
+  if (/^data:image\/(png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i.test(val)) {
+    return val;
+  }
+  // Allow strictly HTTPS URLs
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject malformed URLs
+  }
+  return fallback;
+}
+
+async function getSiteBranding(env: WorkerEnv): Promise<SiteBranding> {
+  try {
+    const row = await sqlQueryOne<{ config_value: string }>(
+      env,
+      `SELECT config_value FROM app_config WHERE config_key = ?`,
+      ['site_branding'],
+    );
+    if (!row?.config_value) return { ...DEFAULT_SITE_BRANDING };
+    const parsed = JSON.parse(row.config_value) as Record<string, unknown>;
+    const siteName =
+      typeof parsed.siteName === 'string' && parsed.siteName.trim()
+        ? parsed.siteName.trim().slice(0, 60)
+        : DEFAULT_SITE_BRANDING.siteName;
+    const siteTagline =
+      typeof parsed.siteTagline === 'string'
+        ? parsed.siteTagline.trim().slice(0, 120)
+        : DEFAULT_SITE_BRANDING.siteTagline;
+    const logoUrl =
+      parsed.logoUrl === ''
+        ? ''
+        : sanitizeBrandingImageUrl(parsed.logoUrl, DEFAULT_SITE_BRANDING.logoUrl);
+    const faviconUrl =
+      parsed.faviconUrl === ''
+        ? DEFAULT_SITE_BRANDING.faviconUrl
+        : sanitizeBrandingImageUrl(parsed.faviconUrl, DEFAULT_SITE_BRANDING.faviconUrl);
+    return { siteName, siteTagline, logoUrl, faviconUrl };
+  } catch {
+    return { ...DEFAULT_SITE_BRANDING };
+  }
+}
+
 function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): Response {
   const payload = success
     ? { type: 'OAUTH_AUTH_SUCCESS' }
@@ -804,7 +876,7 @@ function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): Respo
 
   const html = `<!doctype html>
 <html lang="id">
-  <head><meta charset="utf-8" /><title>PDF Studio Pro — Login Google</title></head>
+  <head><meta charset="utf-8" /><title>PurrPDF — Login Google</title></head>
   <body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0f172a;color:#f8fafc;">
     <div style="text-align:center;padding:24px;"><p style="font-size:15px;font-weight:600;">${statusText}</p></div>
     <script>
@@ -1073,17 +1145,19 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     // 1. Bootstrap
     if (method === 'GET' && path === '/api/bootstrap') {
       const auth = await resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null }));
-      const [featureRows, planRow, packageRows, adminCountRow] = await Promise.all([
+      const [featureRows, planRow, packageRows, adminCountRow, branding] = await Promise.all([
         sqlQuery<FeatureFlagRow>(env, `SELECT * FROM feature_flags ORDER BY sort_order ASC, feature_key ASC`),
         sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
         sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages WHERE active = 1 ORDER BY sort_order ASC, created_at ASC`),
         sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`),
+        getSiteBranding(env),
       ]);
       return jsonResponse({
         user: auth.user ? serializeUser(auth.user) : null,
         features: featureRows.map(mapFeatureRow),
         planSettings: mapPlanSettings(planRow),
         planPackages: packageRows.map(mapPlanPackage),
+        branding,
         googleOAuthConfigured: googleConfigured,
         hasAdmin: Number(adminCountRow?.total || 0) > 0,
         adminPasscodeConfigured: Boolean(cleanEnv(env.ADMIN_PASSCODE)),
@@ -1722,6 +1796,50 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         return jsonResponse({ planSettings: mapPlanSettings(updated) });
       }
 
+      // Admin Site Branding (Name, Tagline, Logo, Favicon)
+      if (method === 'PUT' && path === '/api/admin/branding') {
+        const body = await readJsonBody(request);
+        const siteName =
+          typeof body.siteName === 'string' && body.siteName.trim()
+            ? body.siteName.trim().slice(0, 60)
+            : DEFAULT_SITE_BRANDING.siteName;
+        const siteTagline =
+          typeof body.siteTagline === 'string'
+            ? body.siteTagline.trim().slice(0, 120)
+            : DEFAULT_SITE_BRANDING.siteTagline;
+
+        const rawLogo = typeof body.logoUrl === 'string' ? body.logoUrl.trim() : '';
+        const rawFavicon = typeof body.faviconUrl === 'string' ? body.faviconUrl.trim() : '';
+
+        if (rawLogo.length > MAX_BRANDING_IMAGE_CHARS || rawFavicon.length > MAX_BRANDING_IMAGE_CHARS) {
+          return jsonResponse({ error: 'Ukuran gambar logo/favicon terlalu besar (maksimal ~450 KB).' }, 400);
+        }
+
+        const logoUrl = rawLogo === '' ? '' : sanitizeBrandingImageUrl(rawLogo, '__INVALID__');
+        if (logoUrl === '__INVALID__') {
+          return jsonResponse(
+            { error: 'URL/format Logo tidak valid. Gunakan upload PNG/JPG/WebP atau tautan HTTPS yang aman.' },
+            400,
+          );
+        }
+
+        const faviconUrl = rawFavicon === '' ? DEFAULT_SITE_BRANDING.faviconUrl : sanitizeBrandingImageUrl(rawFavicon, '__INVALID__');
+        if (faviconUrl === '__INVALID__') {
+          return jsonResponse(
+            { error: 'URL/format Favicon tidak valid. Gunakan upload PNG/JPG/WebP/ICO atau tautan HTTPS yang aman.' },
+            400,
+          );
+        }
+
+        const nextBranding: SiteBranding = { siteName, siteTagline, logoUrl, faviconUrl };
+        await sqlExecute(
+          env,
+          `INSERT OR REPLACE INTO app_config (config_key, config_value, updated_at) VALUES (?, ?, datetime('now'))`,
+          ['site_branding', JSON.stringify(nextBranding)],
+        );
+        return jsonResponse({ branding: nextBranding });
+      }
+
       // Admin Plan Packages CRUD
       if (method === 'GET' && path === '/api/admin/packages') {
         const rows = await sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages ORDER BY sort_order ASC, created_at ASC`);
@@ -2149,6 +2267,6 @@ export default {
       });
     }
 
-    return new Response('PDF Studio Pro Worker active', { status: 200 });
+    return new Response('PurrPDF Worker active', { status: 200 });
   },
 };

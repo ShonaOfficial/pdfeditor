@@ -31,6 +31,7 @@ import type {
   FeatureFlag,
   PlanPackage,
   PlanSettings,
+  SiteBranding,
   VoucherPreview,
   VoucherRedemption,
 } from '../types/account';
@@ -52,6 +53,7 @@ interface UserDashboardProps {
   features: FeatureFlag[];
   planSettings: PlanSettings;
   planPackages: PlanPackage[];
+  branding: SiteBranding;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onNavigateEditor: () => void;
@@ -71,6 +73,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   features,
   planSettings,
   planPackages,
+  branding,
   darkMode,
   onToggleDarkMode,
   onNavigateEditor,
@@ -330,7 +333,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4 text-slate-500" />
-            <span>PDF Studio Pro</span>
+            <span>{branding.siteName}</span>
           </button>
           <button
             type="button"
@@ -386,10 +389,20 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       {/* Left Sidebar Navigation */}
       <aside className="hidden md:flex w-64 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
         <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
-          <div className="w-8 h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4" />
-          </div>
-          <span className="font-extrabold text-sm tracking-tight whitespace-nowrap">PDF Studio Pro</span>
+          {branding.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.siteName}
+              className="w-8 h-8 rounded-xl object-contain bg-white border border-slate-200/80 dark:border-slate-700/80 p-0.5 shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
+            </div>
+          )}
+          <span className="font-extrabold text-sm tracking-tight whitespace-nowrap truncate">
+            {branding.siteName}
+          </span>
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">

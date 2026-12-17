@@ -318,7 +318,7 @@ export async function importPdfFileToDocument(
     author: '',
     subject: '',
     keywords: '',
-    creator: 'PDF Studio Pro',
+    creator: 'PurrPDF',
     stripMetadata: false,
   };
   try {

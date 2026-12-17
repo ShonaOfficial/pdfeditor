@@ -633,7 +633,7 @@ export async function exportDocumentWithOptions(
         subject: doc.metadata.subject || '',
         author: doc.metadata.author || '',
         keywords: doc.metadata.keywords || '',
-        creator: doc.metadata.creator || 'PDF Studio Pro',
+        creator: doc.metadata.creator || 'PurrPDF',
       });
     }
   }

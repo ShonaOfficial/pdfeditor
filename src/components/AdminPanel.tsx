@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
+  Image as ImageIcon,
   Infinity as InfinityIcon,
   LayoutDashboard,
   Loader2,
@@ -31,6 +32,7 @@ import {
   Sun,
   Ticket,
   Trash2,
+  Upload,
   Users,
   Wand2,
   X,
@@ -44,6 +46,7 @@ import type {
   PlanPackage,
   PlanSettings,
   PlanTier,
+  SiteBranding,
   UserRole,
   VoucherItem,
   VoucherRedemption,
@@ -53,6 +56,7 @@ import {
   apiClient,
   ApiError,
   calculatePackageSavings,
+  DEFAULT_SITE_BRANDING,
   formatBytes,
   formatDateId,
   formatDateTimeId,
@@ -61,7 +65,7 @@ import {
   getBaseReferencePackage,
 } from '../utils/apiClient';
 
-type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'users' | 'files' | 'database';
+type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'branding' | 'users' | 'files' | 'database';
 type DurationUnit = 'day' | 'month' | 'year';
 type VoucherDurationUnit = DurationUnit | 'permanent';
 
@@ -117,6 +121,7 @@ interface AdminPanelProps {
   features: FeatureFlag[];
   planSettings: PlanSettings;
   planPackages: PlanPackage[];
+  branding: SiteBranding;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onNavigateEditor: () => void;
@@ -125,6 +130,7 @@ interface AdminPanelProps {
   onFeaturesUpdated: (features: FeatureFlag[]) => void;
   onPlanSettingsUpdated: (settings: PlanSettings) => void;
   onPlanPackagesUpdated: (packages: PlanPackage[]) => void;
+  onBrandingUpdated: (branding: SiteBranding) => void;
   onLogout: () => Promise<void>;
   onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -135,6 +141,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   features,
   planSettings,
   planPackages,
+  branding,
   darkMode,
   onToggleDarkMode,
   onNavigateEditor,
@@ -143,6 +150,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onFeaturesUpdated,
   onPlanSettingsUpdated,
   onPlanPackagesUpdated,
+  onBrandingUpdated,
   onLogout,
   onToast,
 }) => {
@@ -226,9 +234,103 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   const [fileSearch, setFileSearch] = useState('');
 
+  // Branding (Logo, Favicon & Site Name) form state
+  const [brandingForm, setBrandingForm] = useState<SiteBranding>(branding);
+  const [savingBranding, setSavingBranding] = useState(false);
+  const logoUploadRef = useRef<HTMLInputElement | null>(null);
+  const faviconUploadRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     setPlanForm(planSettings);
   }, [planSettings]);
+
+  useEffect(() => {
+    setBrandingForm(branding);
+  }, [branding]);
+
+  const optimizeUploadedBrandingImage = (file: File, maxDim: number): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (!file.type.startsWith('image/') || file.type.includes('svg')) {
+        reject(new Error('Gunakan gambar PNG, JPG, WebP, atau ICO (bukan SVG).'));
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        reject(new Error('Ukuran file gambar maksimal 5 MB.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+      reader.onload = () => {
+        const src = String(reader.result || '');
+        const img = new window.Image();
+        img.onerror = () => reject(new Error('File gambar tidak dapat diproses.'));
+        img.onload = () => {
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(16, Math.round((img.width || maxDim) * scale));
+          const h = Math.max(16, Math.round((img.height || maxDim) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Gagal menyiapkan kanvas gambar.'));
+            return;
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, w, h);
+          let out = canvas.toDataURL('image/png');
+          if (out.length > 350_000) {
+            out = canvas.toDataURL('image/webp', 0.9);
+          }
+          if (out.length > 550_000) {
+            reject(new Error('Hasil gambar terlalu besar. Gunakan gambar dengan resolusi lebih kecil.'));
+            return;
+          }
+          resolve(out);
+        };
+        img.src = src;
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleUploadBrandingImage = async (file: File, kind: 'logo' | 'favicon') => {
+    try {
+      const dataUrl = await optimizeUploadedBrandingImage(file, kind === 'favicon' ? 128 : 384);
+      setBrandingForm((prev) =>
+        kind === 'logo' ? { ...prev, logoUrl: dataUrl } : { ...prev, faviconUrl: dataUrl }
+      );
+      onToast(
+        kind === 'logo'
+          ? 'Pratinjau logo diperbarui. Klik "Simpan Logo & Branding" untuk menerapkan.'
+          : 'Pratinjau favicon diperbarui. Klik "Simpan Logo & Branding" untuk menerapkan.',
+        'info'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal memproses gambar.', 'error');
+    }
+  };
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBranding(true);
+    try {
+      const payload: SiteBranding = {
+        siteName: brandingForm.siteName.trim() || DEFAULT_SITE_BRANDING.siteName,
+        siteTagline: brandingForm.siteTagline.trim(),
+        logoUrl: brandingForm.logoUrl.trim(),
+        faviconUrl: brandingForm.faviconUrl.trim() || DEFAULT_SITE_BRANDING.faviconUrl,
+      };
+      const res = await apiClient.updateAdminBranding(payload);
+      onBrandingUpdated(res.branding);
+      setBrandingForm(res.branding);
+      onToast('Logo, favicon & nama brand berhasil disimpan!', 'success');
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan branding.', 'error');
+    } finally {
+      setSavingBranding(false);
+    }
+  };
 
   const isAdmin = user?.role === 'admin';
 
@@ -907,14 +1009,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4 text-slate-500" />
-            <span>PDF Studio Pro</span>
+            <span>{branding.siteName}</span>
           </button>
           <button
             type="button"
             onClick={onOpenAdminLogin}
             className="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold whitespace-nowrap"
           >
-            Masuk / Klaim Admin
+            Masuk Akun Admin
           </button>
         </header>
         <main className="flex-1 flex items-center justify-center p-6">
@@ -925,7 +1027,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="space-y-1.5">
               <h1 className="text-lg font-bold">Akses Khusus Administrator</h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Masuk dengan akun Admin atau masukkan ADMIN_PASSCODE untuk mengatur fitur Free/Premium, harga paket, kode voucher, dan pengguna.
+                Silakan masuk menggunakan akun Administrator untuk mengelola fitur, paket harga, voucher, logo, dan pengguna.
               </p>
             </div>
             <div className="flex items-center justify-center gap-2 pt-2">
@@ -934,7 +1036,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 onClick={onOpenAdminLogin}
                 className="px-5 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold"
               >
-                Aktifkan / Login Admin
+                Masuk Sekarang
               </button>
               <button
                 type="button"
@@ -955,6 +1057,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'features', label: 'Fitur Free & Premium', icon: <Sliders className="w-4 h-4" /> },
     { id: 'plans', label: 'Paket & Harga', icon: <Crown className="w-4 h-4" /> },
     { id: 'vouchers', label: 'Voucher & Promo', icon: <Ticket className="w-4 h-4" /> },
+    { id: 'branding', label: 'Logo & Favicon', icon: <ImageIcon className="w-4 h-4" /> },
     { id: 'users', label: 'Pengguna', icon: <Users className="w-4 h-4" /> },
     { id: 'files', label: 'Semua Dokumen', icon: <FolderOpen className="w-4 h-4" /> },
     { id: 'database', label: 'Database D1', icon: <Database className="w-4 h-4" /> },
@@ -967,10 +1070,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* Sidebar */}
       <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
         <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
-          <div className="w-8 h-8 rounded-xl bg-slate-900 dark:bg-foxit-500 text-white flex items-center justify-center shrink-0">
-            <Shield className="w-4 h-4" />
-          </div>
-          <span className="font-extrabold text-sm tracking-tight whitespace-nowrap">Admin Studio</span>
+          {branding.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.siteName}
+              className="w-8 h-8 rounded-xl object-contain bg-white border border-slate-200/80 dark:border-slate-700/80 p-0.5 shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-xl bg-slate-900 dark:bg-foxit-500 text-white flex items-center justify-center shrink-0">
+              <Shield className="w-4 h-4" />
+            </div>
+          )}
+          <span className="font-extrabold text-sm tracking-tight whitespace-nowrap truncate">
+            Admin {branding.siteName}
+          </span>
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
@@ -3037,6 +3150,289 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               )}
             </div>
+          )}
+          {/* 8. LOGO, FAVICON & BRANDING */}
+          {activeTab === 'branding' && (
+            <form onSubmit={(e) => void handleSaveBranding(e)} className="space-y-5 max-w-4xl">
+              <input
+                ref={logoUploadRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUploadBrandingImage(f, 'logo');
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={faviconUploadRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/x-icon,.ico"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUploadBrandingImage(f, 'favicon');
+                  e.target.value = '';
+                }}
+              />
+
+              {/* Brand Name & Title Card */}
+              <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">Identitas &amp; Judul Situs</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Perubahan nama, logo, dan favicon otomatis diterapkan ke header editor, dashboard, halaman berbagi, dan tab browser.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Nama Brand
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={60}
+                      value={brandingForm.siteName}
+                      onChange={(e) => setBrandingForm((prev) => ({ ...prev, siteName: e.target.value }))}
+                      placeholder="PurrPDF"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-foxit-500/40"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Subjudul Tab Browser
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={brandingForm.siteTagline}
+                      onChange={(e) => setBrandingForm((prev) => ({ ...prev, siteTagline: e.target.value }))}
+                      placeholder="Visual PDF Editor"
+                      className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-foxit-500/40"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Browser Tab Preview */}
+                <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <p className="text-[11px] font-semibold text-slate-500 mb-2">Pratinjau Tab Browser</p>
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-t-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 max-w-full">
+                    {brandingForm.faviconUrl ? (
+                      <img
+                        src={brandingForm.faviconUrl}
+                        alt="Pratinjau favicon"
+                        className="w-4 h-4 rounded-xs object-contain shrink-0 bg-white"
+                      />
+                    ) : (
+                      <FileText className="w-4 h-4 text-foxit-500 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {brandingForm.siteName || DEFAULT_SITE_BRANDING.siteName}
+                      {brandingForm.siteTagline ? ` — ${brandingForm.siteTagline}` : ''}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Logo & Favicon Upload Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Logo Card */}
+                <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">Logo Aplikasi</h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Tampil di header editor, dashboard, dan panel admin.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBrandingForm((prev) => ({ ...prev, logoUrl: DEFAULT_SITE_BRANDING.logoUrl }))
+                      }
+                      className="text-[11px] font-semibold text-slate-500 hover:text-foxit-600 dark:hover:text-foxit-400 inline-flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Default</span>
+                    </button>
+                  </div>
+
+                  {/* Light & Dark Preview */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="p-3 rounded-xl bg-white border border-slate-200 flex items-center gap-2">
+                      {brandingForm.logoUrl ? (
+                        <img
+                          src={brandingForm.logoUrl}
+                          alt="Logo terang"
+                          className="w-9 h-9 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
+                          <FileText className="w-4 h-4" />
+                        </div>
+                      )}
+                      <span className="text-xs font-extrabold text-slate-900 truncate">
+                        {brandingForm.siteName || 'PurrPDF'}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
+                      {brandingForm.logoUrl ? (
+                        <img
+                          src={brandingForm.logoUrl}
+                          alt="Logo gelap"
+                          className="w-9 h-9 rounded-xl object-contain bg-white border border-slate-700 p-0.5 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
+                          <FileText className="w-4 h-4" />
+                        </div>
+                      )}
+                      <span className="text-xs font-extrabold text-white truncate">
+                        {brandingForm.siteName || 'PurrPDF'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => logoUploadRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Logo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBrandingForm((prev) => ({ ...prev, logoUrl: '' }))}
+                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                    >
+                      Pakai Ikon Standar
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Atau URL Gambar Logo (HTTPS)
+                    </label>
+                    <input
+                      type="text"
+                      value={brandingForm.logoUrl.startsWith('data:') ? '' : brandingForm.logoUrl}
+                      onChange={(e) => setBrandingForm((prev) => ({ ...prev, logoUrl: e.target.value }))}
+                      placeholder={
+                        brandingForm.logoUrl.startsWith('data:')
+                          ? 'Gambar lokal sudah diunggah (ketik URL untuk mengganti)'
+                          : 'https://domain-anda.com/logo.png'
+                      }
+                      className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                </div>
+
+                {/* Favicon Card */}
+                <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">Favicon Website</h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Ikon kecil pada tab browser &amp; bookmark HP/desktop.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBrandingForm((prev) => ({ ...prev, faviconUrl: DEFAULT_SITE_BRANDING.faviconUrl }))
+                      }
+                      className="text-[11px] font-semibold text-slate-500 hover:text-foxit-600 dark:hover:text-foxit-400 inline-flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Default</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1 shrink-0">
+                      {brandingForm.faviconUrl ? (
+                        <img
+                          src={brandingForm.faviconUrl}
+                          alt="Favicon"
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <FileText className="w-6 h-6 text-foxit-500" />
+                      )}
+                    </div>
+                    <div className="text-xs space-y-0.5 min-w-0">
+                      <p className="font-semibold text-slate-900 dark:text-white">Rekomendasi: Rasio 1:1 (Persegi)</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        File yang diunggah otomatis dioptimalkan ke ukuran 128×128 px PNG agar cepat dimuat.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => faviconUploadRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Favicon</span>
+                    </button>
+                    {brandingForm.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBrandingForm((prev) => ({ ...prev, faviconUrl: prev.logoUrl }))
+                        }
+                        className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                      >
+                        Samakan dengan Logo
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Atau URL Gambar Favicon (HTTPS)
+                    </label>
+                    <input
+                      type="text"
+                      value={brandingForm.faviconUrl.startsWith('data:') ? '' : brandingForm.faviconUrl}
+                      onChange={(e) => setBrandingForm((prev) => ({ ...prev, faviconUrl: e.target.value }))}
+                      placeholder={
+                        brandingForm.faviconUrl.startsWith('data:')
+                          ? 'Favicon lokal sudah diunggah (ketik URL untuk mengganti)'
+                          : 'https://domain-anda.com/favicon.png'
+                      }
+                      className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBrandingForm({ ...DEFAULT_SITE_BRANDING })}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset ke PurrPDF Default</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingBranding}
+                  className="px-5 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {savingBranding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  <span>{savingBranding ? 'Menyimpan...' : 'Simpan Logo & Branding'}</span>
+                </button>
+              </div>
+            </form>
           )}
         </main>
       </div>

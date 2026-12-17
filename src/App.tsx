@@ -50,6 +50,7 @@ import type {
   PlanPackage,
   PlanSettings,
   SharedPdfFile,
+  SiteBranding,
 } from './types/account';
 import {
   apiClient,
@@ -57,6 +58,7 @@ import {
   DEFAULT_FEATURE_FLAGS,
   DEFAULT_PLAN_PACKAGES,
   DEFAULT_PLAN_SETTINGS,
+  DEFAULT_SITE_BRANDING,
 } from './utils/apiClient';
 import { HeaderBar } from './components/HeaderBar';
 import { RibbonBar } from './components/RibbonBar';
@@ -269,12 +271,11 @@ export default function App() {
   const [features, setFeatures] = useState<FeatureFlag[]>(DEFAULT_FEATURE_FLAGS);
   const [planSettings, setPlanSettings] = useState<PlanSettings>(DEFAULT_PLAN_SETTINGS);
   const [planPackages, setPlanPackages] = useState<PlanPackage[]>(DEFAULT_PLAN_PACKAGES);
+  const [branding, setBranding] = useState<SiteBranding>(DEFAULT_SITE_BRANDING);
   const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState<boolean>(false);
-  const [hasAdmin, setHasAdmin] = useState<boolean>(false);
-  const [adminPasscodeConfigured, setAdminPasscodeConfigured] = useState<boolean>(false);
 
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
-  const [authInitialTab, setAuthInitialTab] = useState<'login' | 'register' | 'admin'>('login');
+  const [authInitialTab, setAuthInitialTab] = useState<'login' | 'register'>('login');
   const [premiumModalOpen, setPremiumModalOpen] = useState<boolean>(false);
   const [blockedFeatureKey, setBlockedFeatureKey] = useState<string | null>(null);
 
@@ -401,15 +402,42 @@ export default function App() {
       if (Array.isArray(data.planPackages) && data.planPackages.length > 0) {
         setPlanPackages(data.planPackages);
       }
+      if (data.branding) {
+        setBranding(data.branding);
+      }
       setGoogleOAuthConfigured(Boolean(data.googleOAuthConfigured));
-      setHasAdmin(Boolean(data.hasAdmin));
-      setAdminPasscodeConfigured(Boolean(data.adminPasscodeConfigured));
       return data.user || null;
     } catch {
       // Offline / local Vite preview fallback keeps defaults active
       return null;
     }
   }, []);
+
+  // Sync browser tab title & favicon with dynamic site branding
+  useEffect(() => {
+    const brandName = branding.siteName?.trim() || DEFAULT_SITE_BRANDING.siteName;
+    const tagline = branding.siteTagline?.trim() || '';
+    document.title = tagline ? `${brandName} — ${tagline}` : brandName;
+
+    const favUrl = branding.faviconUrl?.trim() || DEFAULT_SITE_BRANDING.faviconUrl;
+    if (favUrl) {
+      let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (!iconLink) {
+        iconLink = document.createElement('link');
+        iconLink.rel = 'icon';
+        document.head.appendChild(iconLink);
+      }
+      iconLink.href = favUrl;
+
+      let appleLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+      if (!appleLink) {
+        appleLink = document.createElement('link');
+        appleLink.rel = 'apple-touch-icon';
+        document.head.appendChild(appleLink);
+      }
+      appleLink.href = favUrl;
+    }
+  }, [branding]);
 
   useEffect(() => {
     let active = true;
@@ -446,7 +474,7 @@ export default function App() {
     [currentUser, features, addToast]
   );
 
-  const handleOpenAuthModal = useCallback((tab: 'login' | 'register' | 'admin' = 'login') => {
+  const handleOpenAuthModal = useCallback((tab: 'login' | 'register' = 'login') => {
     setAuthInitialTab(tab);
     setAuthModalOpen(true);
   }, []);
@@ -2723,14 +2751,10 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         initialTab={authInitialTab}
-        currentUser={currentUser}
         googleOAuthConfigured={googleOAuthConfigured}
-        hasAdmin={hasAdmin}
-        adminPasscodeConfigured={adminPasscodeConfigured}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={(user, msg) => {
           setCurrentUser(user);
-          if (user.role === 'admin') setHasAdmin(true);
           setAuthModalOpen(false);
           addToast(msg, 'success');
           void refreshBootstrap();
@@ -2813,6 +2837,7 @@ export default function App() {
       <>
         <ShareViewer
           token={route.token}
+          branding={branding}
           onBackToEditor={() => navigateTo('/')}
           onEditSharedFile={handleEditSharedFile}
           onToast={addToast}
@@ -2831,6 +2856,7 @@ export default function App() {
           features={features}
           planSettings={planSettings}
           planPackages={planPackages}
+          branding={branding}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onNavigateEditor={() => navigateTo('/')}
@@ -2863,14 +2889,16 @@ export default function App() {
           features={features}
           planSettings={planSettings}
           planPackages={planPackages}
+          branding={branding}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onNavigateEditor={() => navigateTo('/')}
           onNavigateDashboard={() => navigateTo('/dashboard')}
-          onOpenAdminLogin={() => handleOpenAuthModal('admin')}
+          onOpenAdminLogin={() => handleOpenAuthModal('login')}
           onFeaturesUpdated={setFeatures}
           onPlanSettingsUpdated={setPlanSettings}
           onPlanPackagesUpdated={setPlanPackages}
+          onBrandingUpdated={setBranding}
           onLogout={handleLogout}
           onToast={addToast}
         />
@@ -2914,9 +2942,8 @@ export default function App() {
           canRedo={redoStack.length > 0}
           darkMode={darkMode}
           user={currentUser}
+          branding={branding}
           isLoading={bootstrapLoading}
-          hasAdmin={hasAdmin}
-          adminPasscodeConfigured={adminPasscodeConfigured}
           onToggleLeftSidebar={() => {
             setLeftSidebarOpen((o) => !o);
             if (window.innerWidth < 1024) setRightSidebarOpen(false);
@@ -2947,7 +2974,6 @@ export default function App() {
           onCloseDoc={handleCloseDoc}
           onCreateNewDoc={handleCreateNewDoc}
           onExportPdf={() => setExportModalOpen(true)}
-          onOpenShare={handleOpenShareModal}
           onOpenCloudSave={handleOpenCloudSave}
           onOpenPremium={() => {
             setBlockedFeatureKey(null);

@@ -12,7 +12,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { SharedPdfFile } from '../types/account';
+import type { SharedPdfFile, SiteBranding } from '../types/account';
 import { apiClient, ApiError, formatBytes, formatDateId } from '../utils/apiClient';
 import { ShareQrModal } from './ShareQrModal';
 
@@ -20,6 +20,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface ShareViewerProps {
   token: string;
+  branding?: SiteBranding;
   onBackToEditor: () => void;
   onEditSharedFile?: (file: SharedPdfFile) => Promise<void>;
   onToast?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -34,6 +35,7 @@ interface RenderedPageItem {
 
 export const ShareViewer: React.FC<ShareViewerProps> = ({
   token,
+  branding,
   onBackToEditor,
   onToast,
 }) => {
@@ -159,9 +161,17 @@ export const ShareViewer: React.FC<ShareViewerProps> = ({
       {/* Dedicated Read-Only Document Viewer Header */}
       <header className="h-14 px-3 sm:px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 sm:gap-4 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4" />
-          </div>
+          {branding?.logoUrl ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.siteName || 'PurrPDF'}
+              className="w-8 h-8 rounded-xl object-contain bg-white border border-slate-200/80 dark:border-slate-700/80 p-0.5 shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
+            </div>
+          )}
           <div className="min-w-0">
             <h1 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
               {file ? file.title : 'Dokumen Dibagikan'}
@@ -244,7 +254,7 @@ export const ShareViewer: React.FC<ShareViewerProps> = ({
                 onClick={onBackToEditor}
                 className="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold"
               >
-                Buka PDF Studio Pro
+                Buka {branding?.siteName || 'PurrPDF'}
               </button>
             </div>
           </div>

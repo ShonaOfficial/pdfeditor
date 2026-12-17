@@ -168,11 +168,19 @@ export interface AdminDatabaseInfo {
   tables: Array<{ name: string; count: number }>;
 }
 
+export interface SiteBranding {
+  siteName: string;
+  siteTagline: string;
+  logoUrl: string;
+  faviconUrl: string;
+}
+
 export interface BootstrapResponse {
   user: AppUser | null;
   features: FeatureFlag[];
   planSettings: PlanSettings;
   planPackages?: PlanPackage[];
+  branding?: SiteBranding;
   googleOAuthConfigured: boolean;
   hasAdmin: boolean;
   adminPasscodeConfigured: boolean;

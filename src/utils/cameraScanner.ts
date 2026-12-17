@@ -307,7 +307,7 @@ export async function buildPdfFromScannedPages(
 
   pdf.setProperties({
     title: baseName,
-    creator: 'PDF Studio Pro Camera Scanner',
+    creator: 'PurrPDF Camera Scanner',
   });
 
   onProgress?.(96, 'Menyusun file PDF multi-halaman...');

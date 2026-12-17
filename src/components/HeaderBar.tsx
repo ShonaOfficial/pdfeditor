@@ -16,14 +16,13 @@ import {
   Redo2,
   Save,
   Search,
-  Share2,
   Shield,
   Sun,
   Ticket,
   Undo2,
   X,
 } from 'lucide-react';
-import type { AppUser } from '../types/account';
+import type { AppUser, SiteBranding } from '../types/account';
 import type { PdfDocument } from '../types/pdf';
 
 interface HeaderBarProps {
@@ -33,9 +32,8 @@ interface HeaderBarProps {
   canRedo: boolean;
   darkMode: boolean;
   user: AppUser | null;
+  branding: SiteBranding;
   isLoading?: boolean;
-  hasAdmin: boolean;
-  adminPasscodeConfigured: boolean;
   onToggleLeftSidebar: () => void;
   onImportPdf: () => void;
   onSave: () => void;
@@ -47,10 +45,9 @@ interface HeaderBarProps {
   onCloseDoc: (id: string) => void;
   onCreateNewDoc: () => void;
   onExportPdf: () => void;
-  onOpenShare: () => void;
   onOpenCloudSave: () => void;
   onOpenPremium: () => void;
-  onOpenLogin: (tab?: 'login' | 'register' | 'admin') => void;
+  onOpenLogin: (tab?: 'login' | 'register') => void;
   onOpenDashboard: () => void;
   onOpenAdmin: () => void;
   onLogout: () => void;
@@ -64,9 +61,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   canRedo,
   darkMode,
   user,
+  branding,
   isLoading = false,
-  hasAdmin,
-  adminPasscodeConfigured,
   onToggleLeftSidebar,
   onImportPdf,
   onSave,
@@ -78,7 +74,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onCloseDoc,
   onCreateNewDoc,
   onExportPdf,
-  onOpenShare,
   onOpenCloudSave,
   onOpenPremium,
   onOpenLogin,
@@ -89,11 +84,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 }) => {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.avatarUrl]);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [branding.logoUrl]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -144,7 +144,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         {/* Right Skeleton: Cloud, Premium, Export, Profile Avatar Pill & Theme */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <div className="hidden sm:block w-9 xl:w-28 h-8 rounded-xl skeleton-shimmer shrink-0" />
-          <div className="w-8 sm:w-20 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="w-8 md:w-22 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="w-9 sm:w-20 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
@@ -172,11 +171,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
 
         <div className="flex items-center gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4" />
-          </div>
+          {branding.logoUrl && !logoFailed ? (
+            <img
+              src={branding.logoUrl}
+              alt={branding.siteName}
+              onError={() => setLogoFailed(true)}
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl object-contain bg-white border border-slate-200/80 dark:border-slate-700/80 p-0.5 shrink-0"
+            />
+          ) : (
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-foxit-500 text-white flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
+            </div>
+          )}
           <span className="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap hidden sm:inline">
-            PDF Studio Pro
+            {branding.siteName}
           </span>
         </div>
 
@@ -301,16 +309,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         <button
           type="button"
-          onClick={onOpenShare}
-          title="Bagikan PDF lewat Tautan & QR Code"
-          className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border border-foxit-300/80 dark:border-foxit-500/40 bg-foxit-50 dark:bg-foxit-500/15 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 text-foxit-700 dark:text-foxit-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-        >
-          <Share2 className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden sm:inline">Bagikan</span>
-        </button>
-
-        <button
-          type="button"
           onClick={onOpenPremium}
           title="Paket Premium & Tukar Voucher"
           className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
@@ -385,18 +383,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     type="button"
                     onClick={() => {
                       setAccountMenuOpen(false);
-                      onOpenShare();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-left"
-                  >
-                    <Share2 className="w-4 h-4 text-foxit-500" />
-                    <span>Bagikan &amp; QR Code</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
                       onOpenCloudSave();
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-left sm:hidden"
@@ -417,7 +403,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     <span>Paket Premium &amp; Voucher</span>
                   </button>
 
-                  {user.role === 'admin' ? (
+                  {user.role === 'admin' && (
                     <button
                       type="button"
                       onClick={() => {
@@ -429,20 +415,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       <Shield className="w-4 h-4 text-foxit-500" />
                       <span>Admin Panel</span>
                     </button>
-                  ) : (
-                    (!hasAdmin || adminPasscodeConfigured) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onOpenLogin('admin');
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-left"
-                      >
-                        <Shield className="w-4 h-4 text-slate-400" />
-                        <span>Akses Admin</span>
-                      </button>
-                    )
                   )}
 
                   <div className="my-1 border-t border-slate-100 dark:border-slate-800" />

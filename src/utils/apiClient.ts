@@ -11,12 +11,20 @@ import type {
   PlanSettings,
   PlanTier,
   SharedPdfFile,
+  SiteBranding,
   UserRole,
   VoucherItem,
   VoucherPreview,
   VoucherRedemption,
   VoucherType,
 } from '../types/account';
+
+export const DEFAULT_SITE_BRANDING: SiteBranding = {
+  siteName: 'PurrPDF',
+  siteTagline: 'Visual PDF Editor',
+  logoUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
+  faviconUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
+};
 
 export const DEFAULT_PLAN_SETTINGS: PlanSettings = {
   monthlyPriceIdr: 49000,
@@ -707,5 +715,12 @@ export const apiClient = {
 
   getAdminDatabase(): Promise<AdminDatabaseInfo> {
     return apiRequest<AdminDatabaseInfo>('/api/admin/database');
+  },
+
+  updateAdminBranding(branding: SiteBranding): Promise<{ branding: SiteBranding }> {
+    return apiRequest<{ branding: SiteBranding }>('/api/admin/branding', {
+      method: 'PUT',
+      body: JSON.stringify(branding),
+    });
   },
 };

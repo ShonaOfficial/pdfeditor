@@ -47,7 +47,7 @@ export const SAMPLE_PAGE_1_HTML = `
     </div>
 
     <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
-      <span data-editable="true">PDF Studio Pro — Proposal Transformasi Digital 2026</span>
+      <span data-editable="true">PurrPDF — Proposal Transformasi Digital 2026</span>
       <span data-editable="true">Halaman 1</span>
     </div>
   </div>
@@ -108,7 +108,7 @@ export const SAMPLE_PAGE_2_HTML = `
     </div>
 
     <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
-      <span data-editable="true">PDF Studio Pro — Proposal Transformasi Digital 2026</span>
+      <span data-editable="true">PurrPDF — Proposal Transformasi Digital 2026</span>
       <span data-editable="true">Halaman 2</span>
     </div>
   </div>
@@ -124,7 +124,7 @@ export function createBlankPageHtml(pageNum: number): string {
         </p>
       </div>
       <div class="pt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-400">
-        <span data-editable="true">PDF Studio Pro</span>
+        <span data-editable="true">PurrPDF</span>
         <span data-editable="true">Halaman ${pageNum}</span>
       </div>
     </div>
@@ -137,7 +137,7 @@ export function createDefaultMetadata(title = ''): PdfDocument['metadata'] {
     author: '',
     subject: '',
     keywords: '',
-    creator: 'PDF Studio Pro',
+    creator: 'PurrPDF',
     stripMetadata: false,
   };
 }
