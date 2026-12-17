@@ -96,7 +96,15 @@ function parseRouteFromPath(pathname: string): AppViewRoute {
   if (clean === '/dashboard') return { view: 'dashboard' };
   if (clean === '/admin') return { view: 'admin' };
   const shareMatch = clean.match(/^\/share\/([^/]+)$/);
-  if (shareMatch) return { view: 'share', token: decodeURIComponent(shareMatch[1]) };
+  if (shareMatch) {
+    let token = shareMatch[1];
+    try {
+      token = decodeURIComponent(shareMatch[1]);
+    } catch {
+      // Keep raw token if percent-encoding is malformed
+    }
+    return { view: 'share', token };
+  }
   return { view: 'editor' };
 }
 

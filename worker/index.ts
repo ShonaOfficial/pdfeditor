@@ -2126,8 +2126,27 @@ export default {
     if (env.ASSETS) {
       const assetResp = await env.ASSETS.fetch(request);
       if (assetResp.status !== 404) return assetResp;
+
       // SPA fallback for /dashboard, /admin, /share/:token
-      return env.ASSETS.fetch(new Request(new URL('/index.html', request.url), request));
+      // Fetch '/' (not '/index.html') because Cloudflare Static Assets redirects
+      // '/index.html' -> '/' with HTTP 307, which overwrote /share/:token in the browser!
+      const spaUrl = new URL('/', request.url);
+      const spaInit: RequestInit = {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+      };
+      let spaResp = await env.ASSETS.fetch(new Request(spaUrl.toString(), spaInit));
+      if (spaResp.status >= 300 && spaResp.status < 400) {
+        const loc = spaResp.headers.get('location');
+        if (loc) {
+          spaResp = await env.ASSETS.fetch(new Request(new URL(loc, request.url).toString(), spaInit));
+        }
+      }
+      const headers = new Headers(spaResp.headers);
+      headers.delete('location');
+      return new Response(spaResp.body, {
+        status: spaResp.ok ? 200 : spaResp.status,
+        headers,
+      });
     }
 
     return new Response('PDF Studio Pro Worker active', { status: 200 });
