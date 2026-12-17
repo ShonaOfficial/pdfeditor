@@ -4,11 +4,14 @@ import {
   BarChart3,
   CheckCircle2,
   Copy,
+  Crown,
   ExternalLink,
   FileCode2,
+  Film,
   Globe,
   Loader2,
   Megaphone,
+  Play,
   RotateCcw,
   Save,
   Search,
@@ -18,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { RobotsDirective, SiteBranding, SiteSeoAdsSettings, TwitterCardType } from '../types/account';
 import { apiClient, ApiError, DEFAULT_SITE_SEO_ADS } from '../utils/apiClient';
+import { RewardedAdDownloadModal } from './RewardedAdDownloadModal';
 
 interface AdminSeoAdsSectionProps {
   seoAds: SiteSeoAdsSettings;
@@ -26,7 +30,7 @@ interface AdminSeoAdsSectionProps {
   onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
-type SectionFilter = 'all' | 'seo' | 'search' | 'adsense' | 'meta' | 'analytics';
+type SectionFilter = 'all' | 'seo' | 'search' | 'adsense' | 'monetization' | 'meta' | 'analytics';
 
 /** Extracts the `content="..."` value if an admin pastes a full <meta ...> HTML tag. */
 function extractVerificationToken(input: string): string {
@@ -64,6 +68,7 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
   const [form, setForm] = useState<SiteSeoAdsSettings>(seoAds);
   const [saving, setSaving] = useState(false);
   const [sectionFilter, setSectionFilter] = useState<SectionFilter>('all');
+  const [previewVideoModalOpen, setPreviewVideoModalOpen] = useState(false);
 
   useEffect(() => {
     setForm(seoAds);
@@ -185,7 +190,7 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
         </div>
 
         {/* Summary Counters */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
             <p className="text-[11px] text-slate-500 dark:text-slate-400">Verifikasi Search</p>
             <p className="text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
@@ -194,8 +199,14 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
             <p className="text-[11px] text-slate-500 dark:text-slate-400">Google AdSense</p>
-            <p className={`text-sm font-extrabold mt-1 ${stats.adsenseActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+            <p className={`text-xs font-extrabold mt-1 ${stats.adsenseActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
               {stats.adsenseActive ? (form.adsenseAutoAds ? 'Aktif + Auto Ads' : 'Terverifikasi') : 'Belum Diatur'}
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">FreeAds &amp; Video Unduh</p>
+            <p className={`text-xs font-extrabold mt-1 ${form.rewardedVideoDownloadEnabled ? 'text-foxit-600 dark:text-foxit-400' : form.premiumAdFreeEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+              {form.premiumAdFreeEnabled ? 'FreeAds ON' : 'FreeAds OFF'} • {form.rewardedVideoDownloadEnabled ? `Video ${form.rewardedVideoDurationSeconds}s` : 'Video OFF'}
             </p>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
@@ -252,6 +263,7 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
               { id: 'seo', label: 'SEO & Indexing' },
               { id: 'search', label: 'Google, DuckDuckGo & Brave' },
               { id: 'adsense', label: 'Google AdSense' },
+              { id: 'monetization', label: 'FreeAds & Video Iklan' },
               { id: 'meta', label: 'Facebook / Meta & X' },
               { id: 'analytics', label: 'Analytics & Pixel' },
             ] as const
@@ -800,6 +812,275 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
         </div>
       )}
 
+      {/* SECTION 3B: FREEADS AKUN PREMIUM & VIDEO IKLAN UNDUH PDF (PENGGUNA FREE) */}
+      {showSection('monetization') && (
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Crown className="w-4 h-4 text-amber-500" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  3B. FreeAds Akun Premium &amp; Video Iklan Unduh PDF (Pengguna Free)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Atur pengalaman bebas iklan khusus akun Premium, iklan banner untuk akun Free/Tamu, dan kewajiban menonton video iklan sebelum pengguna Free mengunduh PDF.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPreviewVideoModalOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-foxit-500 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Pratinjau Modal Video Iklan</span>
+            </button>
+          </div>
+
+          {/* 3 Main ON/OFF Control Switches */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Switch 1: FreeAds for Premium */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    FreeAds Akun Premium
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      form.premiumAdFreeEnabled
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {form.premiumAdFreeEnabled ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Akun <strong>Premium</strong> &amp; Admin bebas dari seluruh iklan (Auto Ads, banner, &amp; video unduh), sedangkan akun <strong>Free</strong> tetap melihat iklan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((p) => ({ ...p, premiumAdFreeEnabled: !p.premiumAdFreeEnabled }))
+                }
+                className={`w-full py-2 rounded-lg text-xs font-bold transition-colors ${
+                  form.premiumAdFreeEnabled
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {form.premiumAdFreeEnabled ? 'Aktif — Klik untuk Matikan' : 'Nonaktif — Klik untuk Aktifkan'}
+              </button>
+            </div>
+
+            {/* Switch 2: Free User Banner Ad */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    Banner Iklan Akun Free
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      form.showFreeBannerAd
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {form.showFreeBannerAd ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Menampilkan strip iklan di editor untuk pengguna Free &amp; Tamu (otomatis tersembunyi pada akun Premium jika FreeAds aktif).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForm((p) => ({ ...p, showFreeBannerAd: !p.showFreeBannerAd }))}
+                className={`w-full py-2 rounded-lg text-xs font-bold transition-colors ${
+                  form.showFreeBannerAd
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {form.showFreeBannerAd ? 'Aktif — Klik untuk Matikan' : 'Nonaktif — Klik untuk Aktifkan'}
+              </button>
+            </div>
+
+            {/* Switch 3: Rewarded Video Ad Before PDF Download */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white inline-flex items-center gap-1">
+                    <Film className="w-3.5 h-3.5 text-foxit-500" />
+                    <span>Video Iklan Unduh PDF</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      form.rewardedVideoDownloadEnabled
+                        ? 'bg-foxit-500/15 text-foxit-600 dark:text-foxit-400'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {form.rewardedVideoDownloadEnabled ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pengguna <strong>Free</strong> wajib menonton video iklan sebelum mengunduh hasil PDF (Ekspor, Kompres, Pisah, &amp; Scan). Akun Premium tetap langsung unduh.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setForm((p) => ({
+                    ...p,
+                    rewardedVideoDownloadEnabled: !p.rewardedVideoDownloadEnabled,
+                  }))
+                }
+                className={`w-full py-2 rounded-lg text-xs font-bold transition-colors ${
+                  form.rewardedVideoDownloadEnabled
+                    ? 'bg-foxit-500 hover:bg-foxit-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {form.rewardedVideoDownloadEnabled
+                  ? 'Aktif — Klik untuk Matikan'
+                  : 'Nonaktif — Klik untuk Aktifkan'}
+              </button>
+            </div>
+          </div>
+
+          {/* Rewarded Video Ad & Banner Slot Configuration Columns */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Durasi Tonton Wajib Video Iklan (Detik)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={form.rewardedVideoDurationSeconds}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      rewardedVideoDurationSeconds: Math.max(5, Math.min(120, Number(e.target.value) || 5)),
+                    }))
+                  }
+                  className="w-28 px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+                <div className="flex items-center gap-1">
+                  {[5, 10, 15, 30].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() =>
+                        setForm((p) => ({ ...p, rewardedVideoDurationSeconds: sec }))
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                        form.rewardedVideoDurationSeconds === sec
+                          ? 'bg-foxit-500 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {sec} dtk
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="text-[10px] text-slate-500 mt-1">
+                Minimal 5 detik, maksimal 120 detik. Timer otomatis dijeda jika pengguna berpindah tab.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Google AdSense Banner Slot ID (Opsional — Angka)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={form.adsenseBannerSlotId}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    adsenseBannerSlotId: e.target.value.replace(/\D/g, '').slice(0, 20),
+                  }))
+                }
+                placeholder="Contoh: 1234567890 (data-ad-slot)"
+                className="w-full px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Jika diisi bersama Publisher ID AdSense, unit iklan AdSense akan tampil pada banner Free &amp; layar iklan.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Judul Modal Video Iklan Unduh PDF
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={form.rewardedVideoTitle}
+                onChange={(e) => setForm((p) => ({ ...p, rewardedVideoTitle: e.target.value }))}
+                placeholder="Tonton Iklan Singkat untuk Membuka Unduhan PDF Gratis"
+                className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Nama Sponsor / Label Pengiklan
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={form.rewardedVideoSponsorName}
+                onChange={(e) => setForm((p) => ({ ...p, rewardedVideoSponsorName: e.target.value }))}
+                placeholder="Sponsor PurrPDF"
+                className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                URL Video Iklan MP4 / WebM (HTTPS — Opsional)
+              </label>
+              <input
+                type="url"
+                value={form.rewardedVideoUrl}
+                onChange={(e) => setForm((p) => ({ ...p, rewardedVideoUrl: e.target.value }))}
+                placeholder="https://cdn.domain-anda.com/iklan-promo.mp4"
+                className="w-full px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Kosongkan jika ingin memakai tampilan layar iklan bawaan + slot Google AdSense.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                URL Tautan Klik Sponsor (HTTPS — Opsional)
+              </label>
+              <input
+                type="url"
+                value={form.rewardedVideoClickUrl}
+                onChange={(e) => setForm((p) => ({ ...p, rewardedVideoClickUrl: e.target.value }))}
+                placeholder="https://sponsor-anda.com/promo"
+                className="w-full px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Menampilkan tombol &ldquo;Pelajari Sponsor&rdquo; pada banner &amp; modal video iklan.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SECTION 4: FACEBOOK / META, OPENGRAPH & X (TWITTER) */}
       {showSection('meta') && (
         <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
@@ -1101,6 +1382,19 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
           <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan SEO & Iklan'}</span>
         </button>
       </div>
+
+      {/* Live Preview Modal for Admin Testing */}
+      <RewardedAdDownloadModal
+        open={previewVideoModalOpen}
+        fileName="Contoh_Dokumen_PurrPDF.pdf"
+        seoAds={form}
+        previewMode
+        onClose={() => setPreviewVideoModalOpen(false)}
+        onCompleteDownload={() => {
+          setPreviewVideoModalOpen(false);
+          onToast('Pratinjau video iklan selesai — unduhan PDF terbuka!', 'success');
+        }}
+      />
     </form>
   );
 };

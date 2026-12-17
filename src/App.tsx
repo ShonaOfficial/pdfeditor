@@ -95,6 +95,8 @@ import { CloudSaveModal } from './components/CloudSaveModal';
 import { UserDashboard } from './components/UserDashboard';
 import { AdminPanel } from './components/AdminPanel';
 import { ShareViewer } from './components/ShareViewer';
+import { FreeAdBanner } from './components/FreeAdBanner';
+import { RewardedAdDownloadModal } from './components/RewardedAdDownloadModal';
 
 function parseRouteFromPath(pathname: string): AppViewRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -288,6 +290,10 @@ export default function App() {
   const [cloudSaving, setCloudSaving] = useState<boolean>(false);
   const [cloudSavedFile, setCloudSavedFile] = useState<CloudPdfFile | null>(null);
   const [cloudSaveError, setCloudSaveError] = useState<string | null>(null);
+  const [pendingAdDownload, setPendingAdDownload] = useState<{
+    fileName: string;
+    proceed: () => void;
+  } | null>(null);
 
   // Refs
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -420,10 +426,27 @@ export default function App() {
     }
   }, []);
 
-  // Sync browser tab title, favicon, SEO, Search Verifications, AdSense, Meta/OG & Analytics
+  const isUserPremiumOrAdmin = Boolean(
+    currentUser && (currentUser.role === 'admin' || currentUser.plan === 'premium')
+  );
+  const isPremiumAdFree = Boolean(seoAds.premiumAdFreeEnabled && isUserPremiumOrAdmin);
+  const needsRewardedAdForDownload = Boolean(seoAds.rewardedVideoDownloadEnabled && !isUserPremiumOrAdmin);
+
+  const runWithRewardedAdGate = useCallback(
+    (fileName: string, proceed: () => void) => {
+      if (!needsRewardedAdForDownload) {
+        proceed();
+        return;
+      }
+      setPendingAdDownload({ fileName, proceed });
+    },
+    [needsRewardedAdForDownload]
+  );
+
+  // Sync browser tab title, favicon, SEO, Search Verifications, AdSense (FreeAds-aware), Meta/OG & Analytics
   useEffect(() => {
-    syncHeadWithBrandingAndSeo(branding, seoAds);
-  }, [branding, seoAds]);
+    syncHeadWithBrandingAndSeo(branding, seoAds, isPremiumAdFree);
+  }, [branding, seoAds, isPremiumAdFree]);
 
   useEffect(() => {
     let active = true;
@@ -913,12 +936,9 @@ export default function App() {
   );
 
   // Handle Full Export with Options (PDF / PNG / JPG + Rename + Quality + Security/Metadata)
-  const handleExecuteExport = useCallback(
+  const executeExportNow = useCallback(
     async (options: ExportOptions) => {
       if (!activeDoc) return;
-      const exportFeatKey = options.format === 'pdf' ? 'export_pdf' : 'export_image';
-      if (!checkFeatureAccess(exportFeatKey)) return;
-      setExportModalOpen(false);
       setFloatingToolbarVisible(false);
 
       const pageIndices =
@@ -989,7 +1009,27 @@ export default function App() {
         setProgress((p) => ({ ...p, visible: false }));
       }
     },
-    [activeDoc, checkFeatureAccess, updateActiveDoc, addToast]
+    [activeDoc, updateActiveDoc, addToast]
+  );
+
+  const handleExecuteExport = useCallback(
+    async (options: ExportOptions) => {
+      if (!activeDoc) return;
+      const exportFeatKey = options.format === 'pdf' ? 'export_pdf' : 'export_image';
+      if (!checkFeatureAccess(exportFeatKey)) return;
+      setExportModalOpen(false);
+
+      if (options.format === 'pdf') {
+        const targetLabel = options.fileName.trim() || activeDoc.name;
+        runWithRewardedAdGate(targetLabel, () => {
+          void executeExportNow(options);
+        });
+        return;
+      }
+
+      await executeExportNow(options);
+    },
+    [activeDoc, checkFeatureAccess, runWithRewardedAdGate, executeExportNow]
   );
 
   // Merge PDFs (external files and/or existing open tabs)
@@ -1149,10 +1189,9 @@ export default function App() {
   );
 
   // Split PDF -> Immediately export selected pages as a separate PDF file
-  const handleSplitToDownload = useCallback(
+  const executeSplitDownloadNow = useCallback(
     async (pageIndices: number[], newTitle: string) => {
       if (!activeDoc || pageIndices.length === 0) return;
-      setSplitModalOpen(false);
       setProgress({
         visible: true,
         title: 'Memisah & Mengekspor PDF...',
@@ -1181,6 +1220,17 @@ export default function App() {
       }
     },
     [activeDoc, addToast]
+  );
+
+  const handleSplitToDownload = useCallback(
+    async (pageIndices: number[], newTitle: string) => {
+      if (!activeDoc || pageIndices.length === 0) return;
+      setSplitModalOpen(false);
+      runWithRewardedAdGate(newTitle, () => {
+        void executeSplitDownloadNow(pageIndices, newTitle);
+      });
+    },
+    [activeDoc, runWithRewardedAdGate, executeSplitDownloadNow]
   );
 
   // Save Security & Metadata settings onto active document
@@ -2786,6 +2836,22 @@ export default function App() {
         onToast={addToast}
       />
 
+      <RewardedAdDownloadModal
+        open={Boolean(pendingAdDownload)}
+        fileName={pendingAdDownload?.fileName || 'Dokumen.pdf'}
+        seoAds={seoAds}
+        onClose={() => setPendingAdDownload(null)}
+        onCompleteDownload={() => {
+          const action = pendingAdDownload?.proceed;
+          setPendingAdDownload(null);
+          if (action) action();
+        }}
+        onOpenUpgrade={() => {
+          setBlockedFeatureKey('ad_free');
+          setPremiumModalOpen(true);
+        }}
+      />
+
       {/* Toast Stack */}
       <div className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-12 left-3 right-3 sm:left-auto sm:right-4 z-[60] flex flex-col gap-2 pointer-events-none sm:max-w-sm">
         {toasts.map((t) => (
@@ -3439,6 +3505,17 @@ export default function App() {
         )}
       </div>
 
+      {/* Free-User Ad Banner (hidden automatically for Premium & Admin when FreeAds is enabled) */}
+      <FreeAdBanner
+        seoAds={seoAds}
+        isPremiumAdFree={isPremiumAdFree}
+        compact
+        onOpenUpgrade={() => {
+          setBlockedFeatureKey('ad_free');
+          setPremiumModalOpen(true);
+        }}
+      />
+
       {/* Desktop Status Bar + Smartphone Bottom Action Dock */}
       {activeDoc && (
         <StatusBar
@@ -3586,6 +3663,7 @@ export default function App() {
         doc={activeDoc || null}
         onClose={() => setCompressModalOpen(false)}
         onOpenCompressedInEditor={(file) => void handleImportPdfFile(file)}
+        onRequestDownload={runWithRewardedAdGate}
         onToast={addToast}
       />
 
@@ -3593,6 +3671,7 @@ export default function App() {
         open={scannerModalOpen}
         onClose={() => setScannerModalOpen(false)}
         onOpenScannedPdfInEditor={(file) => void handleImportPdfFile(file)}
+        onRequestDownload={runWithRewardedAdGate}
         onToast={addToast}
       />
 

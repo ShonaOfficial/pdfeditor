@@ -36,6 +36,7 @@ interface CameraScannerModalProps {
   open: boolean;
   onClose: () => void;
   onOpenScannedPdfInEditor: (file: File) => void;
+  onRequestDownload?: (fileName: string, proceed: () => void) => void;
   onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -45,6 +46,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   open,
   onClose,
   onOpenScannedPdfInEditor,
+  onRequestDownload,
   onToast,
 }) => {
   const [viewMode, setViewMode] = useState<ScannerViewMode>('camera');
@@ -375,8 +377,15 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       );
 
       if (action === 'download') {
-        downloadCompressedPdf(built.blob, built.fileName);
-        onToast(`PDF hasil scan (${built.pageCount} halaman) berhasil diunduh!`, 'success');
+        const doDownload = () => {
+          downloadCompressedPdf(built.blob, built.fileName);
+          onToast(`PDF hasil scan (${built.pageCount} halaman) berhasil diunduh!`, 'success');
+        };
+        if (onRequestDownload) {
+          onRequestDownload(built.fileName, doDownload);
+        } else {
+          doDownload();
+        }
       } else {
         stopCameraStream();
         onOpenScannedPdfInEditor(built.file);

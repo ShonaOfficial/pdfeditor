@@ -48,7 +48,11 @@ function ensureExternalScript(id: string, src: string, crossOrigin?: string): vo
   document.head.appendChild(script);
 }
 
-export function syncHeadWithBrandingAndSeo(branding: SiteBranding, seoAds: SiteSeoAdsSettings): void {
+export function syncHeadWithBrandingAndSeo(
+  branding: SiteBranding,
+  seoAds: SiteSeoAdsSettings,
+  suppressAds = false,
+): void {
   if (typeof document === 'undefined') return;
 
   const brandName = branding.siteName?.trim() || DEFAULT_SITE_BRANDING.siteName;
@@ -158,8 +162,14 @@ export function syncHeadWithBrandingAndSeo(branding: SiteBranding, seoAds: SiteS
     existingJsonLd.remove();
   }
 
-  // Google AdSense Auto Ads script (strictly validated ca-pub-... ID)
-  if (seoAds.adsenseAutoAds && /^ca-pub-\d{10,20}$/.test(seoAds.adsensePublisherId)) {
+  // Google AdSense Auto Ads script (strictly validated ca-pub-... ID; suppressed for Premium FreeAds users)
+  const existingClientAdScripts = document.head.querySelectorAll('script[id^="purrpdf-adsense-"]');
+  if (suppressAds) {
+    existingClientAdScripts.forEach((el) => el.remove());
+  } else if (
+    (seoAds.adsenseAutoAds || Boolean(seoAds.adsenseBannerSlotId)) &&
+    /^ca-pub-\d{10,20}$/.test(seoAds.adsensePublisherId)
+  ) {
     ensureExternalScript(
       `purrpdf-adsense-${seoAds.adsensePublisherId}`,
       `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(seoAds.adsensePublisherId)}`,

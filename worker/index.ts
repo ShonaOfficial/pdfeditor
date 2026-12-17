@@ -258,6 +258,7 @@ const DEFAULT_FEATURES: Array<[string, string, string, string, 'free' | 'premium
   ['compare_mode', 'Bandingkan Asli vs Hasil Edit', 'Slider perbandingan sebelum dan sesudah penyuntingan PDF', 'Alat Pro', 'premium', 13],
   ['compress_pdf', 'Kompres PDF (Small / Normal / High)', 'Memperkecil ukuran file PDF dengan 3 level kompresi & pengaturan kualitas kustom', 'Ekspor', 'free', 14],
   ['camera_scanner', 'Scanner Kamera Multi-Halaman', 'Memindai banyak halaman dokumen dari kamera HP/laptop menjadi satu file PDF', 'Editor', 'free', 15],
+  ['ad_free', 'Bebas Iklan (FreeAds)', 'Menghilangkan seluruh iklan banner, Auto Ads, dan video iklan sebelum unduh PDF', 'Monetisasi', 'premium', 16],
 ];
 
 const DEFAULT_VOUCHERS: Array<[string, string, string, 'discount_percent' | 'discount_fixed' | 'free_premium', number, number, number]> = [
@@ -891,6 +892,16 @@ interface SiteSeoAdsSettings {
   adsenseAutoAds: boolean;
   adsTxtCustomLines: string;
 
+  premiumAdFreeEnabled: boolean;
+  showFreeBannerAd: boolean;
+  adsenseBannerSlotId: string;
+  rewardedVideoDownloadEnabled: boolean;
+  rewardedVideoDurationSeconds: number;
+  rewardedVideoUrl: string;
+  rewardedVideoClickUrl: string;
+  rewardedVideoTitle: string;
+  rewardedVideoSponsorName: string;
+
   facebookDomainVerification: string;
   facebookAppId: string;
   metaPixelId: string;
@@ -930,6 +941,16 @@ const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   adsensePublisherId: '',
   adsenseAutoAds: false,
   adsTxtCustomLines: '',
+
+  premiumAdFreeEnabled: true,
+  showFreeBannerAd: true,
+  adsenseBannerSlotId: '',
+  rewardedVideoDownloadEnabled: false,
+  rewardedVideoDurationSeconds: 15,
+  rewardedVideoUrl: '',
+  rewardedVideoClickUrl: '',
+  rewardedVideoTitle: 'Tonton Iklan Singkat untuk Membuka Unduhan PDF Gratis',
+  rewardedVideoSponsorName: 'Sponsor PurrPDF',
 
   facebookDomainVerification: '',
   facebookAppId: '',
@@ -1067,6 +1088,57 @@ function normalizeSeoAdsPayload(
   const adsenseAutoAds = Boolean(raw.adsenseAutoAds) && Boolean(adsensePublisherId);
   const adsTxtCustomLines = cleanMultiLineText(raw.adsTxtCustomLines, 4000);
 
+  const premiumAdFreeEnabled =
+    typeof raw.premiumAdFreeEnabled === 'boolean'
+      ? raw.premiumAdFreeEnabled
+      : DEFAULT_SITE_SEO_ADS.premiumAdFreeEnabled;
+  const showFreeBannerAd =
+    typeof raw.showFreeBannerAd === 'boolean'
+      ? raw.showFreeBannerAd
+      : DEFAULT_SITE_SEO_ADS.showFreeBannerAd;
+
+  const rawBannerSlot = cleanPlainLine(raw.adsenseBannerSlotId, 24);
+  let adsenseBannerSlotId = '';
+  if (rawBannerSlot) {
+    if (/^\d{6,20}$/.test(rawBannerSlot)) adsenseBannerSlotId = rawBannerSlot;
+    else if (strict) {
+      return { value: DEFAULT_SITE_SEO_ADS, error: 'Google AdSense Banner Slot ID harus berupa angka (6–20 digit).' };
+    }
+  }
+
+  const rewardedVideoDownloadEnabled =
+    typeof raw.rewardedVideoDownloadEnabled === 'boolean'
+      ? raw.rewardedVideoDownloadEnabled
+      : DEFAULT_SITE_SEO_ADS.rewardedVideoDownloadEnabled;
+
+  const rawDuration = Number(raw.rewardedVideoDurationSeconds ?? DEFAULT_SITE_SEO_ADS.rewardedVideoDurationSeconds);
+  const rewardedVideoDurationSeconds = Number.isFinite(rawDuration)
+    ? Math.max(5, Math.min(120, Math.round(rawDuration)))
+    : DEFAULT_SITE_SEO_ADS.rewardedVideoDurationSeconds;
+
+  const rawVideoUrl = sanitizeHttpsUrl(raw.rewardedVideoUrl, false);
+  if (rawVideoUrl === '__INVALID__' && strict) {
+    return {
+      value: DEFAULT_SITE_SEO_ADS,
+      error: 'URL Video Iklan harus berupa tautan HTTPS yang valid (mis. https://cdn.domain.com/iklan.mp4).',
+    };
+  }
+  const rewardedVideoUrl = rawVideoUrl === '__INVALID__' ? '' : rawVideoUrl;
+
+  const rawClickUrl = sanitizeHttpsUrl(raw.rewardedVideoClickUrl, false);
+  if (rawClickUrl === '__INVALID__' && strict) {
+    return {
+      value: DEFAULT_SITE_SEO_ADS,
+      error: 'URL Tautan Klik Sponsor harus berupa tautan HTTPS yang valid.',
+    };
+  }
+  const rewardedVideoClickUrl = rawClickUrl === '__INVALID__' ? '' : rawClickUrl;
+
+  const rewardedVideoTitle =
+    cleanPlainLine(raw.rewardedVideoTitle, 120) || DEFAULT_SITE_SEO_ADS.rewardedVideoTitle;
+  const rewardedVideoSponsorName =
+    cleanPlainLine(raw.rewardedVideoSponsorName, 60) || DEFAULT_SITE_SEO_ADS.rewardedVideoSponsorName;
+
   const rawFbAppId = cleanPlainLine(raw.facebookAppId, 30);
   let facebookAppId = '';
   if (rawFbAppId) {
@@ -1151,6 +1223,16 @@ function normalizeSeoAdsPayload(
       adsensePublisherId,
       adsenseAutoAds,
       adsTxtCustomLines,
+
+      premiumAdFreeEnabled,
+      showFreeBannerAd,
+      adsenseBannerSlotId,
+      rewardedVideoDownloadEnabled,
+      rewardedVideoDurationSeconds,
+      rewardedVideoUrl,
+      rewardedVideoClickUrl,
+      rewardedVideoTitle,
+      rewardedVideoSponsorName,
 
       facebookDomainVerification: fbDomVer.val,
       facebookAppId,
@@ -1262,6 +1344,7 @@ function injectSeoAndAdsIntoHtml(
   branding: SiteBranding,
   seoAds: SiteSeoAdsSettings,
   requestUrl: URL,
+  suppressAds = false,
 ): string {
   const brandName = branding.siteName || DEFAULT_SITE_BRANDING.siteName;
   const pageTitle = seoAds.metaTitle || (branding.siteTagline ? `${brandName} — ${branding.siteTagline}` : brandName);
@@ -1369,10 +1452,10 @@ function injectSeoAndAdsIntoHtml(
     headTags.push(`<script type="application/ld+json" id="purrpdf-jsonld">${safeJsonLd}</script>`);
   }
 
-  // Google AdSense (validated ca-pub-... only)
+  // Google AdSense (validated ca-pub-... only; skip Auto Ads script when Premium FreeAds applies)
   if (seoAds.adsensePublisherId) {
     headTags.push(`<meta name="google-adsense-account" content="${escapeHtmlAttr(seoAds.adsensePublisherId)}" />`);
-    if (seoAds.adsenseAutoAds) {
+    if (seoAds.adsenseAutoAds && !suppressAds) {
       headTags.push(
         `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(seoAds.adsensePublisherId)}" crossorigin="anonymous"></script>`,
       );
@@ -2909,9 +2992,17 @@ export default {
       if (request.method === 'GET' && targetResp.ok && contentType.includes('text/html')) {
         try {
           await ensureSchema(env).catch(() => {});
-          const [branding, seoAds] = await Promise.all([getSiteBranding(env), getSiteSeoAds(env)]);
+          const [branding, seoAds, auth] = await Promise.all([
+            getSiteBranding(env),
+            getSiteSeoAds(env),
+            resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null })),
+          ]);
+          const isPremiumOrAdmin = Boolean(
+            auth.user && (auth.user.role === 'admin' || auth.user.plan === 'premium'),
+          );
+          const suppressAds = Boolean(seoAds.premiumAdFreeEnabled && isPremiumOrAdmin);
           const rawHtml = await targetResp.text();
-          const enrichedHtml = injectSeoAndAdsIntoHtml(rawHtml, branding, seoAds, url);
+          const enrichedHtml = injectSeoAndAdsIntoHtml(rawHtml, branding, seoAds, url, suppressAds);
           const headers = new Headers(targetResp.headers);
           headers.delete('content-length');
           return new Response(enrichedHtml, {

@@ -51,6 +51,16 @@ export const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   adsenseAutoAds: false,
   adsTxtCustomLines: '',
 
+  premiumAdFreeEnabled: true,
+  showFreeBannerAd: true,
+  adsenseBannerSlotId: '',
+  rewardedVideoDownloadEnabled: false,
+  rewardedVideoDurationSeconds: 15,
+  rewardedVideoUrl: '',
+  rewardedVideoClickUrl: '',
+  rewardedVideoTitle: 'Tonton Iklan Singkat untuk Membuka Unduhan PDF Gratis',
+  rewardedVideoSponsorName: 'Sponsor PurrPDF',
+
   facebookDomainVerification: '',
   facebookAppId: '',
   metaPixelId: '',
@@ -212,6 +222,15 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlag[] = [
     tier: 'free',
     enabled: true,
     sortOrder: 15,
+  },
+  {
+    featureKey: 'ad_free',
+    label: 'Bebas Iklan (FreeAds)',
+    description: 'Menghilangkan seluruh iklan banner, Auto Ads, dan video iklan sebelum unduh PDF',
+    category: 'Monetisasi',
+    tier: 'premium',
+    enabled: true,
+    sortOrder: 16,
   },
 ];
 

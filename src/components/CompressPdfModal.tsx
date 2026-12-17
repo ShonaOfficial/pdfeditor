@@ -30,6 +30,7 @@ interface CompressPdfModalProps {
   doc: PdfDocument | null;
   onClose: () => void;
   onOpenCompressedInEditor?: (file: File) => void;
+  onRequestDownload?: (fileName: string, proceed: () => void) => void;
   onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -40,6 +41,7 @@ export const CompressPdfModal: React.FC<CompressPdfModalProps> = ({
   doc,
   onClose,
   onOpenCompressedInEditor,
+  onRequestDownload,
   onToast,
 }) => {
   const [sourceMode, setSourceMode] = useState<'active' | 'file'>('active');
@@ -165,8 +167,15 @@ export const CompressPdfModal: React.FC<CompressPdfModalProps> = ({
 
   const handleDownloadResult = () => {
     if (!result) return;
-    downloadCompressedPdf(result.blob, result.fileName);
-    onToast(`Mengunduh ${result.fileName}`, 'success');
+    const doDownload = () => {
+      downloadCompressedPdf(result.blob, result.fileName);
+      onToast(`Mengunduh ${result.fileName}`, 'success');
+    };
+    if (onRequestDownload) {
+      onRequestDownload(result.fileName, doDownload);
+    } else {
+      doDownload();
+    }
   };
 
   const handleOpenInEditor = () => {

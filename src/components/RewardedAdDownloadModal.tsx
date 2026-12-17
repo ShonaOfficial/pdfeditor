@@ -1,0 +1,321 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Crown,
+  Download,
+  ExternalLink,
+  Film,
+  Lock,
+  Play,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { SiteSeoAdsSettings } from '../types/account';
+
+interface RewardedAdDownloadModalProps {
+  open: boolean;
+  fileName: string;
+  seoAds: SiteSeoAdsSettings;
+  previewMode?: boolean;
+  onClose: () => void;
+  onCompleteDownload: () => void;
+  onOpenUpgrade?: () => void;
+}
+
+export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = ({
+  open,
+  fileName,
+  seoAds,
+  previewMode = false,
+  onClose,
+  onCompleteDownload,
+  onOpenUpgrade,
+}) => {
+  const totalSeconds = Math.max(5, Math.min(120, Math.round(seoAds.rewardedVideoDurationSeconds || 15)));
+  const [remaining, setRemaining] = useState<number>(totalSeconds);
+  const [started, setStarted] = useState<boolean>(true);
+  const [muted, setMuted] = useState<boolean>(true);
+  const [tabPaused, setTabPaused] = useState<boolean>(false);
+  const [videoFailed, setVideoFailed] = useState<boolean>(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const adPushedRef = useRef<boolean>(false);
+
+  const safeVideoUrl = seoAds.rewardedVideoUrl.startsWith('https://') ? seoAds.rewardedVideoUrl : '';
+  const safeClickUrl = seoAds.rewardedVideoClickUrl.startsWith('https://')
+    ? seoAds.rewardedVideoClickUrl
+    : '';
+  const hasAdsenseSlot =
+    /^ca-pub-\d{10,20}$/.test(seoAds.adsensePublisherId) &&
+    /^\d{6,20}$/.test(seoAds.adsenseBannerSlotId);
+
+  // Reset countdown every time modal opens
+  useEffect(() => {
+    if (!open) return;
+    setRemaining(totalSeconds);
+    setStarted(true);
+    setVideoFailed(false);
+    setTabPaused(false);
+    adPushedRef.current = false;
+  }, [open, totalSeconds]);
+
+  // Pause countdown if user switches browser tab
+  useEffect(() => {
+    if (!open) return;
+    const handleVisibility = () => {
+      const hidden = document.visibilityState === 'hidden';
+      setTabPaused(hidden);
+      if (videoRef.current) {
+        if (hidden) videoRef.current.pause();
+        else void videoRef.current.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [open]);
+
+  // Countdown tick
+  useEffect(() => {
+    if (!open || !started || tabPaused || remaining <= 0) return;
+    const timer = window.setInterval(() => {
+      setRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, started, tabPaused, remaining]);
+
+  // Push optional AdSense slot inside fallback player
+  useEffect(() => {
+    if (!open || safeVideoUrl || !hasAdsenseSlot || adPushedRef.current) return;
+    try {
+      const w = window as unknown as { adsbygoogle?: unknown[] };
+      w.adsbygoogle = w.adsbygoogle || [];
+      w.adsbygoogle.push({});
+      adPushedRef.current = true;
+    } catch {
+      // ignore if blocked
+    }
+  }, [open, safeVideoUrl, hasAdsenseSlot]);
+
+  if (!open) return null;
+
+  const unlocked = remaining === 0;
+  const elapsed = totalSeconds - remaining;
+  const progressPercent = Math.min(100, Math.round((elapsed / totalSeconds) * 100));
+
+  const toggleMute = () => {
+    setMuted((prev) => {
+      const next = !prev;
+      if (videoRef.current) videoRef.current.muted = next;
+      return next;
+    });
+  };
+
+  return (
+    <div
+      className="no-print fixed inset-0 z-[70] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="rewarded-ad-title"
+    >
+      <div className="w-full max-w-xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
+        {/* Header */}
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-foxit-500/15 text-foxit-600 dark:text-foxit-400 flex items-center justify-center shrink-0">
+              <Film className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 id="rewarded-ad-title" className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                {seoAds.rewardedVideoTitle || 'Tonton Video Iklan untuk Unduh PDF'}
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {previewMode ? 'Mode Pratinjau Admin — ' : ''}
+                File: <span className="font-medium text-slate-700 dark:text-slate-200">{fileName}</span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+            title="Batalkan unduhan"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Video Ad Stage */}
+        <div className="p-4 space-y-3 overflow-y-auto">
+          <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
+            {/* Top-left Sponsor Badge */}
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-xs border border-white/15 text-[11px] font-semibold text-white">
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <span>Iklan • {seoAds.rewardedVideoSponsorName || 'Sponsor'}</span>
+            </div>
+
+            {/* Top-right Countdown Pill */}
+            <div
+              className={`absolute top-3 right-3 z-20 px-2.5 py-1 rounded-lg text-[11px] font-bold backdrop-blur-xs border ${
+                unlocked
+                  ? 'bg-emerald-500/90 text-white border-emerald-400/50'
+                  : 'bg-slate-950/85 text-amber-300 border-white/15'
+              }`}
+            >
+              {unlocked
+                ? 'Iklan Selesai ✓'
+                : tabPaused
+                  ? `Dijeda (${remaining} dtk)`
+                  : `Sisa ${remaining} detik`}
+            </div>
+
+            {safeVideoUrl && !videoFailed ? (
+              <>
+                <video
+                  ref={videoRef}
+                  src={safeVideoUrl}
+                  autoPlay
+                  playsInline
+                  muted={muted}
+                  loop
+                  onError={() => setVideoFailed(true)}
+                  className="w-full h-full object-contain bg-black"
+                />
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className="absolute bottom-3 right-3 z-20 p-2 rounded-lg bg-slate-950/75 hover:bg-slate-900 text-white border border-white/15"
+                  title={muted ? 'Nyalakan suara' : 'Bisukan suara'}
+                >
+                  {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              </>
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center relative bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900">
+                {hasAdsenseSlot ? (
+                  <div className="w-full max-w-md min-h-[120px] flex items-center justify-center rounded-xl bg-white/5 border border-white/10 p-2 mb-3">
+                    <ins
+                      className="adsbygoogle block w-full"
+                      data-ad-client={seoAds.adsensePublisherId}
+                      data-ad-slot={seoAds.adsenseBannerSlotId}
+                      data-ad-format="auto"
+                      data-full-width-responsive="true"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-14 h-14 rounded-2xl bg-foxit-500/20 border border-foxit-400/30 text-foxit-400 flex items-center justify-center mb-3">
+                    {unlocked ? (
+                      <CheckCircle2 className="w-7 h-7 text-emerald-400" />
+                    ) : (
+                      <Play className="w-7 h-7 fill-current" />
+                    )}
+                  </div>
+                )}
+
+                <p className="text-sm sm:text-base font-bold text-white max-w-md">
+                  {unlocked
+                    ? 'Terima kasih! File PDF Anda siap diunduh.'
+                    : seoAds.rewardedVideoSponsorName || 'Sponsor PurrPDF'}
+                </p>
+                <p className="text-xs text-slate-300 mt-1 max-w-sm">
+                  {unlocked
+                    ? 'Klik tombol Unduh PDF Sekarang di bawah untuk menyimpan dokumen ke perangkat Anda.'
+                    : 'Iklan singkat ini membantu kami menjaga editor PDF tetap gratis untuk semua pengguna.'}
+                </p>
+
+                {safeClickUrl && (
+                  <a
+                    href={safeClickUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/15 transition-colors"
+                  >
+                    <span>Pelajari Sponsor</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            )}
+
+            {/* Bottom Progress Bar */}
+            <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/15 z-20">
+              <div
+                className={`h-full transition-all duration-500 ${
+                  unlocked ? 'bg-emerald-400' : 'bg-foxit-500'
+                }`}
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Status Message */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs px-1">
+            <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+              {unlocked ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                    Unduhan PDF telah terbuka!
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>
+                    Tetap di halaman ini selama <strong>{remaining} detik</strong> lagi untuk membuka unduhan.
+                  </span>
+                </>
+              )}
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {progressPercent}%
+            </span>
+          </div>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-4 py-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+          {seoAds.premiumAdFreeEnabled && onOpenUpgrade ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenUpgrade();
+              }}
+              className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>Upgrade Premium (Bebas Iklan)</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300"
+            >
+              Batal
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={!unlocked}
+            onClick={() => {
+              if (!unlocked) return;
+              onCompleteDownload();
+            }}
+            className="px-4 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+          >
+            {unlocked ? <Download className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+            <span>
+              {unlocked
+                ? previewMode
+                  ? 'Selesai Pratinjau'
+                  : 'Unduh PDF Sekarang'
+                : `Tunggu ${remaining} Detik...`}
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

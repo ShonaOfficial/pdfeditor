@@ -209,6 +209,17 @@ export interface SiteSeoAdsSettings {
   adsenseAutoAds: boolean;
   adsTxtCustomLines: string;
 
+  // FreeAds Premium & Rewarded Video Ad Download Gate
+  premiumAdFreeEnabled: boolean;
+  showFreeBannerAd: boolean;
+  adsenseBannerSlotId: string;
+  rewardedVideoDownloadEnabled: boolean;
+  rewardedVideoDurationSeconds: number;
+  rewardedVideoUrl: string;
+  rewardedVideoClickUrl: string;
+  rewardedVideoTitle: string;
+  rewardedVideoSponsorName: string;
+
   // Facebook / Meta & Social OpenGraph / Twitter
   facebookDomainVerification: string;
   facebookAppId: string;
