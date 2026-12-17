@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SiteSeoAdsSettings } from '../types/account';
+import { SandboxedAdFrame } from './SandboxedAdFrame';
 
 interface RewardedAdDownloadModalProps {
   open: boolean;
@@ -21,6 +22,15 @@ interface RewardedAdDownloadModalProps {
   onClose: () => void;
   onCompleteDownload: () => void;
   onOpenUpgrade?: () => void;
+}
+
+function isSafeImageSrc(url: string): boolean {
+  const v = url.trim();
+  if (!v) return false;
+  if (v.startsWith('https://')) return true;
+  if (v.startsWith('/assets/') && !v.includes('..') && !v.startsWith('//')) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(v)) return true;
+  return false;
 }
 
 export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = ({
@@ -38,16 +48,43 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
   const [muted, setMuted] = useState<boolean>(true);
   const [tabPaused, setTabPaused] = useState<boolean>(false);
   const [videoFailed, setVideoFailed] = useState<boolean>(false);
+  const [adsenseUnfilled, setAdsenseUnfilled] = useState<boolean>(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const insRef = useRef<HTMLModElement | null>(null);
   const adPushedRef = useRef<boolean>(false);
 
-  const safeVideoUrl = seoAds.rewardedVideoUrl.startsWith('https://') ? seoAds.rewardedVideoUrl : '';
-  const safeClickUrl = seoAds.rewardedVideoClickUrl.startsWith('https://')
-    ? seoAds.rewardedVideoClickUrl
+  const safeVideoUrl = (seoAds.rewardedVideoUrl || '').startsWith('https://')
+    ? seoAds.rewardedVideoUrl.trim()
     : '';
+  const safeClickUrl = (seoAds.rewardedVideoClickUrl || '').startsWith('https://')
+    ? seoAds.rewardedVideoClickUrl.trim()
+    : (seoAds.customBannerClickUrl || '').startsWith('https://')
+      ? seoAds.customBannerClickUrl.trim()
+      : '';
+  const customVideoHtml = (seoAds.rewardedVideoCustomHtml || '').trim();
+  const fallbackBannerHtml = (seoAds.customBannerHtml || '').trim();
+  const safePosterImage = isSafeImageSrc(seoAds.rewardedVideoPosterUrl || '')
+    ? seoAds.rewardedVideoPosterUrl.trim()
+    : isSafeImageSrc(seoAds.customBannerImageUrl || '')
+      ? seoAds.customBannerImageUrl.trim()
+      : '';
   const hasAdsenseSlot =
     /^ca-pub-\d{10,20}$/.test(seoAds.adsensePublisherId) &&
     /^\d{6,20}$/.test(seoAds.adsenseBannerSlotId);
+
+  const showVideoPlayer = Boolean(safeVideoUrl && !videoFailed);
+  const showCustomVideoHtml = !showVideoPlayer && Boolean(customVideoHtml);
+  const showPosterBanner = !showVideoPlayer && !showCustomVideoHtml && Boolean(safePosterImage);
+  const tryAdsenseInModal =
+    !showVideoPlayer && !showCustomVideoHtml && !showPosterBanner && hasAdsenseSlot && !adsenseUnfilled;
+  const showFallbackBannerHtml =
+    !showVideoPlayer &&
+    !showCustomVideoHtml &&
+    !showPosterBanner &&
+    !tryAdsenseInModal &&
+    Boolean(fallbackBannerHtml);
+
+  const ctaLabel = seoAds.customBannerCtaText?.trim() || 'Kunjungi Sponsor';
 
   // Reset countdown every time modal opens
   useEffect(() => {
@@ -55,6 +92,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     setRemaining(totalSeconds);
     setStarted(true);
     setVideoFailed(false);
+    setAdsenseUnfilled(false);
     setTabPaused(false);
     adPushedRef.current = false;
   }, [open, totalSeconds]);
@@ -83,18 +121,29 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     return () => window.clearInterval(timer);
   }, [open, started, tabPaused, remaining]);
 
-  // Push optional AdSense slot inside fallback player
+  // Push optional AdSense slot inside modal and detect unfilled state
   useEffect(() => {
-    if (!open || safeVideoUrl || !hasAdsenseSlot || adPushedRef.current) return;
+    if (!open || !tryAdsenseInModal || adPushedRef.current) return;
     try {
       const w = window as unknown as { adsbygoogle?: unknown[] };
       w.adsbygoogle = w.adsbygoogle || [];
       w.adsbygoogle.push({});
       adPushedRef.current = true;
     } catch {
-      // ignore if blocked
+      setAdsenseUnfilled(true);
+      return;
     }
-  }, [open, safeVideoUrl, hasAdsenseSlot]);
+    const timer = window.setTimeout(() => {
+      const el = insRef.current;
+      if (!el) return;
+      const status = el.getAttribute('data-ad-status');
+      const rect = el.getBoundingClientRect();
+      if (status === 'unfilled' || rect.height < 20) {
+        setAdsenseUnfilled(true);
+      }
+    }, 2600);
+    return () => window.clearTimeout(timer);
+  }, [open, tryAdsenseInModal]);
 
   if (!open) return null;
 
@@ -144,18 +193,18 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
           </button>
         </div>
 
-        {/* Video Ad Stage */}
+        {/* Video / Custom Ad Stage */}
         <div className="p-4 space-y-3 overflow-y-auto">
           <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
             {/* Top-left Sponsor Badge */}
-            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-xs border border-white/15 text-[11px] font-semibold text-white">
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-xs border border-white/15 text-[11px] font-semibold text-white pointer-events-none">
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
               <span>Iklan • {seoAds.rewardedVideoSponsorName || 'Sponsor'}</span>
             </div>
 
-            {/* Top-right Countdown Pill */}
+            {/* Top-right Countdown Badge */}
             <div
-              className={`absolute top-3 right-3 z-20 px-2.5 py-1 rounded-lg text-[11px] font-bold backdrop-blur-xs border ${
+              className={`absolute top-3 right-3 z-20 px-2.5 py-1 rounded-lg text-[11px] font-bold backdrop-blur-xs border pointer-events-none ${
                 unlocked
                   ? 'bg-emerald-500/90 text-white border-emerald-400/50'
                   : 'bg-slate-950/85 text-amber-300 border-white/15'
@@ -168,7 +217,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                   : `Sisa ${remaining} detik`}
             </div>
 
-            {safeVideoUrl && !videoFailed ? (
+            {showVideoPlayer ? (
               <>
                 <video
                   ref={videoRef}
@@ -180,6 +229,17 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                   onError={() => setVideoFailed(true)}
                   className="w-full h-full object-contain bg-black"
                 />
+                {safeClickUrl && (
+                  <a
+                    href={safeClickUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-bold shadow-lg transition-colors"
+                  >
+                    <span>{ctaLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={toggleMute}
@@ -189,27 +249,104 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                   {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
               </>
+            ) : showCustomVideoHtml ? (
+              <div className="w-full h-full relative">
+                <SandboxedAdFrame
+                  html={customVideoHtml}
+                  title="Iklan Video / HTML Kustom"
+                  heightClassName="h-full"
+                  darkBg
+                />
+                {safeClickUrl && (
+                  <a
+                    href={safeClickUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-foxit-500/95 hover:bg-foxit-600 text-white text-xs font-bold shadow-lg transition-colors"
+                  >
+                    <span>{ctaLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            ) : showPosterBanner ? (
+              safeClickUrl ? (
+                <a
+                  href={safeClickUrl}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="w-full h-full relative flex items-center justify-center bg-slate-950 group"
+                >
+                  <img
+                    src={safePosterImage}
+                    alt={seoAds.rewardedVideoSponsorName || 'Banner Iklan'}
+                    className="w-full h-full object-contain"
+                  />
+                  <span className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-foxit-500 group-hover:bg-foxit-600 text-white text-xs font-bold shadow-lg transition-colors">
+                    <span>{ctaLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </span>
+                </a>
+              ) : (
+                <img
+                  src={safePosterImage}
+                  alt={seoAds.rewardedVideoSponsorName || 'Banner Iklan'}
+                  className="w-full h-full object-contain bg-slate-950"
+                />
+              )
+            ) : tryAdsenseInModal ? (
+              <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900">
+                <div className="w-full max-w-md min-h-[140px] flex items-center justify-center rounded-xl bg-white/5 border border-white/10 p-2">
+                  <ins
+                    ref={insRef}
+                    className="adsbygoogle block w-full"
+                    data-ad-client={seoAds.adsensePublisherId}
+                    data-ad-slot={seoAds.adsenseBannerSlotId}
+                    data-ad-format="auto"
+                    data-full-width-responsive="true"
+                  />
+                </div>
+                {safeClickUrl && (
+                  <a
+                    href={safeClickUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/15 transition-colors"
+                  >
+                    <span>{ctaLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            ) : showFallbackBannerHtml ? (
+              <div className="w-full h-full relative">
+                <SandboxedAdFrame
+                  html={fallbackBannerHtml}
+                  title="Iklan Fallback HTML"
+                  heightClassName="h-full"
+                  darkBg
+                />
+                {safeClickUrl && (
+                  <a
+                    href={safeClickUrl}
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-foxit-500/95 hover:bg-foxit-600 text-white text-xs font-bold shadow-lg transition-colors"
+                  >
+                    <span>{ctaLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center relative bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900">
-                {hasAdsenseSlot ? (
-                  <div className="w-full max-w-md min-h-[120px] flex items-center justify-center rounded-xl bg-white/5 border border-white/10 p-2 mb-3">
-                    <ins
-                      className="adsbygoogle block w-full"
-                      data-ad-client={seoAds.adsensePublisherId}
-                      data-ad-slot={seoAds.adsenseBannerSlotId}
-                      data-ad-format="auto"
-                      data-full-width-responsive="true"
-                    />
-                  </div>
-                ) : (
-                  <div className="w-14 h-14 rounded-2xl bg-foxit-500/20 border border-foxit-400/30 text-foxit-400 flex items-center justify-center mb-3">
-                    {unlocked ? (
-                      <CheckCircle2 className="w-7 h-7 text-emerald-400" />
-                    ) : (
-                      <Play className="w-7 h-7 fill-current" />
-                    )}
-                  </div>
-                )}
+                <div className="w-14 h-14 rounded-2xl bg-foxit-500/20 border border-foxit-400/30 text-foxit-400 flex items-center justify-center mb-3">
+                  {unlocked ? (
+                    <CheckCircle2 className="w-7 h-7 text-emerald-400" />
+                  ) : (
+                    <Play className="w-7 h-7 fill-current" />
+                  )}
+                </div>
 
                 <p className="text-sm sm:text-base font-bold text-white max-w-md">
                   {unlocked
@@ -219,7 +356,8 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                 <p className="text-xs text-slate-300 mt-1 max-w-sm">
                   {unlocked
                     ? 'Klik tombol Unduh PDF Sekarang di bawah untuk menyimpan dokumen ke perangkat Anda.'
-                    : 'Iklan singkat ini membantu kami menjaga editor PDF tetap gratis untuk semua pengguna.'}
+                    : seoAds.customBannerText ||
+                      'Iklan singkat ini membantu kami menjaga editor PDF tetap gratis untuk semua pengguna.'}
                 </p>
 
                 {safeClickUrl && (
@@ -227,9 +365,9 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                     href={safeClickUrl}
                     target="_blank"
                     rel="noopener noreferrer sponsored"
-                    className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/15 transition-colors"
+                    className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-bold shadow-md transition-colors"
                   >
-                    <span>Pelajari Sponsor</span>
+                    <span>{ctaLabel}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
@@ -237,7 +375,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
             )}
 
             {/* Bottom Progress Bar */}
-            <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/15 z-20">
+            <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-white/15 z-20 pointer-events-none">
               <div
                 className={`h-full transition-all duration-500 ${
                   unlocked ? 'bg-emerald-400' : 'bg-foxit-500'

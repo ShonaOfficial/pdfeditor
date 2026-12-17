@@ -1,14 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
   CheckCircle2,
+  Code2,
   Copy,
   Crown,
   ExternalLink,
   FileCode2,
   Film,
   Globe,
+  Image as ImageIcon,
+  Link2,
   Loader2,
   Megaphone,
   Play,
@@ -17,10 +20,18 @@ import {
   Search,
   Share2,
   Sparkles,
+  Upload,
   Wand2,
 } from 'lucide-react';
-import type { RobotsDirective, SiteBranding, SiteSeoAdsSettings, TwitterCardType } from '../types/account';
+import type {
+  CustomAdMode,
+  RobotsDirective,
+  SiteBranding,
+  SiteSeoAdsSettings,
+  TwitterCardType,
+} from '../types/account';
 import { apiClient, ApiError, DEFAULT_SITE_SEO_ADS } from '../utils/apiClient';
+import { FreeAdBanner } from './FreeAdBanner';
 import { RewardedAdDownloadModal } from './RewardedAdDownloadModal';
 
 interface AdminSeoAdsSectionProps {
@@ -69,6 +80,82 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
   const [saving, setSaving] = useState(false);
   const [sectionFilter, setSectionFilter] = useState<SectionFilter>('all');
   const [previewVideoModalOpen, setPreviewVideoModalOpen] = useState(false);
+  const bannerUploadRef = useRef<HTMLInputElement | null>(null);
+  const posterUploadRef = useRef<HTMLInputElement | null>(null);
+
+  const handleUploadAdImage = async (file: File, target: 'banner' | 'poster') => {
+    if (!file.type.startsWith('image/')) {
+      onToast('Pilih file gambar PNG, JPG, WebP, atau GIF.', 'warning');
+      return;
+    }
+    try {
+      // Preserve animated GIF directly when under 400 KB
+      if (file.type === 'image/gif') {
+        if (file.size > 400_000) {
+          onToast('Ukuran GIF maksimal 400 KB agar cepat dimuat.', 'warning');
+          return;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Gagal membaca file GIF.'));
+          reader.readAsDataURL(file);
+        });
+        setForm((p) =>
+          target === 'banner'
+            ? { ...p, customBannerImageUrl: dataUrl }
+            : { ...p, rewardedVideoPosterUrl: dataUrl },
+        );
+        onToast(`Gambar GIF ${target === 'banner' ? 'banner' : 'poster video'} berhasil dimuat.`, 'success');
+        return;
+      }
+
+      const rawUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Gagal membaca gambar.'));
+        reader.readAsDataURL(file);
+      });
+
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Format gambar tidak valid.'));
+        el.src = rawUrl;
+      });
+
+      const maxW = target === 'banner' ? 960 : 960;
+      const maxH = target === 'banner' ? 240 : 540;
+      const scale = Math.min(1, maxW / img.width, maxH / img.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas tidak tersedia.');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      let outUrl = canvas.toDataURL('image/webp', 0.86);
+      if (outUrl.length > 520_000) {
+        outUrl = canvas.toDataURL('image/jpeg', 0.8);
+      }
+      if (outUrl.length > 560_000) {
+        onToast('Gambar terlalu besar setelah kompresi. Gunakan gambar lebih kecil atau URL HTTPS.', 'warning');
+        return;
+      }
+
+      setForm((p) =>
+        target === 'banner'
+          ? { ...p, customBannerImageUrl: outUrl }
+          : { ...p, rewardedVideoPosterUrl: outUrl },
+      );
+      onToast(
+        `Gambar ${target === 'banner' ? 'Banner Iklan' : 'Poster Video Iklan'} berhasil diunggah. Klik Simpan untuk menerapkan.`,
+        'success',
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal memproses gambar iklan.', 'error');
+    }
+  };
 
   useEffect(() => {
     setForm(seoAds);
@@ -1064,7 +1151,7 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                URL Tautan Klik Sponsor (HTTPS — Opsional)
+                URL Tautan Klik Sponsor Video (HTTPS — Opsional)
               </label>
               <input
                 type="url"
@@ -1074,8 +1161,303 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
                 className="w-full px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
               />
               <p className="text-[10px] text-slate-500 mt-1">
-                Menampilkan tombol &ldquo;Pelajari Sponsor&rdquo; pada banner &amp; modal video iklan.
+                Link tujuan saat pengguna mengklik iklan/tombol CTA di modal video iklan.
               </p>
+            </div>
+          </div>
+
+          {/* CUSTOM FALLBACK ADS: BANNER & VIDEO (HTML CODE, IMAGE/GIF, CLICKABLE URL) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+            <input
+              ref={bannerUploadRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleUploadAdImage(f, 'banner');
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={posterUploadRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleUploadAdImage(f, 'poster');
+                e.target.value = '';
+              }}
+            />
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Code2 className="w-4 h-4 text-foxit-500" />
+                <div>
+                  <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                    Pengaturan Khusus Iklan Cadangan / Kustom (Jika Iklan AdSense Tidak Muncul)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pasang iklan Banner Gambar/GIF + URL Klik, atau tempel kode HTML/embed jaringan iklan lain (Adsterra, MGID, PropellerAds, YouTube/iframe, dll.). Kode HTML otomatis berjalan di sandbox aman dengan link klik terbuka di tab baru.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Banner Mode Selector */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                Mode Tampilan Banner Iklan Pengguna Free
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'auto',
+                      title: 'Otomatis (AdSense → Kustom)',
+                      desc: 'Coba AdSense dulu; jika tidak muncul/terblokir, otomatis tampilkan Iklan Kustom.',
+                    },
+                    {
+                      id: 'image',
+                      title: 'Banner Gambar + URL Klik',
+                      desc: 'Langsung tampilkan gambar/GIF banner kustom atau teks promo yang bisa diklik.',
+                    },
+                    {
+                      id: 'html',
+                      title: 'Kode HTML / Embed Iklan',
+                      desc: 'Langsung jalankan kode HTML/embed iklan kustom di dalam sandbox aman.',
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, customBannerMode: opt.id as CustomAdMode }))}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      form.customBannerMode === opt.id
+                        ? 'bg-foxit-500/10 border-foxit-500 text-slate-900 dark:text-white'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">{opt.title}</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                      {opt.desc}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Custom Banner Fields: Image/GIF + Click URL + Text + CTA */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1">
+                    <ImageIcon className="w-3.5 h-3.5 text-foxit-500" />
+                    <span>Gambar / GIF Banner Iklan Kustom</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => bannerUploadRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg bg-foxit-500 hover:bg-foxit-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Upload</span>
+                    </button>
+                    {form.customBannerImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, customBannerImageUrl: '' }))}
+                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 hover:text-red-500"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={form.customBannerImageUrl.startsWith('data:') ? '' : form.customBannerImageUrl}
+                  onChange={(e) => setForm((p) => ({ ...p, customBannerImageUrl: e.target.value }))}
+                  placeholder={
+                    form.customBannerImageUrl.startsWith('data:')
+                      ? 'Gambar banner lokal sudah diunggah (ketik URL HTTPS untuk mengganti)'
+                      : 'https://domain-anda.com/banner-728x90.png'
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1">
+                  <Link2 className="w-3.5 h-3.5 text-foxit-500" />
+                  <span>URL Tujuan Klik Banner Iklan (HTTPS)</span>
+                </label>
+                <input
+                  type="url"
+                  value={form.customBannerClickUrl}
+                  onChange={(e) => setForm((p) => ({ ...p, customBannerClickUrl: e.target.value }))}
+                  placeholder="https://toko-atau-sponsor-anda.com/promo"
+                  className="w-full px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Teks Promosi Banner (Opsional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={form.customBannerText}
+                  onChange={(e) => setForm((p) => ({ ...p, customBannerText: e.target.value }))}
+                  placeholder="Contoh: Diskon 50% Hosting & Domain Murah! Klik untuk klaim promo."
+                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Label Tombol Klik (CTA)
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={form.customBannerCtaText}
+                  onChange={(e) => setForm((p) => ({ ...p, customBannerCtaText: e.target.value }))}
+                  placeholder="Lihat Promo"
+                  className="w-full px-3.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              {/* Custom Banner HTML Code */}
+              <div className="md:col-span-2 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Kode HTML / Embed Iklan Banner Kustom (Opsional — Adsterra, MGID, Banner HTML, dll.)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        customBannerHtml:
+                          '<a href="https://contoh-sponsor.com/promo" target="_blank" rel="noopener noreferrer sponsored" style="display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:100%;background:linear-gradient(90deg,#f97316,#ea580c);color:#fff;text-decoration:none;font-weight:700;font-size:13px;padding:0 14px;"><span>🔥 Promo Spesial Sponsor — Klik di sini untuk detail penawaran!</span></a>',
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Wand2 className="w-3 h-3" />
+                    <span>Sisipkan Contoh HTML Banner Klik</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={8000}
+                  value={form.customBannerHtml}
+                  onChange={(e) => setForm((p) => ({ ...p, customBannerHtml: e.target.value }))}
+                  placeholder={'Tempel kode HTML banner klik (<a href="https://..."><img src="..." /></a>) atau skrip/iframe jaringan iklan...'}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              {/* Video Ad Fallback: Poster Image + Custom Video HTML/Embed */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1">
+                    <ImageIcon className="w-3.5 h-3.5 text-foxit-500" />
+                    <span>Poster / Banner Klik di Modal Video Iklan</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => posterUploadRef.current?.click()}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-foxit-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Upload</span>
+                    </button>
+                    {form.rewardedVideoPosterUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, rewardedVideoPosterUrl: '' }))}
+                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] text-slate-500 hover:text-red-500"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={form.rewardedVideoPosterUrl.startsWith('data:') ? '' : form.rewardedVideoPosterUrl}
+                  onChange={(e) => setForm((p) => ({ ...p, rewardedVideoPosterUrl: e.target.value }))}
+                  placeholder={
+                    form.rewardedVideoPosterUrl.startsWith('data:')
+                      ? 'Poster lokal sudah diunggah (ketik URL HTTPS untuk mengganti)'
+                      : 'https://domain-anda.com/poster-iklan-16x9.jpg'
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+                <p className="text-[10px] text-slate-500">
+                  Tampil di modal unduh PDF jika URL Video MP4 kosong/gagal, dan dapat diklik menuju URL Sponsor.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Kode HTML / Embed Video Iklan Kustom (16:9)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        rewardedVideoCustomHtml:
+                          '<a href="https://contoh-sponsor.com/promo" target="_blank" rel="noopener noreferrer sponsored" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;width:100%;height:100%;background:radial-gradient(circle at top,#1e293b,#020617);color:#fff;text-decoration:none;text-align:center;padding:24px;"><span style="font-size:18px;font-weight:800;">Sponsor Resmi PurrPDF</span><span style="font-size:13px;color:#cbd5e1;max-width:360px;">Klik di sini untuk membuka penawaran spesial sponsor kami di tab baru.</span><span style="margin-top:6px;padding:8px 18px;border-radius:10px;background:#f97316;font-weight:700;font-size:12px;">Buka Promo Sekarang →</span></a>',
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Wand2 className="w-3 h-3" />
+                    <span>Sisipkan Contoh HTML</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={8000}
+                  value={form.rewardedVideoCustomHtml}
+                  onChange={(e) => setForm((p) => ({ ...p, rewardedVideoCustomHtml: e.target.value }))}
+                  placeholder={'Tempel kode HTML iklan 16:9, embed video iframe (YouTube/Vimeo), atau skrip jaringan iklan...'}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            {/* Live Banner Preview inside Admin Panel */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+              <div className="px-3.5 py-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Pratinjau Langsung Banner Iklan Pengguna Free
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  {form.showFreeBannerAd ? 'Tampil untuk Free / Tamu' : 'Banner sedang Nonaktif'}
+                </span>
+              </div>
+              {form.showFreeBannerAd ? (
+                <FreeAdBanner
+                  seoAds={form}
+                  isPremiumAdFree={false}
+                  onOpenUpgrade={() => onToast('Tombol ini membuka modal Upgrade Premium.', 'info')}
+                />
+              ) : (
+                <div className="p-4 text-center text-xs text-slate-400 bg-white dark:bg-slate-900">
+                  Banner Iklan Akun Free sedang dimatikan. Aktifkan di atas untuk melihat pratinjau.
+                </div>
+              )}
             </div>
           </div>
         </div>

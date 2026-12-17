@@ -902,6 +902,15 @@ interface SiteSeoAdsSettings {
   rewardedVideoTitle: string;
   rewardedVideoSponsorName: string;
 
+  customBannerMode: 'auto' | 'image' | 'html';
+  customBannerImageUrl: string;
+  customBannerClickUrl: string;
+  customBannerText: string;
+  customBannerCtaText: string;
+  customBannerHtml: string;
+  rewardedVideoPosterUrl: string;
+  rewardedVideoCustomHtml: string;
+
   facebookDomainVerification: string;
   facebookAppId: string;
   metaPixelId: string;
@@ -951,6 +960,15 @@ const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   rewardedVideoClickUrl: '',
   rewardedVideoTitle: 'Tonton Iklan Singkat untuk Membuka Unduhan PDF Gratis',
   rewardedVideoSponsorName: 'Sponsor PurrPDF',
+
+  customBannerMode: 'auto',
+  customBannerImageUrl: '',
+  customBannerClickUrl: '',
+  customBannerText: '',
+  customBannerCtaText: 'Lihat Promo',
+  customBannerHtml: '',
+  rewardedVideoPosterUrl: '',
+  rewardedVideoCustomHtml: '',
 
   facebookDomainVerification: '',
   facebookAppId: '',
@@ -1139,6 +1157,46 @@ function normalizeSeoAdsPayload(
   const rewardedVideoSponsorName =
     cleanPlainLine(raw.rewardedVideoSponsorName, 60) || DEFAULT_SITE_SEO_ADS.rewardedVideoSponsorName;
 
+  const rawCustomMode = typeof raw.customBannerMode === 'string' ? raw.customBannerMode.trim() : '';
+  const customBannerMode: 'auto' | 'image' | 'html' =
+    rawCustomMode === 'image' || rawCustomMode === 'html' ? rawCustomMode : 'auto';
+
+  const rawBannerImg = typeof raw.customBannerImageUrl === 'string' ? raw.customBannerImageUrl.trim() : '';
+  if (rawBannerImg.length > MAX_BRANDING_IMAGE_CHARS && strict) {
+    return { value: DEFAULT_SITE_SEO_ADS, error: 'Ukuran gambar Banner Iklan terlalu besar (maksimal ~450 KB).' };
+  }
+  const customBannerImageUrl = rawBannerImg === '' ? '' : sanitizeBrandingImageUrl(rawBannerImg, '__INVALID__');
+  if (customBannerImageUrl === '__INVALID__' && strict) {
+    return {
+      value: DEFAULT_SITE_SEO_ADS,
+      error: 'URL/format Gambar Banner Iklan tidak valid. Gunakan upload PNG/JPG/WebP/GIF atau tautan HTTPS.',
+    };
+  }
+
+  const rawBannerClickUrl = sanitizeHttpsUrl(raw.customBannerClickUrl, false);
+  if (rawBannerClickUrl === '__INVALID__' && strict) {
+    return { value: DEFAULT_SITE_SEO_ADS, error: 'URL Tujuan Klik Banner Iklan harus berupa tautan HTTPS yang valid.' };
+  }
+  const customBannerClickUrl = rawBannerClickUrl === '__INVALID__' ? '' : rawBannerClickUrl;
+
+  const customBannerText = cleanPlainLine(raw.customBannerText, 160);
+  const customBannerCtaText = cleanPlainLine(raw.customBannerCtaText, 40) || 'Lihat Promo';
+  const customBannerHtml = cleanMultiLineText(raw.customBannerHtml, 8000);
+
+  const rawPosterImg = typeof raw.rewardedVideoPosterUrl === 'string' ? raw.rewardedVideoPosterUrl.trim() : '';
+  if (rawPosterImg.length > MAX_BRANDING_IMAGE_CHARS && strict) {
+    return { value: DEFAULT_SITE_SEO_ADS, error: 'Ukuran gambar Poster Video Iklan terlalu besar (maksimal ~450 KB).' };
+  }
+  const rewardedVideoPosterUrl = rawPosterImg === '' ? '' : sanitizeBrandingImageUrl(rawPosterImg, '__INVALID__');
+  if (rewardedVideoPosterUrl === '__INVALID__' && strict) {
+    return {
+      value: DEFAULT_SITE_SEO_ADS,
+      error: 'URL/format Gambar Poster Video Iklan tidak valid. Gunakan upload PNG/JPG/WebP/GIF atau tautan HTTPS.',
+    };
+  }
+
+  const rewardedVideoCustomHtml = cleanMultiLineText(raw.rewardedVideoCustomHtml, 8000);
+
   const rawFbAppId = cleanPlainLine(raw.facebookAppId, 30);
   let facebookAppId = '';
   if (rawFbAppId) {
@@ -1233,6 +1291,15 @@ function normalizeSeoAdsPayload(
       rewardedVideoClickUrl,
       rewardedVideoTitle,
       rewardedVideoSponsorName,
+
+      customBannerMode,
+      customBannerImageUrl: customBannerImageUrl === '__INVALID__' ? '' : customBannerImageUrl,
+      customBannerClickUrl,
+      customBannerText,
+      customBannerCtaText,
+      customBannerHtml,
+      rewardedVideoPosterUrl: rewardedVideoPosterUrl === '__INVALID__' ? '' : rewardedVideoPosterUrl,
+      rewardedVideoCustomHtml,
 
       facebookDomainVerification: fbDomVer.val,
       facebookAppId,

@@ -61,6 +61,15 @@ export const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   rewardedVideoTitle: 'Tonton Iklan Singkat untuk Membuka Unduhan PDF Gratis',
   rewardedVideoSponsorName: 'Sponsor PurrPDF',
 
+  customBannerMode: 'auto',
+  customBannerImageUrl: '',
+  customBannerClickUrl: '',
+  customBannerText: '',
+  customBannerCtaText: 'Lihat Promo',
+  customBannerHtml: '',
+  rewardedVideoPosterUrl: '',
+  rewardedVideoCustomHtml: '',
+
   facebookDomainVerification: '',
   facebookAppId: '',
   metaPixelId: '',

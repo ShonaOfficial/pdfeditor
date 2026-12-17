@@ -183,6 +183,8 @@ export type RobotsDirective =
 
 export type TwitterCardType = 'summary_large_image' | 'summary';
 
+export type CustomAdMode = 'auto' | 'image' | 'html';
+
 export interface SiteSeoAdsSettings {
   // Basic SEO & Indexing
   metaTitle: string;
@@ -219,6 +221,16 @@ export interface SiteSeoAdsSettings {
   rewardedVideoClickUrl: string;
   rewardedVideoTitle: string;
   rewardedVideoSponsorName: string;
+
+  // Custom Fallback Ads (Banner & Video HTML / Image / Clickable URL when AdSense does not appear)
+  customBannerMode: CustomAdMode;
+  customBannerImageUrl: string;
+  customBannerClickUrl: string;
+  customBannerText: string;
+  customBannerCtaText: string;
+  customBannerHtml: string;
+  rewardedVideoPosterUrl: string;
+  rewardedVideoCustomHtml: string;
 
   // Facebook / Meta & Social OpenGraph / Twitter
   facebookDomainVerification: string;
