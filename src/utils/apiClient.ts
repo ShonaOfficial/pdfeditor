@@ -12,6 +12,7 @@ import type {
   PlanTier,
   SharedPdfFile,
   SiteBranding,
+  SiteSeoAdsSettings,
   UserRole,
   VoucherItem,
   VoucherPreview,
@@ -24,6 +25,47 @@ export const DEFAULT_SITE_BRANDING: SiteBranding = {
   siteTagline: 'Visual PDF Editor',
   logoUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
   faviconUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
+};
+
+export const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
+  metaTitle: 'PurrPDF — Visual PDF Editor Online Gratis & Cepat',
+  metaDescription:
+    'Edit teks PDF langsung, kompres ukuran PDF, scan dokumen kamera multi-halaman, gabung/pisah PDF, dan bagikan via QR Code dengan PurrPDF.',
+  metaKeywords: 'editor pdf online, edit pdf gratis, kompres pdf, scan pdf kamera, gabung pdf, purrpdf',
+  canonicalUrl: '',
+  robotsDirective: 'index, follow',
+  enableJsonLd: true,
+  enableSitemap: true,
+  customRobotsTxt: '',
+
+  googleSiteVerification: '',
+  bingSiteVerification: '',
+  braveSiteVerification: '',
+  yandexVerification: '',
+  baiduVerification: '',
+  naverVerification: '',
+  pinterestVerification: '',
+  indexNowKey: '',
+
+  adsensePublisherId: '',
+  adsenseAutoAds: false,
+  adsTxtCustomLines: '',
+
+  facebookDomainVerification: '',
+  facebookAppId: '',
+  metaPixelId: '',
+  ogTitle: 'PurrPDF — Visual PDF Editor Online',
+  ogDescription:
+    'Edit teks PDF dengan font identik, kompres PDF, scan kamera multi-halaman, dan bagikan dokumen via link atau QR Code.',
+  ogImageUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
+  ogLocale: 'id_ID',
+  twitterCard: 'summary_large_image',
+  twitterHandle: '',
+
+  googleAnalyticsId: '',
+  googleTagManagerId: '',
+  tiktokPixelId: '',
+  clarityProjectId: '',
 };
 
 export const DEFAULT_PLAN_SETTINGS: PlanSettings = {
@@ -721,6 +763,13 @@ export const apiClient = {
     return apiRequest<{ branding: SiteBranding }>('/api/admin/branding', {
       method: 'PUT',
       body: JSON.stringify(branding),
+    });
+  },
+
+  updateAdminSeoAds(seoAds: SiteSeoAdsSettings): Promise<{ seoAds: SiteSeoAdsSettings }> {
+    return apiRequest<{ seoAds: SiteSeoAdsSettings }>('/api/admin/seo-ads', {
+      method: 'PUT',
+      body: JSON.stringify(seoAds),
     });
   },
 };

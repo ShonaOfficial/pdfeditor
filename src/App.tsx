@@ -51,6 +51,7 @@ import type {
   PlanSettings,
   SharedPdfFile,
   SiteBranding,
+  SiteSeoAdsSettings,
 } from './types/account';
 import {
   apiClient,
@@ -59,7 +60,9 @@ import {
   DEFAULT_PLAN_PACKAGES,
   DEFAULT_PLAN_SETTINGS,
   DEFAULT_SITE_BRANDING,
+  DEFAULT_SITE_SEO_ADS,
 } from './utils/apiClient';
+import { syncHeadWithBrandingAndSeo } from './utils/seoHeadSync';
 import { HeaderBar } from './components/HeaderBar';
 import { RibbonBar } from './components/RibbonBar';
 import { LeftSidebar } from './components/LeftSidebar';
@@ -272,6 +275,7 @@ export default function App() {
   const [planSettings, setPlanSettings] = useState<PlanSettings>(DEFAULT_PLAN_SETTINGS);
   const [planPackages, setPlanPackages] = useState<PlanPackage[]>(DEFAULT_PLAN_PACKAGES);
   const [branding, setBranding] = useState<SiteBranding>(DEFAULT_SITE_BRANDING);
+  const [seoAds, setSeoAds] = useState<SiteSeoAdsSettings>(DEFAULT_SITE_SEO_ADS);
   const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState<boolean>(false);
 
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
@@ -405,6 +409,9 @@ export default function App() {
       if (data.branding) {
         setBranding(data.branding);
       }
+      if (data.seoAds) {
+        setSeoAds(data.seoAds);
+      }
       setGoogleOAuthConfigured(Boolean(data.googleOAuthConfigured));
       return data.user || null;
     } catch {
@@ -413,31 +420,10 @@ export default function App() {
     }
   }, []);
 
-  // Sync browser tab title & favicon with dynamic site branding
+  // Sync browser tab title, favicon, SEO, Search Verifications, AdSense, Meta/OG & Analytics
   useEffect(() => {
-    const brandName = branding.siteName?.trim() || DEFAULT_SITE_BRANDING.siteName;
-    const tagline = branding.siteTagline?.trim() || '';
-    document.title = tagline ? `${brandName} — ${tagline}` : brandName;
-
-    const favUrl = branding.faviconUrl?.trim() || DEFAULT_SITE_BRANDING.faviconUrl;
-    if (favUrl) {
-      let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-      if (!iconLink) {
-        iconLink = document.createElement('link');
-        iconLink.rel = 'icon';
-        document.head.appendChild(iconLink);
-      }
-      iconLink.href = favUrl;
-
-      let appleLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
-      if (!appleLink) {
-        appleLink = document.createElement('link');
-        appleLink.rel = 'apple-touch-icon';
-        document.head.appendChild(appleLink);
-      }
-      appleLink.href = favUrl;
-    }
-  }, [branding]);
+    syncHeadWithBrandingAndSeo(branding, seoAds);
+  }, [branding, seoAds]);
 
   useEffect(() => {
     let active = true;
@@ -2890,6 +2876,7 @@ export default function App() {
           planSettings={planSettings}
           planPackages={planPackages}
           branding={branding}
+          seoAds={seoAds}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onNavigateEditor={() => navigateTo('/')}
@@ -2899,6 +2886,7 @@ export default function App() {
           onPlanSettingsUpdated={setPlanSettings}
           onPlanPackagesUpdated={setPlanPackages}
           onBrandingUpdated={setBranding}
+          onSeoAdsUpdated={setSeoAds}
           onLogout={handleLogout}
           onToast={addToast}
         />

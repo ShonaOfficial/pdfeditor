@@ -1,0 +1,1106 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  FileCode2,
+  Globe,
+  Loader2,
+  Megaphone,
+  RotateCcw,
+  Save,
+  Search,
+  Share2,
+  Sparkles,
+  Wand2,
+} from 'lucide-react';
+import type { RobotsDirective, SiteBranding, SiteSeoAdsSettings, TwitterCardType } from '../types/account';
+import { apiClient, ApiError, DEFAULT_SITE_SEO_ADS } from '../utils/apiClient';
+
+interface AdminSeoAdsSectionProps {
+  seoAds: SiteSeoAdsSettings;
+  branding: SiteBranding;
+  onSeoAdsUpdated: (next: SiteSeoAdsSettings) => void;
+  onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+type SectionFilter = 'all' | 'seo' | 'search' | 'adsense' | 'meta' | 'analytics';
+
+/** Extracts the `content="..."` value if an admin pastes a full <meta ...> HTML tag. */
+function extractVerificationToken(input: string): string {
+  const trimmed = input.trim();
+  const contentMatch = trimmed.match(/content\s*=\s*["']([^"']+)["']/i);
+  if (contentMatch?.[1]) {
+    return contentMatch[1].trim();
+  }
+  return trimmed;
+}
+
+/** Extracts `ca-pub-XXXXXXXXXXXXXXXX` if an admin pastes an AdSense script or meta tag. */
+function extractAdsenseId(input: string): string {
+  const trimmed = input.trim();
+  const match = trimmed.match(/(?:ca-)?pub-\d{10,20}/i);
+  if (match?.[0]) {
+    const lower = match[0].toLowerCase();
+    return lower.startsWith('ca-') ? lower : `ca-${lower}`;
+  }
+  return trimmed;
+}
+
+function generateIndexNowKey(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
+  seoAds,
+  branding,
+  onSeoAdsUpdated,
+  onToast,
+}) => {
+  const [form, setForm] = useState<SiteSeoAdsSettings>(seoAds);
+  const [saving, setSaving] = useState(false);
+  const [sectionFilter, setSectionFilter] = useState<SectionFilter>('all');
+
+  useEffect(() => {
+    setForm(seoAds);
+  }, [seoAds]);
+
+  const origin = useMemo(() => {
+    if (form.canonicalUrl.trim()) return form.canonicalUrl.trim().replace(/\/+$/, '');
+    if (typeof window !== 'undefined') return window.location.origin;
+    return 'https://purrpdf.my.id';
+  }, [form.canonicalUrl]);
+
+  const previewAdsTxt = useMemo(() => {
+    const lines: string[] = [];
+    if (form.adsensePublisherId.trim()) {
+      const pub = form.adsensePublisherId.trim().replace(/^ca-/, '');
+      lines.push(`google.com, ${pub}, DIRECT, f08c47fec0942fa0`);
+    }
+    if (form.adsTxtCustomLines.trim()) {
+      for (const line of form.adsTxtCustomLines.split('\n')) {
+        const clean = line.trim();
+        if (clean && !lines.includes(clean)) lines.push(clean);
+      }
+    }
+    return lines.length > 0
+      ? lines.join('\n')
+      : '# Isi Google AdSense Publisher ID di atas untuk membuat ads.txt otomatis';
+  }, [form.adsensePublisherId, form.adsTxtCustomLines]);
+
+  const stats = useMemo(() => {
+    const searchCount = [
+      form.googleSiteVerification,
+      form.bingSiteVerification,
+      form.braveSiteVerification,
+      form.yandexVerification,
+      form.baiduVerification,
+      form.naverVerification,
+      form.pinterestVerification,
+      form.indexNowKey,
+    ].filter((v) => v.trim().length > 0).length;
+
+    const metaCount = [
+      form.facebookDomainVerification,
+      form.facebookAppId,
+      form.metaPixelId,
+      form.ogImageUrl,
+      form.twitterHandle,
+    ].filter((v) => v.trim().length > 0).length;
+
+    const analyticsCount = [
+      form.googleAnalyticsId,
+      form.googleTagManagerId,
+      form.tiktokPixelId,
+      form.clarityProjectId,
+    ].filter((v) => v.trim().length > 0).length;
+
+    return {
+      searchCount,
+      adsenseActive: Boolean(form.adsensePublisherId.trim()),
+      metaCount,
+      analyticsCount,
+    };
+  }, [form]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await apiClient.updateAdminSeoAds(form);
+      onSeoAdsUpdated(res.seoAds);
+      setForm(res.seoAds);
+      onToast('Pengaturan SEO, Mesin Pencari, AdSense & Meta berhasil disimpan!', 'success');
+    } catch (err) {
+      onToast(
+        err instanceof ApiError ? err.message : 'Gagal menyimpan pengaturan SEO & AdSense.',
+        'error',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(`${label} disalin ke clipboard.`, 'success');
+    } catch {
+      onToast(`Gagal menyalin ${label}.`, 'error');
+    }
+  };
+
+  const showSection = (key: Exclude<SectionFilter, 'all'>) =>
+    sectionFilter === 'all' || sectionFilter === key;
+
+  const titleLen = form.metaTitle.trim().length;
+  const descLen = form.metaDescription.trim().length;
+
+  return (
+    <form onSubmit={(e) => void handleSave(e)} className="space-y-5 max-w-5xl">
+      {/* Top Status & Quick Crawler Endpoints Bar */}
+      <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Globe className="w-4 h-4 text-foxit-500" />
+              <span>SEO, Mesin Pencari, Google AdSense &amp; Facebook Meta</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Semua meta tag, verifikasi, JSON-LD, dan skrip iklan disuntikkan langsung dari server agar langsung terbaca oleh bot Google, DuckDuckGo, Brave Search, Bing, Facebook, dan AdSense.
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            <span>{saving ? 'Menyimpan...' : 'Simpan Semua'}</span>
+          </button>
+        </div>
+
+        {/* Summary Counters */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Verifikasi Search</p>
+            <p className="text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
+              {stats.searchCount} <span className="text-xs font-normal text-slate-400">/ 8 aktif</span>
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Google AdSense</p>
+            <p className={`text-sm font-extrabold mt-1 ${stats.adsenseActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+              {stats.adsenseActive ? (form.adsenseAutoAds ? 'Aktif + Auto Ads' : 'Terverifikasi') : 'Belum Diatur'}
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Meta / OpenGraph</p>
+            <p className="text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
+              {stats.metaCount} <span className="text-xs font-normal text-slate-400">terhubung</span>
+            </p>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Analytics &amp; Pixel</p>
+            <p className="text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
+              {stats.analyticsCount} <span className="text-xs font-normal text-slate-400">aktif</span>
+            </p>
+          </div>
+        </div>
+
+        {/* Dynamic Crawler File Links */}
+        <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+          <span className="font-semibold text-slate-500">Endpoint Otomatis Crawler:</span>
+          {[
+            { path: '/robots.txt', label: 'robots.txt' },
+            { path: '/sitemap.xml', label: 'sitemap.xml' },
+            { path: '/ads.txt', label: 'ads.txt' },
+          ].map((ep) => (
+            <a
+              key={ep.path}
+              href={ep.path}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-foxit-500/15 hover:text-foxit-600 dark:hover:text-foxit-400 text-slate-700 dark:text-slate-300 font-mono transition-colors"
+            >
+              <span>{ep.label}</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          ))}
+          {form.indexNowKey.trim() && (
+            <a
+              href={`/${form.indexNowKey.trim()}.txt`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono"
+            >
+              <span>IndexNow Key File</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
+
+        {/* Section Filter Bar */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          {(
+            [
+              { id: 'all', label: 'Semua Bagian' },
+              { id: 'seo', label: 'SEO & Indexing' },
+              { id: 'search', label: 'Google, DuckDuckGo & Brave' },
+              { id: 'adsense', label: 'Google AdSense' },
+              { id: 'meta', label: 'Facebook / Meta & X' },
+              { id: 'analytics', label: 'Analytics & Pixel' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSectionFilter(item.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                sectionFilter === item.id
+                  ? 'bg-foxit-500 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* SECTION 1: SEO DASAR, ROBOTS, SITEMAP & JSON-LD */}
+      {showSection('seo') && (
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex items-center gap-2">
+            <Search className="w-4 h-4 text-foxit-500" />
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">1. SEO Dasar, Sitemap &amp; Schema.org</h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Mengatur judul, deskripsi, kata kunci, canonical URL, robots.txt, sitemap.xml, dan data terstruktur (Rich Snippets).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="md:col-span-2">
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Meta Title (Judul di Hasil Pencarian)
+                </label>
+                <span className={`text-[11px] font-mono ${titleLen >= 30 && titleLen <= 60 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                  {titleLen} karakter (ideal 30–60)
+                </span>
+              </div>
+              <input
+                type="text"
+                maxLength={120}
+                value={form.metaTitle}
+                onChange={(e) => setForm((p) => ({ ...p, metaTitle: e.target.value }))}
+                placeholder="PurrPDF — Visual PDF Editor Online Gratis & Cepat"
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Meta Description
+                </label>
+                <span className={`text-[11px] font-mono ${descLen >= 110 && descLen <= 160 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                  {descLen} karakter (ideal 120–160)
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                maxLength={320}
+                value={form.metaDescription}
+                onChange={(e) => setForm((p) => ({ ...p, metaDescription: e.target.value }))}
+                placeholder="Ringkasan fitur utama aplikasi PDF Anda untuk tampilan Google, DuckDuckGo, dan Brave Search..."
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Meta Keywords (dipisah koma)
+              </label>
+              <input
+                type="text"
+                maxLength={320}
+                value={form.metaKeywords}
+                onChange={(e) => setForm((p) => ({ ...p, metaKeywords: e.target.value }))}
+                placeholder="editor pdf, kompres pdf, scan pdf, purrpdf"
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                URL Canonical Situs (HTTPS)
+              </label>
+              <input
+                type="url"
+                value={form.canonicalUrl}
+                onChange={(e) => setForm((p) => ({ ...p, canonicalUrl: e.target.value }))}
+                placeholder="https://purrpdf.my.id"
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Meta Robots (Izin Indexing Crawler)
+              </label>
+              <select
+                value={form.robotsDirective}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, robotsDirective: e.target.value as RobotsDirective }))
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              >
+                <option value="index, follow">index, follow (Izinkan semua mesin pencari)</option>
+                <option value="noindex, follow">noindex, follow (Sembunyikan dari hasil pencarian)</option>
+                <option value="index, nofollow">index, nofollow (Indeks halaman, jangan ikuti tautan)</option>
+                <option value="noindex, nofollow">noindex, nofollow (Blokir total indexing)</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col justify-center gap-2.5 pt-1">
+              <label className="inline-flex items-center gap-2.5 cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.enableJsonLd}
+                  onChange={(e) => setForm((p) => ({ ...p, enableJsonLd: e.target.checked }))}
+                  className="w-4 h-4 rounded accent-foxit-500"
+                />
+                <span>Aktifkan Schema.org JSON-LD (WebApplication Rich Snippets)</span>
+              </label>
+              <label className="inline-flex items-center gap-2.5 cursor-pointer text-xs font-medium text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.enableSitemap}
+                  onChange={(e) => setForm((p) => ({ ...p, enableSitemap: e.target.checked }))}
+                  className="w-4 h-4 rounded accent-foxit-500"
+                />
+                <span>Aktifkan Sitemap Otomatis di /sitemap.xml</span>
+              </label>
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Aturan Tambahan robots.txt (Opsional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={2000}
+                value={form.customRobotsTxt}
+                onChange={(e) => setForm((p) => ({ ...p, customRobotsTxt: e.target.value }))}
+                placeholder={'Contoh:\nUser-agent: GPTBot\nDisallow: /share/'}
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          {/* Live Search Engine Snippet Preview */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+              Pratinjau Hasil Pencarian (Google / DuckDuckGo / Brave Search)
+            </p>
+            <div className="flex items-center gap-2">
+              {branding.faviconUrl ? (
+                <img src={branding.faviconUrl} alt="" className="w-4 h-4 rounded-full object-contain bg-white" />
+              ) : (
+                <Globe className="w-4 h-4 text-slate-400" />
+              )}
+              <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">{branding.siteName}</span>
+              <span className="text-[11px] text-slate-400 truncate">{origin}</span>
+            </div>
+            <p className="text-sm font-bold text-blue-600 dark:text-blue-400 leading-snug">
+              {form.metaTitle || DEFAULT_SITE_SEO_ADS.metaTitle}
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
+              {form.metaDescription || DEFAULT_SITE_SEO_ADS.metaDescription}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 2: VERIFIKASI MESIN PENCARI (GOOGLE, DUCKDUCKGO/BING, BRAVE, YANDEX, BAIDU, NAVER, PINTEREST, INDEXNOW) */}
+      {showSection('search') && (
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-foxit-500" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  2. Verifikasi Mesin Pencari (Google, DuckDuckGo, Brave Search &amp; Lainnya)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Cukup tempel kode token atau seluruh tag <code className="font-mono">&lt;meta ...&gt;</code> — sistem akan mengekstrak kodenya secara otomatis.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Google Search Console */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Google Search Console
+                </label>
+                <a
+                  href="https://search.google.com/search-console"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-0.5"
+                >
+                  <span>Buka Console</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <input
+                type="text"
+                value={form.googleSiteVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    googleSiteVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Tempel kode google-site-verification"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Meta tag: <code className="font-mono">google-site-verification</code>
+              </p>
+            </div>
+
+            {/* Bing & DuckDuckGo */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Bing Webmaster &amp; DuckDuckGo
+                </label>
+                <a
+                  href="https://www.bing.com/webmasters"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-0.5"
+                >
+                  <span>Bing Webmaster</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <input
+                type="text"
+                value={form.bingSiteVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    bingSiteVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Tempel kode msvalidate.01"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                DuckDuckGo, Yahoo, Ecosia &amp; Bing menggunakan indeks Bing (<code className="font-mono">msvalidate.01</code>).
+              </p>
+            </div>
+
+            {/* Brave Search */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Brave Search / Brave Creators
+                </label>
+                <a
+                  href="https://search.brave.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-0.5"
+                >
+                  <span>Brave Search</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <input
+                type="text"
+                value={form.braveSiteVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    braveSiteVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Tempel kode verifikasi Brave (opsional)"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Brave Search mengindeks otomatis lewat <code className="font-mono">robots.txt</code>, <code className="font-mono">sitemap.xml</code>, dan meta <code className="font-mono">brave-site-verification</code>.
+              </p>
+            </div>
+
+            {/* Yandex Webmaster */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Yandex Webmaster
+                </label>
+                <a
+                  href="https://webmaster.yandex.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-0.5"
+                >
+                  <span>Yandex</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <input
+                type="text"
+                value={form.yandexVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    yandexVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Tempel kode yandex-verification"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Meta tag: <code className="font-mono">yandex-verification</code>
+              </p>
+            </div>
+
+            {/* Baidu */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                Baidu Webmaster
+              </label>
+              <input
+                type="text"
+                value={form.baiduVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    baiduVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Tempel kode baidu-site-verification"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Meta tag: <code className="font-mono">baidu-site-verification</code>
+              </p>
+            </div>
+
+            {/* Naver */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                Naver Search Advisor
+              </label>
+              <input
+                type="text"
+                value={form.naverVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    naverVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Tempel kode naver-site-verification"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Meta tag: <code className="font-mono">naver-site-verification</code>
+              </p>
+            </div>
+
+            {/* Pinterest */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                Pinterest Domain Verification
+              </label>
+              <input
+                type="text"
+                value={form.pinterestVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    pinterestVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Tempel kode p:domain_verify"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Meta tag: <code className="font-mono">p:domain_verify</code>
+              </p>
+            </div>
+
+            {/* IndexNow */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  IndexNow Key (Bing, DuckDuckGo, Yandex, Naver)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setForm((p) => ({ ...p, indexNowKey: generateIndexNowKey() }))}
+                  className="text-[11px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-1"
+                >
+                  <Wand2 className="w-3 h-3" />
+                  <span>Buat Acak</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={form.indexNowKey}
+                onChange={(e) => setForm((p) => ({ ...p, indexNowKey: e.target.value.trim() }))}
+                placeholder="32 karakter hex atau alfanumerik"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Server otomatis melayani file verifikasi <code className="font-mono">/{form.indexNowKey || '{key}'}.txt</code> untuk indexing instan.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3: GOOGLE ADSENSE & ADS.TXT */}
+      {showSection('adsense') && (
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-foxit-500" />
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  3. Google AdSense &amp; File /ads.txt
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Otomatis memasang meta verifikasi AdSense, skrip Auto Ads resmi Google, dan menghasilkan file <code className="font-mono">/ads.txt</code>.
+                </p>
+              </div>
+            </div>
+            <a
+              href="https://www.google.com/adsense"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline inline-flex items-center gap-1 shrink-0"
+            >
+              <span>Buka AdSense</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Google AdSense Publisher ID
+                </label>
+                <input
+                  type="text"
+                  value={form.adsensePublisherId}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      adsensePublisherId: extractAdsenseId(e.target.value),
+                    }))
+                  }
+                  placeholder="ca-pub-1234567890123456"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Bisa langsung tempel skrip AdSense atau ID <code className="font-mono">ca-pub-...</code> — otomatis terdeteksi.
+                </p>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.adsenseAutoAds}
+                  disabled={!form.adsensePublisherId.trim()}
+                  onChange={(e) => setForm((p) => ({ ...p, adsenseAutoAds: e.target.checked }))}
+                  className="w-4 h-4 mt-0.5 rounded accent-foxit-500 disabled:opacity-40"
+                />
+                <div className="text-xs">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">
+                    Aktifkan Google AdSense Auto Ads
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Memuat skrip <code className="font-mono">adsbygoogle.js</code> resmi di seluruh halaman. Matikan jika hanya ingin verifikasi kepemilikan situs dulu.
+                  </p>
+                </div>
+              </label>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Baris Tambahan /ads.txt (Partner Iklan Lainnya — Opsional)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={4000}
+                  value={form.adsTxtCustomLines}
+                  onChange={(e) => setForm((p) => ({ ...p, adsTxtCustomLines: e.target.value }))}
+                  placeholder={'Contoh untuk jaringan iklan lain (Ezoic, MGID, dll.):\npartner-iklan.com, 12345, RESELLER, abcdef123456'}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            {/* Live ads.txt preview */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
+                    <FileCode2 className="w-3.5 h-3.5 text-foxit-500" />
+                    <span>Pratinjau /ads.txt</span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(previewAdsTxt, 'Isi ads.txt')}
+                      className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Salin</span>
+                    </button>
+                    <a
+                      href="/ads.txt"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-foxit-600 dark:text-foxit-400 inline-flex items-center gap-1"
+                    >
+                      <span>Buka</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+                <pre className="p-3 rounded-lg bg-slate-900 text-emerald-300 text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all">
+                  {previewAdsTxt}
+                </pre>
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                <span>
+                  Tersedia otomatis di <code className="font-mono">{origin}/ads.txt</code> segera setelah disimpan.
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 4: FACEBOOK / META, OPENGRAPH & X (TWITTER) */}
+      {showSection('meta') && (
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex items-center gap-2">
+            <Share2 className="w-4 h-4 text-foxit-500" />
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                4. Facebook / Meta, OpenGraph &amp; X (Twitter) Cards
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Verifikasi domain Meta Business, Meta Pixel (Facebook Ads), Facebook App ID, dan tampilan kartu pratinjau saat tautan dibagikan ke Facebook, WhatsApp, Instagram, Telegram, LinkedIn, atau X.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Facebook Domain Verification
+              </label>
+              <input
+                type="text"
+                value={form.facebookDomainVerification}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    facebookDomainVerification: extractVerificationToken(e.target.value),
+                  }))
+                }
+                placeholder="Kode facebook-domain-verification"
+                className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Meta Pixel ID (Facebook Pixel)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={form.metaPixelId}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, metaPixelId: e.target.value.replace(/\D/g, '').slice(0, 20) }))
+                }
+                placeholder="Contoh: 123456789012345"
+                className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Facebook / Meta App ID (fb:app_id)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={form.facebookAppId}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, facebookAppId: e.target.value.replace(/\D/g, '').slice(0, 25) }))
+                }
+                placeholder="Opsional (angka)"
+                className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  OpenGraph Title (og:title)
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={form.ogTitle}
+                  onChange={(e) => setForm((p) => ({ ...p, ogTitle: e.target.value }))}
+                  placeholder="PurrPDF — Visual PDF Editor Online"
+                  className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  OpenGraph Description (og:description)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={320}
+                  value={form.ogDescription}
+                  onChange={(e) => setForm((p) => ({ ...p, ogDescription: e.target.value }))}
+                  placeholder="Deskripsi saat link dibagikan ke Facebook, WhatsApp, dan media sosial..."
+                  className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  OpenGraph Image URL (og:image — ideal 1200×630 px HTTPS)
+                </label>
+                <input
+                  type="text"
+                  value={form.ogImageUrl}
+                  onChange={(e) => setForm((p) => ({ ...p, ogImageUrl: e.target.value }))}
+                  placeholder="https://domain-anda.com/og-banner.png"
+                  className="w-full px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Locale (og:locale)
+                  </label>
+                  <select
+                    value={form.ogLocale}
+                    onChange={(e) => setForm((p) => ({ ...p, ogLocale: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  >
+                    <option value="id_ID">id_ID (Indonesia)</option>
+                    <option value="en_US">en_US (English US)</option>
+                    <option value="en_GB">en_GB (English UK)</option>
+                    <option value="ms_MY">ms_MY (Melayu)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Tipe X Card
+                  </label>
+                  <select
+                    value={form.twitterCard}
+                    onChange={(e) =>
+                      setForm((p) => ({ ...p, twitterCard: e.target.value as TwitterCardType }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  >
+                    <option value="summary_large_image">Gambar Besar</option>
+                    <option value="summary">Ringkas</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                    Akun X (@handle)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.twitterHandle}
+                    onChange={(e) => setForm((p) => ({ ...p, twitterHandle: e.target.value }))}
+                    placeholder="@purrpdf"
+                    className="w-full px-2.5 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Live Social Share Card Preview */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Pratinjau Kartu Berbagi Facebook / WhatsApp / X
+              </p>
+              <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                <div className="h-36 bg-slate-100 dark:bg-slate-950 flex items-center justify-center overflow-hidden">
+                  {form.ogImageUrl.startsWith('https://') || form.ogImageUrl.startsWith('/assets/') ? (
+                    <img
+                      src={form.ogImageUrl}
+                      alt="Pratinjau OpenGraph"
+                      className="max-h-full max-w-full object-contain p-3"
+                    />
+                  ) : (
+                    <Globe className="w-10 h-10 text-slate-300" />
+                  )}
+                </div>
+                <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-0.5">
+                  <p className="text-[10px] uppercase tracking-wide text-slate-400 truncate">
+                    {origin.replace(/^https?:\/\//, '')}
+                  </p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white line-clamp-1">
+                    {form.ogTitle || form.metaTitle || branding.siteName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                    {form.ogDescription || form.metaDescription}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 5: ANALYTICS & TRACKING PIXEL LAINNYA */}
+      {showSection('analytics') && (
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-foxit-500" />
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                5. Analytics &amp; Tracking Pixel Lainnya
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Hubungkan Google Analytics 4, Google Tag Manager, TikTok Pixel, dan Microsoft Clarity cukup dengan memasukkan ID proyeknya.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                Google Analytics 4 (GA4 / Google Ads)
+              </label>
+              <input
+                type="text"
+                value={form.googleAnalyticsId}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, googleAnalyticsId: e.target.value.trim().toUpperCase() }))
+                }
+                placeholder="Contoh: G-XXXXXXXXXX"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Memuat <code className="font-mono">gtag.js</code> resmi secara otomatis.
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                Google Tag Manager (GTM)
+              </label>
+              <input
+                type="text"
+                value={form.googleTagManagerId}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, googleTagManagerId: e.target.value.trim().toUpperCase() }))
+                }
+                placeholder="Contoh: GTM-XXXXXXX"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Kelola berbagai tag pemasaran melalui container GTM Anda.
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                TikTok Pixel ID
+              </label>
+              <input
+                type="text"
+                value={form.tiktokPixelId}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, tiktokPixelId: e.target.value.trim().toUpperCase() }))
+                }
+                placeholder="Contoh: C1234567890ABCDEFG"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Melacak kunjungan halaman untuk kampanye TikTok Ads.
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1">
+                  <Activity className="w-3.5 h-3.5 text-sky-500" />
+                  <span>Microsoft Clarity Project ID</span>
+                </label>
+              </div>
+              <input
+                type="text"
+                value={form.clarityProjectId}
+                onChange={(e) => setForm((p) => ({ ...p, clarityProjectId: e.target.value.trim() }))}
+                placeholder="Contoh: k9x2abc1de"
+                className="w-full px-3 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+              />
+              <p className="text-[10px] text-slate-500">
+                Analisis heatmap &amp; rekaman sesi pengunjung gratis dari Microsoft.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Action Bar */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => setForm({ ...DEFAULT_SITE_SEO_ADS })}
+          className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Reset Default</span>
+        </button>
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-5 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+        >
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          <span>{saving ? 'Menyimpan...' : 'Simpan Pengaturan SEO & Iklan'}</span>
+        </button>
+      </div>
+    </form>
+  );
+};

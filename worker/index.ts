@@ -865,6 +865,568 @@ async function getSiteBranding(env: WorkerEnv): Promise<SiteBranding> {
   }
 }
 
+type RobotsDirective = 'index, follow' | 'noindex, follow' | 'index, nofollow' | 'noindex, nofollow';
+type TwitterCardType = 'summary_large_image' | 'summary';
+
+interface SiteSeoAdsSettings {
+  metaTitle: string;
+  metaDescription: string;
+  metaKeywords: string;
+  canonicalUrl: string;
+  robotsDirective: RobotsDirective;
+  enableJsonLd: boolean;
+  enableSitemap: boolean;
+  customRobotsTxt: string;
+
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  braveSiteVerification: string;
+  yandexVerification: string;
+  baiduVerification: string;
+  naverVerification: string;
+  pinterestVerification: string;
+  indexNowKey: string;
+
+  adsensePublisherId: string;
+  adsenseAutoAds: boolean;
+  adsTxtCustomLines: string;
+
+  facebookDomainVerification: string;
+  facebookAppId: string;
+  metaPixelId: string;
+  ogTitle: string;
+  ogDescription: string;
+  ogImageUrl: string;
+  ogLocale: string;
+  twitterCard: TwitterCardType;
+  twitterHandle: string;
+
+  googleAnalyticsId: string;
+  googleTagManagerId: string;
+  tiktokPixelId: string;
+  clarityProjectId: string;
+}
+
+const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
+  metaTitle: 'PurrPDF — Visual PDF Editor Online Gratis & Cepat',
+  metaDescription:
+    'Edit teks PDF langsung, kompres ukuran PDF, scan dokumen kamera multi-halaman, gabung/pisah PDF, dan bagikan via QR Code dengan PurrPDF.',
+  metaKeywords: 'editor pdf online, edit pdf gratis, kompres pdf, scan pdf kamera, gabung pdf, purrpdf',
+  canonicalUrl: '',
+  robotsDirective: 'index, follow',
+  enableJsonLd: true,
+  enableSitemap: true,
+  customRobotsTxt: '',
+
+  googleSiteVerification: '',
+  bingSiteVerification: '',
+  braveSiteVerification: '',
+  yandexVerification: '',
+  baiduVerification: '',
+  naverVerification: '',
+  pinterestVerification: '',
+  indexNowKey: '',
+
+  adsensePublisherId: '',
+  adsenseAutoAds: false,
+  adsTxtCustomLines: '',
+
+  facebookDomainVerification: '',
+  facebookAppId: '',
+  metaPixelId: '',
+  ogTitle: 'PurrPDF — Visual PDF Editor Online',
+  ogDescription:
+    'Edit teks PDF dengan font identik, kompres PDF, scan kamera multi-halaman, dan bagikan dokumen via link atau QR Code.',
+  ogImageUrl: '/assets/aistudio/1797503474914_cd2d7011.png',
+  ogLocale: 'id_ID',
+  twitterCard: 'summary_large_image',
+  twitterHandle: '',
+
+  googleAnalyticsId: '',
+  googleTagManagerId: '',
+  tiktokPixelId: '',
+  clarityProjectId: '',
+};
+
+const VALID_ROBOTS_DIRECTIVES = new Set<RobotsDirective>([
+  'index, follow',
+  'noindex, follow',
+  'index, nofollow',
+  'noindex, nofollow',
+]);
+
+function cleanPlainLine(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ').trim().slice(0, maxLen);
+}
+
+function cleanMultiLineText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function cleanVerificationToken(raw: unknown, maxLen = 160): string {
+  const s = cleanPlainLine(raw, maxLen);
+  if (!s) return '';
+  return /^[a-zA-Z0-9._:=+/-]{2,160}$/.test(s) ? s : '__INVALID__';
+}
+
+function sanitizeHttpsUrl(raw: unknown, allowLocalAssets = false): string {
+  if (typeof raw !== 'string') return '';
+  const val = raw.trim();
+  if (!val) return '';
+  if (val.length > 500) return '__INVALID__';
+  if (allowLocalAssets && val.startsWith('/assets/') && !val.includes('..') && !val.startsWith('//')) {
+    return val;
+  }
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return '__INVALID__';
+}
+
+function normalizeSeoAdsPayload(
+  raw: Record<string, unknown>,
+  strict: boolean,
+): { value: SiteSeoAdsSettings; error?: string } {
+  const metaTitle = cleanPlainLine(raw.metaTitle, 120) || DEFAULT_SITE_SEO_ADS.metaTitle;
+  const metaDescription = cleanPlainLine(raw.metaDescription, 320);
+  const metaKeywords = cleanPlainLine(raw.metaKeywords, 320);
+
+  const canonicalUrl = sanitizeHttpsUrl(raw.canonicalUrl, false);
+  if (canonicalUrl === '__INVALID__') {
+    if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'URL Canonical harus berupa tautan HTTPS yang valid (mis. https://purrpdf.my.id).' };
+  }
+
+  const rawRobots = typeof raw.robotsDirective === 'string' ? raw.robotsDirective.trim() : '';
+  const robotsDirective: RobotsDirective = VALID_ROBOTS_DIRECTIVES.has(rawRobots as RobotsDirective)
+    ? (rawRobots as RobotsDirective)
+    : 'index, follow';
+
+  const enableJsonLd = typeof raw.enableJsonLd === 'boolean' ? raw.enableJsonLd : DEFAULT_SITE_SEO_ADS.enableJsonLd;
+  const enableSitemap = typeof raw.enableSitemap === 'boolean' ? raw.enableSitemap : DEFAULT_SITE_SEO_ADS.enableSitemap;
+  const customRobotsTxt = cleanMultiLineText(raw.customRobotsTxt, 2000);
+
+  const checkToken = (field: unknown, label: string): { val: string; err?: string } => {
+    const t = cleanVerificationToken(field);
+    if (t === '__INVALID__') {
+      if (strict) return { val: '', err: `Kode verifikasi ${label} mengandung karakter tidak valid. Masukkan kode token-nya saja (bukan tag HTML).` };
+      return { val: '' };
+    }
+    return { val: t };
+  };
+
+  const gVer = checkToken(raw.googleSiteVerification, 'Google Search Console');
+  if (gVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: gVer.err };
+  const bVer = checkToken(raw.bingSiteVerification, 'Bing / DuckDuckGo');
+  if (bVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: bVer.err };
+  const brVer = checkToken(raw.braveSiteVerification, 'Brave Search');
+  if (brVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: brVer.err };
+  const yVer = checkToken(raw.yandexVerification, 'Yandex');
+  if (yVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: yVer.err };
+  const bdVer = checkToken(raw.baiduVerification, 'Baidu');
+  if (bdVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: bdVer.err };
+  const nVer = checkToken(raw.naverVerification, 'Naver');
+  if (nVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: nVer.err };
+  const pVer = checkToken(raw.pinterestVerification, 'Pinterest');
+  if (pVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: pVer.err };
+  const fbDomVer = checkToken(raw.facebookDomainVerification, 'Facebook Domain');
+  if (fbDomVer.err) return { value: DEFAULT_SITE_SEO_ADS, error: fbDomVer.err };
+
+  const rawIndexNow = cleanPlainLine(raw.indexNowKey, 128);
+  let indexNowKey = '';
+  if (rawIndexNow) {
+    if (/^[a-zA-Z0-9-]{8,128}$/.test(rawIndexNow)) {
+      indexNowKey = rawIndexNow;
+    } else if (strict) {
+      return { value: DEFAULT_SITE_SEO_ADS, error: 'IndexNow Key harus 8–128 karakter huruf, angka, atau tanda hubung (-).' };
+    }
+  }
+
+  let adsensePublisherId = cleanPlainLine(raw.adsensePublisherId, 40);
+  if (adsensePublisherId) {
+    if (/^pub-\d{10,20}$/.test(adsensePublisherId)) {
+      adsensePublisherId = `ca-${adsensePublisherId}`;
+    }
+    if (!/^ca-pub-\d{10,20}$/.test(adsensePublisherId)) {
+      if (strict) {
+        return { value: DEFAULT_SITE_SEO_ADS, error: 'Format Google AdSense Publisher ID tidak valid. Contoh: ca-pub-1234567890123456' };
+      }
+      adsensePublisherId = '';
+    }
+  }
+  const adsenseAutoAds = Boolean(raw.adsenseAutoAds) && Boolean(adsensePublisherId);
+  const adsTxtCustomLines = cleanMultiLineText(raw.adsTxtCustomLines, 4000);
+
+  const rawFbAppId = cleanPlainLine(raw.facebookAppId, 30);
+  let facebookAppId = '';
+  if (rawFbAppId) {
+    if (/^\d{6,25}$/.test(rawFbAppId)) facebookAppId = rawFbAppId;
+    else if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'Facebook / Meta App ID harus berupa angka (6–25 digit).' };
+  }
+
+  const rawMetaPixel = cleanPlainLine(raw.metaPixelId, 30);
+  let metaPixelId = '';
+  if (rawMetaPixel) {
+    if (/^\d{8,20}$/.test(rawMetaPixel)) metaPixelId = rawMetaPixel;
+    else if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'Meta Pixel ID (Facebook Pixel) harus berupa angka (8–20 digit).' };
+  }
+
+  const ogTitle = cleanPlainLine(raw.ogTitle, 120);
+  const ogDescription = cleanPlainLine(raw.ogDescription, 320);
+  const ogImageUrlRaw = sanitizeHttpsUrl(raw.ogImageUrl, true);
+  if (ogImageUrlRaw === '__INVALID__' && strict) {
+    return { value: DEFAULT_SITE_SEO_ADS, error: 'URL Gambar OpenGraph (og:image) harus berupa tautan HTTPS yang valid.' };
+  }
+  const ogImageUrl = ogImageUrlRaw === '__INVALID__' ? DEFAULT_SITE_SEO_ADS.ogImageUrl : ogImageUrlRaw;
+
+  const rawLocale = cleanPlainLine(raw.ogLocale, 15);
+  const ogLocale = /^[a-z]{2}_[A-Z]{2}$/.test(rawLocale) ? rawLocale : 'id_ID';
+
+  const twitterCard: TwitterCardType = raw.twitterCard === 'summary' ? 'summary' : 'summary_large_image';
+  const rawTwitter = cleanPlainLine(raw.twitterHandle, 40).replace(/^@+/, '');
+  let twitterHandle = '';
+  if (rawTwitter) {
+    if (/^[a-zA-Z0-9_]{1,30}$/.test(rawTwitter)) twitterHandle = `@${rawTwitter}`;
+    else if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'Username X / Twitter tidak valid (hanya huruf, angka, dan underscore).' };
+  }
+
+  const rawGa4 = cleanPlainLine(raw.googleAnalyticsId, 30).toUpperCase();
+  let googleAnalyticsId = '';
+  if (rawGa4) {
+    if (/^(G-[A-Z0-9]{6,20}|AW-\d{6,20})$/.test(rawGa4)) googleAnalyticsId = rawGa4;
+    else if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'Format Google Analytics 4 tidak valid. Contoh: G-XXXXXXXXXX' };
+  }
+
+  const rawGtm = cleanPlainLine(raw.googleTagManagerId, 30).toUpperCase();
+  let googleTagManagerId = '';
+  if (rawGtm) {
+    if (/^GTM-[A-Z0-9]{4,16}$/.test(rawGtm)) googleTagManagerId = rawGtm;
+    else if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'Format Google Tag Manager tidak valid. Contoh: GTM-XXXXXXX' };
+  }
+
+  const rawTiktok = cleanPlainLine(raw.tiktokPixelId, 35).toUpperCase();
+  let tiktokPixelId = '';
+  if (rawTiktok) {
+    if (/^[A-Z0-9]{10,30}$/.test(rawTiktok)) tiktokPixelId = rawTiktok;
+    else if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'Format TikTok Pixel ID tidak valid (10–30 karakter huruf/angka).' };
+  }
+
+  const rawClarity = cleanPlainLine(raw.clarityProjectId, 30);
+  let clarityProjectId = '';
+  if (rawClarity) {
+    if (/^[a-zA-Z0-9]{6,20}$/.test(rawClarity)) clarityProjectId = rawClarity;
+    else if (strict) return { value: DEFAULT_SITE_SEO_ADS, error: 'Format Microsoft Clarity Project ID tidak valid (6–20 karakter huruf/angka).' };
+  }
+
+  return {
+    value: {
+      metaTitle,
+      metaDescription,
+      metaKeywords,
+      canonicalUrl: canonicalUrl === '__INVALID__' ? '' : canonicalUrl,
+      robotsDirective,
+      enableJsonLd,
+      enableSitemap,
+      customRobotsTxt,
+
+      googleSiteVerification: gVer.val,
+      bingSiteVerification: bVer.val,
+      braveSiteVerification: brVer.val,
+      yandexVerification: yVer.val,
+      baiduVerification: bdVer.val,
+      naverVerification: nVer.val,
+      pinterestVerification: pVer.val,
+      indexNowKey,
+
+      adsensePublisherId,
+      adsenseAutoAds,
+      adsTxtCustomLines,
+
+      facebookDomainVerification: fbDomVer.val,
+      facebookAppId,
+      metaPixelId,
+      ogTitle,
+      ogDescription,
+      ogImageUrl,
+      ogLocale,
+      twitterCard,
+      twitterHandle,
+
+      googleAnalyticsId,
+      googleTagManagerId,
+      tiktokPixelId,
+      clarityProjectId,
+    },
+  };
+}
+
+async function getSiteSeoAds(env: WorkerEnv): Promise<SiteSeoAdsSettings> {
+  try {
+    const row = await sqlQueryOne<{ config_value: string }>(
+      env,
+      `SELECT config_value FROM app_config WHERE config_key = ?`,
+      ['site_seo_ads'],
+    );
+    if (!row?.config_value) return { ...DEFAULT_SITE_SEO_ADS };
+    const parsed = JSON.parse(row.config_value) as Record<string, unknown>;
+    return normalizeSeoAdsPayload(parsed, false).value;
+  } catch {
+    return { ...DEFAULT_SITE_SEO_ADS };
+  }
+}
+
+function escapeHtmlAttr(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeXml(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildAdsTxtContent(seoAds: SiteSeoAdsSettings): string {
+  const lines: string[] = [];
+  if (seoAds.adsensePublisherId) {
+    const pubId = seoAds.adsensePublisherId.replace(/^ca-/, '');
+    lines.push(`google.com, ${pubId}, DIRECT, f08c47fec0942fa0`);
+  }
+  if (seoAds.adsTxtCustomLines) {
+    for (const rawLine of seoAds.adsTxtCustomLines.split('\n')) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (!lines.includes(line)) lines.push(line);
+    }
+  }
+  if (lines.length === 0) {
+    return '# ads.txt belum dikonfigurasi. Atur Google AdSense Publisher ID di Admin Panel -> SEO, Search & AdSense.\n';
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function buildRobotsTxtContent(seoAds: SiteSeoAdsSettings, origin: string): string {
+  const baseOrigin = seoAds.canonicalUrl ? seoAds.canonicalUrl.replace(/\/+$/, '') : origin.replace(/\/+$/, '');
+  const disallowAll = seoAds.robotsDirective.startsWith('noindex');
+  const lines: string[] = [
+    'User-agent: *',
+    disallowAll ? 'Disallow: /' : 'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /api/',
+  ];
+  if (seoAds.customRobotsTxt) {
+    lines.push('');
+    lines.push(seoAds.customRobotsTxt);
+  }
+  if (seoAds.enableSitemap && !disallowAll) {
+    lines.push('');
+    lines.push(`Sitemap: ${baseOrigin}/sitemap.xml`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function buildSitemapXmlContent(seoAds: SiteSeoAdsSettings, origin: string): string {
+  const baseOrigin = seoAds.canonicalUrl ? seoAds.canonicalUrl.replace(/\/+$/, '') : origin.replace(/\/+$/, '');
+  const today = new Date().toISOString().slice(0, 10);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${escapeXml(baseOrigin)}/</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+`;
+}
+
+function injectSeoAndAdsIntoHtml(
+  html: string,
+  branding: SiteBranding,
+  seoAds: SiteSeoAdsSettings,
+  requestUrl: URL,
+): string {
+  const brandName = branding.siteName || DEFAULT_SITE_BRANDING.siteName;
+  const pageTitle = seoAds.metaTitle || (branding.siteTagline ? `${brandName} — ${branding.siteTagline}` : brandName);
+  const description = seoAds.metaDescription || DEFAULT_SITE_SEO_ADS.metaDescription;
+  const ogTitle = seoAds.ogTitle || pageTitle;
+  const ogDescription = seoAds.ogDescription || description;
+  const origin = seoAds.canonicalUrl ? seoAds.canonicalUrl.replace(/\/+$/, '') : requestUrl.origin;
+  const canonicalHref = seoAds.canonicalUrl
+    ? `${origin}${requestUrl.pathname === '/' ? '/' : requestUrl.pathname}`
+    : `${requestUrl.origin}${requestUrl.pathname}`;
+  const rawOgImg = seoAds.ogImageUrl || branding.logoUrl || DEFAULT_SITE_BRANDING.logoUrl;
+  const ogImageHref = rawOgImg.startsWith('/') ? `${origin}${rawOgImg}` : rawOgImg;
+
+  // Strip static default SEO tags so server-injected dynamic tags do not duplicate
+  let out = html
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(pageTitle)}</title>`)
+    .replace(/<meta\s+name="robots"[^>]*>\s*/gi, '')
+    .replace(/<meta\s+name="description"[^>]*>\s*/gi, '')
+    .replace(/<meta\s+property="og:[^"]+"[^>]*>\s*/gi, '')
+    .replace(/<meta\s+name="twitter:[^"]+"[^>]*>\s*/gi, '')
+    .replace(/<script\s+type="application\/ld\+json"\s+id="purrpdf-jsonld"[\s\S]*?<\/script>\s*/gi, '');
+
+  const headTags: string[] = [];
+  headTags.push(`<meta name="robots" content="${escapeHtmlAttr(seoAds.robotsDirective)}" />`);
+  if (description) {
+    headTags.push(`<meta name="description" content="${escapeHtmlAttr(description)}" />`);
+  }
+  if (seoAds.metaKeywords) {
+    headTags.push(`<meta name="keywords" content="${escapeHtmlAttr(seoAds.metaKeywords)}" />`);
+  }
+  headTags.push(`<link rel="canonical" href="${escapeHtmlAttr(canonicalHref)}" />`);
+
+  // Search engine & domain verifications
+  if (seoAds.googleSiteVerification) {
+    headTags.push(`<meta name="google-site-verification" content="${escapeHtmlAttr(seoAds.googleSiteVerification)}" />`);
+  }
+  if (seoAds.bingSiteVerification) {
+    headTags.push(`<meta name="msvalidate.01" content="${escapeHtmlAttr(seoAds.bingSiteVerification)}" />`);
+  }
+  if (seoAds.braveSiteVerification) {
+    headTags.push(`<meta name="brave-site-verification" content="${escapeHtmlAttr(seoAds.braveSiteVerification)}" />`);
+  }
+  if (seoAds.yandexVerification) {
+    headTags.push(`<meta name="yandex-verification" content="${escapeHtmlAttr(seoAds.yandexVerification)}" />`);
+  }
+  if (seoAds.baiduVerification) {
+    headTags.push(`<meta name="baidu-site-verification" content="${escapeHtmlAttr(seoAds.baiduVerification)}" />`);
+  }
+  if (seoAds.naverVerification) {
+    headTags.push(`<meta name="naver-site-verification" content="${escapeHtmlAttr(seoAds.naverVerification)}" />`);
+  }
+  if (seoAds.pinterestVerification) {
+    headTags.push(`<meta name="p:domain_verify" content="${escapeHtmlAttr(seoAds.pinterestVerification)}" />`);
+  }
+  if (seoAds.facebookDomainVerification) {
+    headTags.push(`<meta name="facebook-domain-verification" content="${escapeHtmlAttr(seoAds.facebookDomainVerification)}" />`);
+  }
+
+  // OpenGraph (Facebook / Meta / WhatsApp / LinkedIn / Discord)
+  headTags.push(`<meta property="og:type" content="website" />`);
+  headTags.push(`<meta property="og:site_name" content="${escapeHtmlAttr(brandName)}" />`);
+  headTags.push(`<meta property="og:locale" content="${escapeHtmlAttr(seoAds.ogLocale)}" />`);
+  headTags.push(`<meta property="og:url" content="${escapeHtmlAttr(canonicalHref)}" />`);
+  headTags.push(`<meta property="og:title" content="${escapeHtmlAttr(ogTitle)}" />`);
+  if (ogDescription) {
+    headTags.push(`<meta property="og:description" content="${escapeHtmlAttr(ogDescription)}" />`);
+  }
+  if (ogImageHref && !ogImageHref.startsWith('data:')) {
+    headTags.push(`<meta property="og:image" content="${escapeHtmlAttr(ogImageHref)}" />`);
+  }
+  if (seoAds.facebookAppId) {
+    headTags.push(`<meta property="fb:app_id" content="${escapeHtmlAttr(seoAds.facebookAppId)}" />`);
+  }
+
+  // Twitter / X Cards
+  headTags.push(`<meta name="twitter:card" content="${escapeHtmlAttr(seoAds.twitterCard)}" />`);
+  headTags.push(`<meta name="twitter:title" content="${escapeHtmlAttr(ogTitle)}" />`);
+  if (ogDescription) {
+    headTags.push(`<meta name="twitter:description" content="${escapeHtmlAttr(ogDescription)}" />`);
+  }
+  if (ogImageHref && !ogImageHref.startsWith('data:')) {
+    headTags.push(`<meta name="twitter:image" content="${escapeHtmlAttr(ogImageHref)}" />`);
+  }
+  if (seoAds.twitterHandle) {
+    headTags.push(`<meta name="twitter:site" content="${escapeHtmlAttr(seoAds.twitterHandle)}" />`);
+  }
+
+  // Schema.org WebApplication JSON-LD
+  if (seoAds.enableJsonLd) {
+    const jsonLdObj = {
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: brandName,
+      url: origin,
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: 'All',
+      description,
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'IDR',
+      },
+    };
+    const safeJsonLd = JSON.stringify(jsonLdObj).replace(/</g, '\\u003c');
+    headTags.push(`<script type="application/ld+json" id="purrpdf-jsonld">${safeJsonLd}</script>`);
+  }
+
+  // Google AdSense (validated ca-pub-... only)
+  if (seoAds.adsensePublisherId) {
+    headTags.push(`<meta name="google-adsense-account" content="${escapeHtmlAttr(seoAds.adsensePublisherId)}" />`);
+    if (seoAds.adsenseAutoAds) {
+      headTags.push(
+        `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(seoAds.adsensePublisherId)}" crossorigin="anonymous"></script>`,
+      );
+    }
+  }
+
+  // Google Analytics 4 (validated G-... / AW-... only)
+  if (seoAds.googleAnalyticsId) {
+    const gaId = seoAds.googleAnalyticsId;
+    headTags.push(`<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gaId)}"></script>`);
+    headTags.push(
+      `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config',${JSON.stringify(gaId)});</script>`,
+    );
+  }
+
+  // Google Tag Manager (validated GTM-... only)
+  if (seoAds.googleTagManagerId) {
+    const gtmId = seoAds.googleTagManagerId;
+    headTags.push(
+      `<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer',${JSON.stringify(gtmId)});</script>`,
+    );
+  }
+
+  // Meta Pixel / Facebook Pixel (validated digits only)
+  if (seoAds.metaPixelId) {
+    const pxId = seoAds.metaPixelId;
+    headTags.push(
+      `<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init',${JSON.stringify(pxId)});fbq('track','PageView');</script>`,
+    );
+  }
+
+  // TikTok Pixel (validated alphanumeric only)
+  if (seoAds.tiktokPixelId) {
+    const ttId = seoAds.tiktokPixelId;
+    headTags.push(
+      `<script>!function(w,d,t){w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=['page','track','identify','instances','debug','on','off','once','ready','alias','group','enableCookie','disableCookie'];ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.load=function(e){var n='https://analytics.tiktok.com/i18n/pixel/events.js';ttq._i=ttq._i||{};ttq._i[e]=[];ttq._t=ttq._t||{};ttq._t[e]=+new Date;var a=d.createElement('script');a.type='text/javascript';a.async=!0;a.src=n+'?sdkid='+e+'&lib='+t;var s=d.getElementsByTagName('script')[0];s.parentNode.insertBefore(a,s)};ttq.load(${JSON.stringify(ttId)});ttq.page();}(window,document,'ttq');</script>`,
+    );
+  }
+
+  // Microsoft Clarity (validated alphanumeric only)
+  if (seoAds.clarityProjectId) {
+    const clId = seoAds.clarityProjectId;
+    headTags.push(
+      `<script>(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src='https://www.clarity.ms/tag/'+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,'clarity','script',${JSON.stringify(clId)});</script>`,
+    );
+  }
+
+  const injectedBlock = `\n    <!-- Dynamic SEO, Search Engine, AdSense & Meta Tags -->\n    ${headTags.join('\n    ')}\n  </head>`;
+  if (out.includes('</head>')) {
+    out = out.replace('</head>', injectedBlock);
+  }
+  return out;
+}
+
 function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): Response {
   const payload = success
     ? { type: 'OAUTH_AUTH_SUCCESS' }
@@ -1145,12 +1707,13 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     // 1. Bootstrap
     if (method === 'GET' && path === '/api/bootstrap') {
       const auth = await resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null }));
-      const [featureRows, planRow, packageRows, adminCountRow, branding] = await Promise.all([
+      const [featureRows, planRow, packageRows, adminCountRow, branding, seoAds] = await Promise.all([
         sqlQuery<FeatureFlagRow>(env, `SELECT * FROM feature_flags ORDER BY sort_order ASC, feature_key ASC`),
         sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
         sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages WHERE active = 1 ORDER BY sort_order ASC, created_at ASC`),
         sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`),
         getSiteBranding(env),
+        getSiteSeoAds(env),
       ]);
       return jsonResponse({
         user: auth.user ? serializeUser(auth.user) : null,
@@ -1158,6 +1721,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         planSettings: mapPlanSettings(planRow),
         planPackages: packageRows.map(mapPlanPackage),
         branding,
+        seoAds,
         googleOAuthConfigured: googleConfigured,
         hasAdmin: Number(adminCountRow?.total || 0) > 0,
         adminPasscodeConfigured: Boolean(cleanEnv(env.ADMIN_PASSCODE)),
@@ -1840,6 +2404,21 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         return jsonResponse({ branding: nextBranding });
       }
 
+      // Admin SEO, Search Engines, AdSense, Meta/OpenGraph & Analytics
+      if (method === 'PUT' && path === '/api/admin/seo-ads') {
+        const body = await readJsonBody(request);
+        const normalized = normalizeSeoAdsPayload(body, true);
+        if (normalized.error) {
+          return jsonResponse({ error: normalized.error }, 400);
+        }
+        await sqlExecute(
+          env,
+          `INSERT OR REPLACE INTO app_config (config_key, config_value, updated_at) VALUES (?, ?, datetime('now'))`,
+          ['site_seo_ads', JSON.stringify(normalized.value)],
+        );
+        return jsonResponse({ seoAds: normalized.value });
+      }
+
       // Admin Plan Packages CRUD
       if (method === 'GET' && path === '/api/admin/packages') {
         const rows = await sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages ORDER BY sort_order ASC, created_at ASC`);
@@ -2241,30 +2820,110 @@ export default {
       return handleApiRequest(request, env);
     }
 
-    if (env.ASSETS) {
-      const assetResp = await env.ASSETS.fetch(request);
-      if (assetResp.status !== 404) return assetResp;
+    // Dynamic crawler endpoints: /ads.txt, /robots.txt, /sitemap.xml, /{indexNowKey}.txt
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      if (url.pathname === '/ads.txt') {
+        await ensureSchema(env).catch(() => {});
+        const seoAds = await getSiteSeoAds(env);
+        return new Response(request.method === 'HEAD' ? null : buildAdsTxtContent(seoAds), {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
 
-      // SPA fallback for /dashboard, /admin, /share/:token
-      // Fetch '/' (not '/index.html') because Cloudflare Static Assets redirects
-      // '/index.html' -> '/' with HTTP 307, which overwrote /share/:token in the browser!
-      const spaUrl = new URL('/', request.url);
-      const spaInit: RequestInit = {
-        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
-      };
-      let spaResp = await env.ASSETS.fetch(new Request(spaUrl.toString(), spaInit));
-      if (spaResp.status >= 300 && spaResp.status < 400) {
-        const loc = spaResp.headers.get('location');
-        if (loc) {
-          spaResp = await env.ASSETS.fetch(new Request(new URL(loc, request.url).toString(), spaInit));
+      if (url.pathname === '/robots.txt') {
+        await ensureSchema(env).catch(() => {});
+        const seoAds = await getSiteSeoAds(env);
+        return new Response(request.method === 'HEAD' ? null : buildRobotsTxtContent(seoAds, url.origin), {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
+      if (url.pathname === '/sitemap.xml') {
+        await ensureSchema(env).catch(() => {});
+        const seoAds = await getSiteSeoAds(env);
+        if (!seoAds.enableSitemap) {
+          return new Response('Sitemap disabled', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
+        return new Response(request.method === 'HEAD' ? null : buildSitemapXmlContent(seoAds, url.origin), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/xml; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
+      if (/^\/[a-zA-Z0-9-]{8,128}\.txt$/.test(url.pathname)) {
+        await ensureSchema(env).catch(() => {});
+        const seoAds = await getSiteSeoAds(env);
+        if (seoAds.indexNowKey && url.pathname === `/${seoAds.indexNowKey}.txt`) {
+          return new Response(request.method === 'HEAD' ? null : `${seoAds.indexNowKey}\n`, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'public, max-age=300',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          });
         }
       }
-      const headers = new Headers(spaResp.headers);
-      headers.delete('location');
-      return new Response(spaResp.body, {
-        status: spaResp.ok ? 200 : spaResp.status,
-        headers,
-      });
+    }
+
+    if (env.ASSETS) {
+      let targetResp = await env.ASSETS.fetch(request);
+      if (targetResp.status === 404) {
+        // SPA fallback for /dashboard, /admin, /share/:token
+        // Fetch '/' (not '/index.html') because Cloudflare Static Assets redirects
+        // '/index.html' -> '/' with HTTP 307, which overwrote /share/:token in the browser!
+        const spaUrl = new URL('/', request.url);
+        const spaInit: RequestInit = {
+          method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        };
+        let spaResp = await env.ASSETS.fetch(new Request(spaUrl.toString(), spaInit));
+        if (spaResp.status >= 300 && spaResp.status < 400) {
+          const loc = spaResp.headers.get('location');
+          if (loc) {
+            spaResp = await env.ASSETS.fetch(new Request(new URL(loc, request.url).toString(), spaInit));
+          }
+        }
+        const headers = new Headers(spaResp.headers);
+        headers.delete('location');
+        targetResp = new Response(spaResp.body, {
+          status: spaResp.ok ? 200 : spaResp.status,
+          headers,
+        });
+      }
+
+      const contentType = targetResp.headers.get('content-type') || '';
+      if (request.method === 'GET' && targetResp.ok && contentType.includes('text/html')) {
+        try {
+          await ensureSchema(env).catch(() => {});
+          const [branding, seoAds] = await Promise.all([getSiteBranding(env), getSiteSeoAds(env)]);
+          const rawHtml = await targetResp.text();
+          const enrichedHtml = injectSeoAndAdsIntoHtml(rawHtml, branding, seoAds, url);
+          const headers = new Headers(targetResp.headers);
+          headers.delete('content-length');
+          return new Response(enrichedHtml, {
+            status: targetResp.status,
+            headers,
+          });
+        } catch {
+          return targetResp;
+        }
+      }
+
+      return targetResp;
     }
 
     return new Response('PurrPDF Worker active', { status: 200 });

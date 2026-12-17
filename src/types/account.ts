@@ -175,12 +175,65 @@ export interface SiteBranding {
   faviconUrl: string;
 }
 
+export type RobotsDirective =
+  | 'index, follow'
+  | 'noindex, follow'
+  | 'index, nofollow'
+  | 'noindex, nofollow';
+
+export type TwitterCardType = 'summary_large_image' | 'summary';
+
+export interface SiteSeoAdsSettings {
+  // Basic SEO & Indexing
+  metaTitle: string;
+  metaDescription: string;
+  metaKeywords: string;
+  canonicalUrl: string;
+  robotsDirective: RobotsDirective;
+  enableJsonLd: boolean;
+  enableSitemap: boolean;
+  customRobotsTxt: string;
+
+  // Search Engine Verification (Google, Bing/DuckDuckGo, Brave, Yandex, Baidu, Naver, Pinterest, IndexNow)
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  braveSiteVerification: string;
+  yandexVerification: string;
+  baiduVerification: string;
+  naverVerification: string;
+  pinterestVerification: string;
+  indexNowKey: string;
+
+  // Google AdSense & ads.txt
+  adsensePublisherId: string;
+  adsenseAutoAds: boolean;
+  adsTxtCustomLines: string;
+
+  // Facebook / Meta & Social OpenGraph / Twitter
+  facebookDomainVerification: string;
+  facebookAppId: string;
+  metaPixelId: string;
+  ogTitle: string;
+  ogDescription: string;
+  ogImageUrl: string;
+  ogLocale: string;
+  twitterCard: TwitterCardType;
+  twitterHandle: string;
+
+  // Analytics & Other Tracking Pixels
+  googleAnalyticsId: string;
+  googleTagManagerId: string;
+  tiktokPixelId: string;
+  clarityProjectId: string;
+}
+
 export interface BootstrapResponse {
   user: AppUser | null;
   features: FeatureFlag[];
   planSettings: PlanSettings;
   planPackages?: PlanPackage[];
   branding?: SiteBranding;
+  seoAds?: SiteSeoAdsSettings;
   googleOAuthConfigured: boolean;
   hasAdmin: boolean;
   adminPasscodeConfigured: boolean;

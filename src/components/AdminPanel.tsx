@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FileText,
   FolderOpen,
+  Globe,
   Image as ImageIcon,
   Infinity as InfinityIcon,
   LayoutDashboard,
@@ -47,6 +48,7 @@ import type {
   PlanSettings,
   PlanTier,
   SiteBranding,
+  SiteSeoAdsSettings,
   UserRole,
   VoucherItem,
   VoucherRedemption,
@@ -64,8 +66,9 @@ import {
   generateRandomVoucherCode,
   getBaseReferencePackage,
 } from '../utils/apiClient';
+import { AdminSeoAdsSection } from './AdminSeoAdsSection';
 
-type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'branding' | 'users' | 'files' | 'database';
+type AdminTab = 'overview' | 'features' | 'plans' | 'vouchers' | 'branding' | 'seo' | 'users' | 'files' | 'database';
 type DurationUnit = 'day' | 'month' | 'year';
 type VoucherDurationUnit = DurationUnit | 'permanent';
 
@@ -122,6 +125,7 @@ interface AdminPanelProps {
   planSettings: PlanSettings;
   planPackages: PlanPackage[];
   branding: SiteBranding;
+  seoAds: SiteSeoAdsSettings;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onNavigateEditor: () => void;
@@ -131,6 +135,7 @@ interface AdminPanelProps {
   onPlanSettingsUpdated: (settings: PlanSettings) => void;
   onPlanPackagesUpdated: (packages: PlanPackage[]) => void;
   onBrandingUpdated: (branding: SiteBranding) => void;
+  onSeoAdsUpdated: (seoAds: SiteSeoAdsSettings) => void;
   onLogout: () => Promise<void>;
   onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -142,6 +147,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   planSettings,
   planPackages,
   branding,
+  seoAds,
   darkMode,
   onToggleDarkMode,
   onNavigateEditor,
@@ -151,6 +157,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onPlanSettingsUpdated,
   onPlanPackagesUpdated,
   onBrandingUpdated,
+  onSeoAdsUpdated,
   onLogout,
   onToast,
 }) => {
@@ -197,8 +204,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const pkgFormRef = useRef<HTMLFormElement | null>(null);
   const pkgNameInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Feature mutation tracking
+  // Feature search, filter & mutation tracking
+  const [featureSearch, setFeatureSearch] = useState('');
+  const [featureFilter, setFeatureFilter] = useState<'all' | 'free' | 'premium' | 'disabled'>('all');
   const [busyFeatureKey, setBusyFeatureKey] = useState<string | null>(null);
+
+  const filteredFeatures = useMemo(() => {
+    const q = featureSearch.trim().toLowerCase();
+    return features.filter((f) => {
+      if (featureFilter === 'free' && f.tier !== 'free') return false;
+      if (featureFilter === 'premium' && f.tier !== 'premium') return false;
+      if (featureFilter === 'disabled' && f.enabled) return false;
+      if (!q) return true;
+      return (
+        f.label.toLowerCase().includes(q) ||
+        f.description.toLowerCase().includes(q) ||
+        f.category.toLowerCase().includes(q) ||
+        f.featureKey.toLowerCase().includes(q)
+      );
+    });
+  }, [features, featureSearch, featureFilter]);
 
   // User filter & mutation
   const [userSearch, setUserSearch] = useState('');
@@ -1058,6 +1083,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'plans', label: 'Paket & Harga', icon: <Crown className="w-4 h-4" /> },
     { id: 'vouchers', label: 'Voucher & Promo', icon: <Ticket className="w-4 h-4" /> },
     { id: 'branding', label: 'Logo & Favicon', icon: <ImageIcon className="w-4 h-4" /> },
+    { id: 'seo', label: 'SEO, Search & AdSense', icon: <Globe className="w-4 h-4" /> },
     { id: 'users', label: 'Pengguna', icon: <Users className="w-4 h-4" /> },
     { id: 'files', label: 'Semua Dokumen', icon: <FolderOpen className="w-4 h-4" /> },
     { id: 'database', label: 'Database D1', icon: <Database className="w-4 h-4" /> },
@@ -1282,11 +1308,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {/* 2. FEATURES FREE / PREMIUM */}
           {activeTab === 'features' && (
             <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-sm font-bold">Kontrol Fitur Free &amp; Premium</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Perubahan tier atau status aktif langsung tersimpan ke Cloudflare D1 dan diterapkan di editor.
-                </p>
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold">Kontrol Fitur Free &amp; Premium</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Perubahan tier atau status aktif langsung tersimpan ke Cloudflare D1 dan diterapkan di editor.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {filteredFeatures.length} / {features.length} fitur
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[220px] max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={featureSearch}
+                      onChange={(e) => setFeatureSearch(e.target.value)}
+                      placeholder="Cari fitur, kategori, atau deskripsi..."
+                      aria-label="Cari fitur Free dan Premium"
+                      className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-foxit-500/40 focus:border-foxit-500"
+                    />
+                    {featureSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setFeatureSearch('')}
+                        aria-label="Hapus kata kunci pencarian"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                    {(['all', 'free', 'premium', 'disabled'] as const).map((flt) => (
+                      <button
+                        key={flt}
+                        type="button"
+                        onClick={() => setFeatureFilter(flt)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          featureFilter === flt
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {flt === 'all' ? 'Semua' : flt === 'free' ? 'Free' : flt === 'premium' ? 'Premium' : 'Nonaktif'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
@@ -1299,60 +1373,80 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {features.map((f) => {
-                      const busy = busyFeatureKey === f.featureKey;
-                      return (
-                        <tr key={f.featureKey} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
-                          <td className="py-3 px-4">
-                            <p className="font-semibold text-slate-900 dark:text-white">{f.label}</p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">{f.description}</p>
-                          </td>
-                          <td className="py-3 px-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">{f.category}</td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                    {filteredFeatures.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                          <p className="font-semibold text-slate-700 dark:text-slate-300">
+                            Tidak ada fitur yang cocok dengan pencarian Anda.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFeatureSearch('');
+                              setFeatureFilter('all');
+                            }}
+                            className="mt-2.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-foxit-600 dark:text-foxit-400"
+                          >
+                            Reset Pencarian
+                          </button>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredFeatures.map((f) => {
+                        const busy = busyFeatureKey === f.featureKey;
+                        return (
+                          <tr key={f.featureKey} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                            <td className="py-3 px-4">
+                              <p className="font-semibold text-slate-900 dark:text-white">{f.label}</p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">{f.description}</p>
+                            </td>
+                            <td className="py-3 px-3 text-slate-500 dark:text-slate-400 whitespace-nowrap">{f.category}</td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleUpdateFeature(f.featureKey, { tier: 'free' })}
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                                    f.tier === 'free'
+                                      ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  Free
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleUpdateFeature(f.featureKey, { tier: 'premium' })}
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                                    f.tier === 'premium'
+                                      ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  Premium
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void handleUpdateFeature(f.featureKey, { tier: 'free' })}
-                                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                                  f.tier === 'free'
-                                    ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
-                                    : 'text-slate-500 dark:text-slate-400'
+                                onClick={() => void handleUpdateFeature(f.featureKey, { enabled: !f.enabled })}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                                  f.enabled
+                                    ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                                    : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500'
                                 }`}
                               >
-                                Free
+                                {busy ? '...' : f.enabled ? 'Aktif' : 'Nonaktif'}
                               </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleUpdateFeature(f.featureKey, { tier: 'premium' })}
-                                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                                  f.tier === 'premium'
-                                    ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs'
-                                    : 'text-slate-500 dark:text-slate-400'
-                                }`}
-                              >
-                                Premium
-                              </button>
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleUpdateFeature(f.featureKey, { enabled: !f.enabled })}
-                              className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
-                                f.enabled
-                                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
-                                  : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500'
-                              }`}
-                            >
-                              {busy ? '...' : f.enabled ? 'Aktif' : 'Nonaktif'}
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -3433,6 +3527,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </button>
               </div>
             </form>
+          )}
+
+          {/* 9. SEO, SEARCH ENGINES, ADSENSE, META & ANALYTICS */}
+          {activeTab === 'seo' && (
+            <AdminSeoAdsSection
+              seoAds={seoAds}
+              branding={branding}
+              onSeoAdsUpdated={onSeoAdsUpdated}
+              onToast={onToast}
+            />
           )}
         </main>
       </div>
