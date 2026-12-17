@@ -22,6 +22,22 @@ function isSafeImageSrc(url: string): boolean {
 
 const BANNER_EXIT_MS = 310;
 
+// Computed once per page load so AdSense is NEVER swapped or refreshed mid-visit by timers/re-renders
+let cachedVisitParity: 0 | 1 | null = null;
+function getPageVisitAdParity(): 0 | 1 {
+  if (cachedVisitParity !== null) return cachedVisitParity;
+  try {
+    const key = 'purrpdf_ad_visit_counter';
+    const prev = Number(window.sessionStorage.getItem(key) || '0');
+    const next = Number.isFinite(prev) ? prev + 1 : 1;
+    window.sessionStorage.setItem(key, String(next));
+    cachedVisitParity = (next % 2) as 0 | 1;
+  } catch {
+    cachedVisitParity = 0;
+  }
+  return cachedVisitParity;
+}
+
 export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   seoAds,
   isPremiumAdFree,
@@ -121,13 +137,25 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
       : '';
 
   const mode = seoAds.customBannerMode || 'auto';
-  const showAffiliateFirst = Boolean(currentAffiliate && seoAds.affiliatePriorityOverAdsense);
+  const strategy =
+    seoAds.adNetworkStrategy || (seoAds.affiliatePriorityOverAdsense ? 'shopee_first' : 'adsense_first');
+  const visitParity = useMemo(() => getPageVisitAdParity(), []);
+
+  // AdSense-safe strategy resolution (never auto-refreshes an AdSense unit with a timer):
+  // - split_slots: Banner uses AdSense (falls back to Shopee if AdSense not approved/unfilled); Modal uses Shopee.
+  // - alternate_per_visit: Odd page visits show AdSense (with Shopee fallback), even page visits show Shopee.
+  // - shopee_first: Banner prioritizes Shopee Affiliate catalog.
+  // - adsense_first: Banner prioritizes AdSense, falls back to Shopee only if unfilled/blocked.
+  const bannerPrefersShopee =
+    strategy === 'shopee_first' || (strategy === 'alternate_per_visit' && visitParity === 0);
+
+  const showAffiliateFirst = Boolean(currentAffiliate && bannerPrefersShopee);
   const tryAdsense = !showAffiliateFirst && mode === 'auto' && hasAdsenseUnit && !adsenseUnfilled;
 
   useEffect(() => {
     setAdsenseUnfilled(false);
     pushedRef.current = false;
-  }, [seoAds.adsensePublisherId, seoAds.adsenseBannerSlotId, mode, showAffiliateFirst]);
+  }, [seoAds.adsensePublisherId, seoAds.adsenseBannerSlotId, mode, showAffiliateFirst, strategy]);
 
   useEffect(() => {
     if (isPremiumAdFree || !seoAds.showFreeBannerAd || !tryAdsense || pushedRef.current) {
@@ -301,15 +329,17 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
             </div>
           </div>
         ) : tryAdsense ? (
-          <div className="w-full min-h-[50px] flex items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800">
-            <ins
-              ref={insRef}
-              className="adsbygoogle block w-full text-center"
-              data-ad-client={seoAds.adsensePublisherId}
-              data-ad-slot={seoAds.adsenseBannerSlotId}
-              data-ad-format="horizontal"
-              data-full-width-responsive="true"
-            />
+          <div className="w-full pt-2.5">
+            <div className="w-full min-h-[54px] flex items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800">
+              <ins
+                ref={insRef}
+                className="adsbygoogle block w-full text-center"
+                data-ad-client={seoAds.adsensePublisherId}
+                data-ad-slot={seoAds.adsenseBannerSlotId}
+                data-ad-format="horizontal"
+                data-full-width-responsive="true"
+              />
+            </div>
           </div>
         ) : showCustomHtml ? (
           <div className="ad-card-enter w-full rounded-xl overflow-hidden bg-white dark:bg-slate-950 border border-orange-200/80 dark:border-slate-800 shadow-xs">

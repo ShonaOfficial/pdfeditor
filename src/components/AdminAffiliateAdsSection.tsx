@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -22,7 +23,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { AffiliateAdItem, AffiliateAdPlacement, SiteSeoAdsSettings } from '../types/account';
+import type {
+  AdNetworkStrategy,
+  AffiliateAdItem,
+  AffiliateAdPlacement,
+  SiteSeoAdsSettings,
+} from '../types/account';
 import { apiClient, ApiError } from '../utils/apiClient';
 import {
   buildAffiliateBannerHtml,
@@ -260,21 +266,31 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
     }
   };
 
-  const handleToggleMaster = async (
-    key: 'affiliateAdsEnabled' | 'affiliatePriorityOverAdsense',
-    value: boolean,
-  ) => {
-    const next: SiteSeoAdsSettings = { ...seoAds, [key]: value };
+  const activeStrategy: AdNetworkStrategy =
+    seoAds.adNetworkStrategy || (seoAds.affiliatePriorityOverAdsense ? 'shopee_first' : 'adsense_first');
+
+  const handleToggleAffiliateEnabled = async (value: boolean) => {
+    const next: SiteSeoAdsSettings = { ...seoAds, affiliateAdsEnabled: value };
     await persistSeoAds(
       next,
-      key === 'affiliateAdsEnabled'
-        ? value
-          ? 'Katalog Shopee Affiliate diaktifkan.'
-          : 'Katalog Shopee Affiliate dinonaktifkan.'
-        : value
-          ? 'Shopee Affiliate diprioritaskan di atas AdSense.'
-          : 'AdSense kembali diprioritaskan di atas Shopee Affiliate.',
+      value ? 'Katalog Shopee Affiliate diaktifkan.' : 'Katalog Shopee Affiliate dinonaktifkan.',
     );
+  };
+
+  const handleChangeStrategy = async (strategy: AdNetworkStrategy) => {
+    const next: SiteSeoAdsSettings = {
+      ...seoAds,
+      adNetworkStrategy: strategy,
+      affiliatePriorityOverAdsense: strategy === 'shopee_first',
+      customBannerMode: 'auto',
+    };
+    const labels: Record<AdNetworkStrategy, string> = {
+      split_slots: 'Mode Pisah Slot aktif: Banner = AdSense (cadangan Shopee), Modal Unduh = Shopee Affiliate.',
+      alternate_per_visit: 'Mode Bergantian per Kunjungan aktif (aman tanpa auto-refresh AdSense).',
+      shopee_first: 'Mode Utamakan Shopee Affiliate aktif di Banner & Modal Unduh.',
+      adsense_first: 'Mode Utamakan AdSense aktif (Shopee tampil sebagai cadangan bila AdSense kosong).',
+    };
+    await persistSeoAds(next, labels[strategy]);
   };
 
   const handleChangeRotateSeconds = async (seconds: number) => {
@@ -475,6 +491,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
   const previewSeoAds = useMemo<SiteSeoAdsSettings>(
     () => ({
       ...seoAds,
+      adNetworkStrategy: 'shopee_first',
       affiliateAdsEnabled: true,
       affiliatePriorityOverAdsense: true,
       showFreeBannerAd: true,
@@ -517,7 +534,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
         </div>
 
         {/* Master Switch Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
           <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
             <div className="min-w-0">
               <div className="text-xs font-bold text-slate-800 dark:text-slate-100">Aktifkan Katalog Shopee</div>
@@ -529,23 +546,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
               type="checkbox"
               checked={seoAds.affiliateAdsEnabled}
               disabled={saving}
-              onChange={(e) => void handleToggleMaster('affiliateAdsEnabled', e.target.checked)}
-              className="w-4 h-4 accent-[#ee4d2d] rounded cursor-pointer shrink-0"
-            />
-          </label>
-
-          <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-800 dark:text-slate-100">Prioritas di Atas AdSense</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Utamakan produk Shopee walau AdSense aktif
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={seoAds.affiliatePriorityOverAdsense}
-              disabled={saving}
-              onChange={(e) => void handleToggleMaster('affiliatePriorityOverAdsense', e.target.checked)}
+              onChange={(e) => void handleToggleAffiliateEnabled(e.target.checked)}
               className="w-4 h-4 accent-[#ee4d2d] rounded cursor-pointer shrink-0"
             />
           </label>
@@ -554,9 +555,11 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
             <div className="min-w-0">
               <div className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1">
                 <RefreshCw className="w-3.5 h-3.5 text-[#ee4d2d]" />
-                <span>Rotasi Otomatis</span>
+                <span>Rotasi Produk Shopee</span>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">Ganti produk tiap beberapa detik</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                Animasi ganti antar produk Shopee (tidak me-refresh AdSense)
+              </div>
             </div>
             <select
               value={seoAds.affiliateRotateSeconds || 12}
@@ -571,6 +574,87 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
               <option value={60}>60 detik</option>
             </select>
           </div>
+        </div>
+
+        {/* AdSense-Policy-Safe Co-Display Strategy */}
+        <div className="rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                Strategi Gabungan Google AdSense &amp; Shopee Affiliate
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+              Aman Kebijakan Google AdSense
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {(
+              [
+                {
+                  id: 'split_slots',
+                  title: 'Pisah Slot (Rekomendasi)',
+                  desc: 'Banner = AdSense (otomatis Shopee bila belum diterima/kosong). Modal Unduh = Shopee Affiliate.',
+                  badge: 'Paling Aman',
+                },
+                {
+                  id: 'alternate_per_visit',
+                  title: 'Bergantian per Kunjungan',
+                  desc: 'Kunjungan ganjil = AdSense, kunjungan genap = Shopee di Banner (tanpa auto-refresh timer).',
+                  badge: 'Aman AdSense',
+                },
+                {
+                  id: 'shopee_first',
+                  title: 'Utamakan Shopee',
+                  desc: 'Banner & Modal tampilkan produk Shopee Affiliate. AdSense Auto Ads tetap bisa di area lain.',
+                },
+                {
+                  id: 'adsense_first',
+                  title: 'Utamakan AdSense',
+                  desc: 'AdSense tampil utama; Shopee hanya muncul sebagai cadangan saat AdSense kosong/AdBlock.',
+                },
+              ] as Array<{ id: AdNetworkStrategy; title: string; desc: string; badge?: string }>
+            ).map((opt) => {
+              const selected = activeStrategy === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleChangeStrategy(opt.id)}
+                  className={`text-left p-3 rounded-xl border transition-all flex flex-col justify-between gap-1.5 ${
+                    selected
+                      ? 'bg-orange-50/90 dark:bg-[#ee4d2d]/15 border-[#ee4d2d] ring-1 ring-[#ee4d2d]/30'
+                      : 'bg-slate-50/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:border-orange-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      className={`text-[11px] font-extrabold ${
+                        selected ? 'text-[#c2410c] dark:text-orange-300' : 'text-slate-800 dark:text-slate-100'
+                      }`}
+                    >
+                      {opt.title}
+                    </span>
+                    {opt.badge && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold shrink-0">
+                        {opt.badge}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed text-slate-600 dark:text-slate-400">{opt.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            <strong>Perlindungan Kebijakan AdSense:</strong> Unit iklan AdSense tidak pernah di-refresh otomatis memakai
+            timer, tidak ditumpuk tombol di atas iklan, dan pada mode <strong>Pisah Slot</strong> maupun{' '}
+            <strong>Bergantian per Kunjungan</strong> tidak dipasang di dalam jendela popup unduhan.
+          </p>
         </div>
       </div>
 

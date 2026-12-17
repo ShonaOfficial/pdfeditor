@@ -70,6 +70,7 @@ export const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   rewardedVideoPosterUrl: '',
   rewardedVideoCustomHtml: '',
 
+  adNetworkStrategy: 'split_slots',
   affiliateAdsEnabled: true,
   affiliatePriorityOverAdsense: true,
   affiliateRotateSeconds: 12,

@@ -185,6 +185,7 @@ export type TwitterCardType = 'summary_large_image' | 'summary';
 
 export type CustomAdMode = 'auto' | 'image' | 'html';
 export type AffiliateAdPlacement = 'both' | 'banner' | 'video_modal';
+export type AdNetworkStrategy = 'split_slots' | 'alternate_per_visit' | 'shopee_first' | 'adsense_first';
 
 export interface AffiliateAdItem {
   id: string;
@@ -247,7 +248,8 @@ export interface SiteSeoAdsSettings {
   rewardedVideoPosterUrl: string;
   rewardedVideoCustomHtml: string;
 
-  // Shopee Affiliate / Product Ads Catalog
+  // Shopee Affiliate / Product Ads Catalog & AdSense Co-Display Strategy
+  adNetworkStrategy: AdNetworkStrategy;
   affiliateAdsEnabled: boolean;
   affiliatePriorityOverAdsense: boolean;
   affiliateRotateSeconds: number;

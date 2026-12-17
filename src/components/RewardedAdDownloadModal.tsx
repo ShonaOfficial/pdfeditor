@@ -96,15 +96,20 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
     /^ca-pub-\d{10,20}$/.test(seoAds.adsensePublisherId) &&
     /^\d{6,20}$/.test(seoAds.adsenseBannerSlotId);
 
+  const strategy =
+    seoAds.adNetworkStrategy || (seoAds.affiliatePriorityOverAdsense ? 'shopee_first' : 'adsense_first');
+  const modalPrefersShopee = strategy !== 'adsense_first' || seoAds.affiliatePriorityOverAdsense;
+
   const showVideoPlayer = Boolean(safeVideoUrl && !videoFailed);
   const showAffiliateShowcase =
-    !showVideoPlayer &&
-    Boolean(currentAffiliate) &&
-    (seoAds.affiliatePriorityOverAdsense || !customVideoHtml);
+    !showVideoPlayer && Boolean(currentAffiliate) && (modalPrefersShopee || !customVideoHtml);
   const showCustomVideoHtml = !showVideoPlayer && !showAffiliateShowcase && Boolean(customVideoHtml);
   const showPosterBanner =
     !showVideoPlayer && !showAffiliateShowcase && !showCustomVideoHtml && Boolean(safePosterImage);
+  // Google AdSense policy compliance: never inject AdSense display units inside gated popup modals
+  // when using split_slots, alternate_per_visit, or shopee_first.
   const tryAdsenseInModal =
+    strategy === 'adsense_first' &&
     !showVideoPlayer &&
     !showAffiliateShowcase &&
     !showCustomVideoHtml &&

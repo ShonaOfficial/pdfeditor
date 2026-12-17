@@ -911,6 +911,7 @@ interface SiteSeoAdsSettings {
   rewardedVideoPosterUrl: string;
   rewardedVideoCustomHtml: string;
 
+  adNetworkStrategy: 'split_slots' | 'alternate_per_visit' | 'shopee_first' | 'adsense_first';
   affiliateAdsEnabled: boolean;
   affiliatePriorityOverAdsense: boolean;
   affiliateRotateSeconds: number;
@@ -987,6 +988,7 @@ const DEFAULT_SITE_SEO_ADS: SiteSeoAdsSettings = {
   rewardedVideoPosterUrl: '',
   rewardedVideoCustomHtml: '',
 
+  adNetworkStrategy: 'split_slots',
   affiliateAdsEnabled: true,
   affiliatePriorityOverAdsense: true,
   affiliateRotateSeconds: 12,
@@ -1227,6 +1229,18 @@ function normalizeSeoAdsPayload(
     typeof raw.affiliatePriorityOverAdsense === 'boolean'
       ? raw.affiliatePriorityOverAdsense
       : DEFAULT_SITE_SEO_ADS.affiliatePriorityOverAdsense;
+  const rawStrategy = typeof raw.adNetworkStrategy === 'string' ? raw.adNetworkStrategy.trim() : '';
+  const adNetworkStrategy: SiteSeoAdsSettings['adNetworkStrategy'] =
+    rawStrategy === 'split_slots' ||
+    rawStrategy === 'alternate_per_visit' ||
+    rawStrategy === 'shopee_first' ||
+    rawStrategy === 'adsense_first'
+      ? rawStrategy
+      : typeof raw.affiliatePriorityOverAdsense === 'boolean'
+        ? raw.affiliatePriorityOverAdsense
+          ? 'shopee_first'
+          : 'adsense_first'
+        : DEFAULT_SITE_SEO_ADS.adNetworkStrategy;
   const rawRotate = Number(raw.affiliateRotateSeconds ?? DEFAULT_SITE_SEO_ADS.affiliateRotateSeconds);
   const affiliateRotateSeconds = Number.isFinite(rawRotate)
     ? Math.max(5, Math.min(120, Math.round(rawRotate)))
@@ -1394,6 +1408,7 @@ function normalizeSeoAdsPayload(
       rewardedVideoPosterUrl: rewardedVideoPosterUrl === '__INVALID__' ? '' : rewardedVideoPosterUrl,
       rewardedVideoCustomHtml,
 
+      adNetworkStrategy,
       affiliateAdsEnabled,
       affiliatePriorityOverAdsense,
       affiliateRotateSeconds,
