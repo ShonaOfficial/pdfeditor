@@ -213,19 +213,19 @@ export function buildAffiliateBannerHtml(item: Partial<AffiliateAdItem>): string
   @keyframes spShine { 0%, 62% { transform:translateX(-140%) skewX(-24deg); } 100% { transform:translateX(260%) skewX(-24deg); } }
   @keyframes spPulse { 0%, 100% { box-shadow:0 2px 8px rgba(238,77,45,0.28); transform:scale(1); } 50% { box-shadow:0 3px 14px rgba(238,77,45,0.52); transform:scale(1.03); } }
   @keyframes spBadge { 0%, 100% { opacity:1; } 50% { opacity:0.78; } }
-  .sp-card { display:flex; align-items:center; gap:10px; width:100%; height:100%; box-sizing:border-box; padding:5px 10px; background:linear-gradient(95deg,#fff7ed 0%,#ffffff 55%,#fff1eb 100%); text-decoration:none; color:#0f172a; font-family:system-ui,-apple-system,sans-serif; animation:spEnter .45s cubic-bezier(.22,1,.36,1) both; }
-  .sp-thumb { width:44px; height:44px; border-radius:10px; background:#fff; border:1px solid #fed7aa; padding:2px; flex-shrink:0; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(238,77,45,0.12); overflow:hidden; }
-  .sp-thumb img { width:100%; height:100%; object-fit:contain; border-radius:6px; }
-  .sp-thumb-fallback { background:#ee4d2d; color:#fff; font-weight:900; font-size:17px; border-color:#ee4d2d; }
+  .sp-card { display:flex; align-items:center; gap:8px; width:100%; height:100%; box-sizing:border-box; padding:4px 8px; background:linear-gradient(95deg,#fff7ed 0%,#ffffff 55%,#fff1eb 100%); text-decoration:none; color:#0f172a; font-family:system-ui,-apple-system,sans-serif; animation:spEnter .45s cubic-bezier(.22,1,.36,1) both; }
+  .sp-thumb { width:40px; height:40px; border-radius:8px; background:#fff; border:1px solid #fed7aa; padding:2px; flex-shrink:0; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(238,77,45,0.12); overflow:hidden; }
+  .sp-thumb img { width:100%; height:100%; object-fit:contain; border-radius:5px; }
+  .sp-thumb-fallback { background:#ee4d2d; color:#fff; font-weight:900; font-size:16px; border-color:#ee4d2d; }
   .sp-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
-  .sp-top { display:flex; align-items:center; gap:6px; min-width:0; }
-  .sp-badge { background:#ee4d2d; color:#fff; font-size:9px; font-weight:800; padding:2px 6px; border-radius:4px; text-transform:uppercase; letter-spacing:0.3px; flex-shrink:0; animation:spBadge 2.2s ease-in-out infinite; }
-  .sp-title { font-size:12px; font-weight:800; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .sp-meta { display:flex; align-items:center; gap:6px; min-width:0; }
-  .sp-price { color:#ee4d2d; font-weight:900; font-size:12px; flex-shrink:0; }
-  .sp-orig { color:#94a3b8; font-size:10px; text-decoration:line-through; flex-shrink:0; }
-  .sp-desc { font-size:10.5px; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .sp-cta { position:relative; overflow:hidden; background:linear-gradient(135deg,#f97316,#ee4d2d); color:#fff; font-size:11px; font-weight:800; padding:7px 12px; border-radius:9px; white-space:nowrap; flex-shrink:0; animation:spPulse 2.8s ease-in-out infinite; }
+  .sp-top { display:flex; align-items:center; gap:4px; min-width:0; }
+  .sp-badge { background:#ee4d2d; color:#fff; font-size:8px; line-height:1.1; font-weight:800; padding:1px 4px; border-radius:3px; text-transform:uppercase; letter-spacing:0.2px; flex-shrink:0; animation:spBadge 2.2s ease-in-out infinite; }
+  .sp-title { font-size:11.5px; font-weight:800; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sp-meta { display:flex; align-items:center; gap:5px; min-width:0; }
+  .sp-price { color:#ee4d2d; font-weight:900; font-size:11px; flex-shrink:0; }
+  .sp-orig { color:#94a3b8; font-size:9.5px; text-decoration:line-through; flex-shrink:0; }
+  .sp-desc { font-size:10px; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sp-cta { position:relative; overflow:hidden; background:linear-gradient(135deg,#f97316,#ee4d2d); color:#fff; font-size:10px; font-weight:800; padding:6px 9px; border-radius:8px; white-space:nowrap; flex-shrink:0; animation:spPulse 2.8s ease-in-out infinite; }
   .sp-cta::after { content:''; position:absolute; top:0; left:0; width:45%; height:100%; background:linear-gradient(90deg,transparent,rgba(255,255,255,0.48),transparent); animation:spShine 3.2s ease-in-out infinite; }
   @media (prefers-reduced-motion: reduce) { .sp-card, .sp-badge, .sp-cta, .sp-cta::after { animation:none !important; } }
 </style>

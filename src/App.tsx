@@ -2529,6 +2529,9 @@ export default function App() {
       hud.textContent = `${val}%`;
       hud.style.opacity = '1';
       if (hudTimer) window.clearTimeout(hudTimer);
+      hudTimer = window.setTimeout(() => {
+        if (pinchHudRef.current) pinchHudRef.current.style.opacity = '0';
+      }, 850);
     };
 
     const hideHud = () => {
