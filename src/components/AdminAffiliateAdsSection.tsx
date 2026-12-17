@@ -348,6 +348,7 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
       affiliateAdsEnabled: true,
       affiliatePriorityOverAdsense: true,
       showFreeBannerAd: true,
+      customBannerMode: 'auto',
       affiliateItems: nextItems,
     };
 
@@ -474,7 +475,9 @@ export const AdminAffiliateAdsSection: React.FC<AdminAffiliateAdsSectionProps> =
     () => ({
       ...seoAds,
       affiliateAdsEnabled: true,
+      affiliatePriorityOverAdsense: true,
       showFreeBannerAd: true,
+      customBannerMode: 'auto',
     }),
     [seoAds],
   );

@@ -73,7 +73,7 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
       : '';
 
   const mode = seoAds.customBannerMode || 'auto';
-  const showAffiliateFirst = Boolean(currentAffiliate && seoAds.affiliatePriorityOverAdsense && mode === 'auto');
+  const showAffiliateFirst = Boolean(currentAffiliate && seoAds.affiliatePriorityOverAdsense);
   const tryAdsense = !showAffiliateFirst && mode === 'auto' && hasAdsenseUnit && !adsenseUnfilled;
 
   useEffect(() => {
@@ -193,18 +193,26 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
 
                 <div className="flex items-center gap-1.5 min-w-0">
                   {currentAffiliate.priceText && (
-                    <span className="text-[10.5px] sm:text-[11px] font-black text-[#ee4d2d] dark:text-orange-400 shrink-0">
+                    <span className="px-1.5 py-[1px] rounded bg-orange-100/95 dark:bg-orange-500/20 text-[10.5px] sm:text-[11px] font-black text-[#ee4d2d] dark:text-orange-300 shrink-0 tabular-nums">
                       {currentAffiliate.priceText}
                     </span>
                   )}
                   {currentAffiliate.originalPriceText && (
-                    <span className="text-[9.5px] text-slate-400 line-through shrink-0 hidden sm:inline">
+                    <span className="text-[9.5px] text-slate-400 line-through shrink-0 hidden sm:inline tabular-nums">
                       {currentAffiliate.originalPriceText}
                     </span>
                   )}
                   <p className="text-[10px] sm:text-[11px] text-slate-600 dark:text-slate-300 truncate min-w-0">
-                    {currentAffiliate.description?.trim() ||
-                      'Promo spesial terbatas — dapatkan langsung di Shopee sekarang!'}
+                    {(() => {
+                      const rawDesc =
+                        currentAffiliate.description?.trim() ||
+                        'Promo spesial terbatas — dapatkan langsung di Shopee sekarang!';
+                      if (!currentAffiliate.priceText) return rawDesc;
+                      const stripped = rawDesc
+                        .replace(/^harga\s+spesial\s+rp\.?\s*[\d.,]+\s*[•\-–—|:]?\s*/i, '')
+                        .trim();
+                      return stripped || rawDesc;
+                    })()}
                   </p>
                   {activeAffiliateItems.length > 1 && (
                     <span className="hidden md:inline text-[10px] text-slate-400 shrink-0 ml-1 tabular-nums">
