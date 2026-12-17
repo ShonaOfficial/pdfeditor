@@ -29,6 +29,7 @@ interface WorkerEnv {
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_D1_DATABASE_ID?: string;
   CLOUDFLARE_API_TOKEN?: string;
+  GARISKODE_API_KEY?: string;
 }
 
 interface DbUserRow {
@@ -1009,6 +1010,66 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
   const googleConfigured = Boolean(cleanEnv(env.GOOGLE_CLIENT_ID) && cleanEnv(env.GOOGLE_CLIENT_SECRET));
 
   try {
+    // 0. Server-side QR Code Proxy via GarisKode API (keeps GARISKODE_API_KEY strictly on server)
+    if (method === 'GET' && path === '/api/qr') {
+      const rawData = (url.searchParams.get('data') || '').trim();
+      if (!rawData || rawData.length > 1500) {
+        return jsonResponse({ error: 'Parameter data QR harus 1–1500 karakter.' }, 400);
+      }
+      const rawFormat = (url.searchParams.get('format') || 'png').toLowerCase();
+      const format = rawFormat === 'svg' ? 'svg' : 'png';
+      const rawSize = Number(url.searchParams.get('size') || 320);
+      const size = Math.max(120, Math.min(600, Math.round(Number.isFinite(rawSize) ? rawSize : 320)));
+      const rawFg = (url.searchParams.get('fg') || '000000').replace(/^#/, '');
+      const fg = /^[0-9a-fA-F]{6}$/.test(rawFg) ? rawFg.toUpperCase() : '000000';
+      const rawBg = (url.searchParams.get('bg') || 'FFFFFF').replace(/^#/, '');
+      const bg = /^[0-9a-fA-F]{6}$/.test(rawBg) ? rawBg.toUpperCase() : 'FFFFFF';
+      const rawEcc = (url.searchParams.get('ecc') || 'M').toUpperCase();
+      const ecc = rawEcc === 'L' || rawEcc === 'M' || rawEcc === 'Q' || rawEcc === 'H' ? rawEcc : 'M';
+
+      const upstreamParams = new URLSearchParams({
+        data: rawData,
+        format,
+        size: String(size),
+        fg,
+        bg,
+        ecc,
+      });
+
+      const upstreamHeaders: Record<string, string> = {
+        Accept: format === 'svg' ? 'image/svg+xml' : 'image/png',
+      };
+      const garisKodeKey = cleanEnv(env.GARISKODE_API_KEY);
+      if (garisKodeKey) {
+        upstreamHeaders['X-API-Key'] = garisKodeKey;
+      }
+
+      const upstream = await fetch(`https://gariskode.my.id/api/qr?${upstreamParams.toString()}`, {
+        method: 'GET',
+        headers: upstreamHeaders,
+      });
+
+      if (!upstream.ok) {
+        return jsonResponse({ error: `Gagal membuat QR Code dari layanan GarisKode (HTTP ${upstream.status}).` }, 502);
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const expectedMime = format === 'svg' ? 'image/svg+xml' : 'image/png';
+      if (!contentType.startsWith('image/')) {
+        return jsonResponse({ error: 'Respons layanan QR tidak berupa gambar yang valid.' }, 502);
+      }
+
+      const imgBytes = await upstream.arrayBuffer();
+      return new Response(imgBytes, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType.includes('svg') ? 'image/svg+xml' : expectedMime,
+          'Cache-Control': 'public, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+
     // 1. Bootstrap
     if (method === 'GET' && path === '/api/bootstrap') {
       const auth = await resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null }));

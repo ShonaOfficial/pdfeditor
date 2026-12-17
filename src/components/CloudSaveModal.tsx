@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, CloudUpload, Copy, Globe, Loader2, Lock, X } from 'lucide-react';
+import { CheckCircle2, CloudUpload, Globe, Loader2, Lock, QrCode, Share2, X } from 'lucide-react';
 import type { CloudPdfFile } from '../types/account';
+import { ShareQrPanel } from './ShareQrModal';
 
 interface CloudSaveModalProps {
   open: boolean;
   defaultTitle: string;
+  defaultPublic?: boolean;
   pageCount: number;
   saving: boolean;
   savedFile: CloudPdfFile | null;
@@ -12,11 +14,13 @@ interface CloudSaveModalProps {
   onClose: () => void;
   onSave: (opts: { title: string; isPublic: boolean; allowDownload: boolean }) => void;
   onOpenDashboard: () => void;
+  onToast?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
 export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
   open,
   defaultTitle,
+  defaultPublic = false,
   pageCount,
   saving,
   savedFile,
@@ -24,35 +28,24 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
   onClose,
   onSave,
   onOpenDashboard,
+  onToast,
 }) => {
   const [title, setTitle] = useState(defaultTitle);
-  const [isPublic, setIsPublic] = useState(false);
+  const [isPublic, setIsPublic] = useState(defaultPublic);
   const [allowDownload, setAllowDownload] = useState(true);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (open) {
       setTitle(defaultTitle.replace(/\.pdf$/i, ''));
-      setIsPublic(false);
+      setIsPublic(Boolean(defaultPublic));
       setAllowDownload(true);
-      setCopied(false);
     }
-  }, [open, defaultTitle]);
+  }, [open, defaultTitle, defaultPublic]);
 
   if (!open) return null;
 
   const shareUrl = savedFile ? `${window.location.origin}/share/${savedFile.shareToken}` : '';
-
-  const handleCopyShare = async () => {
-    if (!shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Ignore clipboard failures
-    }
-  };
+  const isShareIntent = defaultPublic || isPublic;
 
   return (
     <div
@@ -60,66 +53,63 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="cloud-save-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
     >
-      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-2">
-            <CloudUpload className="w-4 h-4 text-foxit-500" />
+            {isShareIntent ? (
+              <Share2 className="w-4 h-4 text-foxit-500" />
+            ) : (
+              <CloudUpload className="w-4 h-4 text-foxit-500" />
+            )}
             <h2 id="cloud-save-title" className="text-sm font-bold text-slate-900 dark:text-white">
-              Simpan Dokumen ke Cloud
+              {isShareIntent ? 'Bagikan Dokumen & QR Code' : 'Simpan Dokumen ke Cloud'}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Tutup modal"
             className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-6 space-y-4">
+        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
           {savedFile ? (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 flex items-start gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+              <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 flex items-start gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-semibold">Dokumen "{savedFile.title}" berhasil disimpan ke Cloud!</p>
+                  <p className="font-semibold">
+                    {savedFile.isPublic
+                      ? `Tautan & QR Code untuk "${savedFile.title}" siap dibagikan!`
+                      : `Dokumen "${savedFile.title}" berhasil disimpan ke Cloud!`}
+                  </p>
                   <p className="text-emerald-800/80 dark:text-emerald-300/80 mt-0.5 tabular-nums">
-                    {savedFile.pageCount} halaman · {savedFile.isPublic ? 'Tautan publik aktif' : 'Tersimpan privat di Dashboard'}
+                    {savedFile.pageCount} halaman · {savedFile.isPublic ? 'Tautan publik & QR aktif' : 'Tersimpan privat di Dashboard'}
                   </p>
                 </div>
               </div>
 
               {savedFile.isPublic && (
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Tautan Berbagi Publik
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={shareUrl}
-                      className="flex-1 px-3 py-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyShare()}
-                      className="px-3 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>{copied ? 'Disalin' : 'Salin'}</span>
-                    </button>
-                  </div>
-                </div>
+                <ShareQrPanel
+                  shareUrl={shareUrl}
+                  title={savedFile.title}
+                  allowDownload={savedFile.allowDownload}
+                  onToast={onToast}
+                />
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   Lanjut Edit
                 </button>
@@ -165,10 +155,10 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                   <div className="text-xs">
                     <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                       {isPublic ? <Globe className="w-3.5 h-3.5 text-emerald-500" /> : <Lock className="w-3.5 h-3.5 text-slate-400" />}
-                      Aktifkan Tautan Berbagi Publik
+                      Aktifkan Tautan Berbagi Publik &amp; QR Code
                     </span>
                     <p className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      Siapa pun yang memiliki tautan /share dapat melihat dokumen ini.
+                      Otomatis membuat tautan /share dan QR Code siap pindai untuk dibagikan ke siapa saja.
                     </p>
                   </div>
                 </label>
@@ -213,8 +203,22 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
                   disabled={saving}
                   className="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
-                  <span>{saving ? 'Menyimpan...' : 'Simpan ke Cloud'}</span>
+                  {saving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : isPublic ? (
+                    <QrCode className="w-3.5 h-3.5" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {saving
+                      ? isPublic
+                        ? 'Membuat Link & QR...'
+                        : 'Menyimpan...'
+                      : isPublic
+                      ? 'Buat Link & QR Code'
+                      : 'Simpan ke Cloud'}
+                  </span>
                 </button>
               </div>
             </form>

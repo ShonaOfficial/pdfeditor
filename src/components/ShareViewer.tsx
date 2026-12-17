@@ -1,23 +1,27 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, Download, Edit3, Eye, FileText, Loader2 } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Download, Edit3, Eye, FileText, Loader2, QrCode } from 'lucide-react';
 import type { SharedPdfFile } from '../types/account';
 import { apiClient, ApiError, formatBytes, formatDateId } from '../utils/apiClient';
+import { ShareQrModal } from './ShareQrModal';
 
 interface ShareViewerProps {
   token: string;
   onBackToEditor: () => void;
   onEditSharedFile: (file: SharedPdfFile) => Promise<void>;
+  onToast?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
 export const ShareViewer: React.FC<ShareViewerProps> = ({
   token,
   onBackToEditor,
   onEditSharedFile,
+  onToast,
 }) => {
   const [file, setFile] = useState<SharedPdfFile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +88,14 @@ export const ShareViewer: React.FC<ShareViewerProps> = ({
 
         {file && (
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-foxit-300/80 dark:border-foxit-500/40 bg-foxit-50 dark:bg-foxit-500/15 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 text-foxit-700 dark:text-foxit-300 text-xs font-semibold whitespace-nowrap"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Bagikan &amp; QR</span>
+            </button>
             <button
               type="button"
               disabled={importing}
@@ -164,6 +176,17 @@ export const ShareViewer: React.FC<ShareViewerProps> = ({
           </>
         )}
       </main>
+
+      {file && (
+        <ShareQrModal
+          open={qrOpen}
+          shareUrl={typeof window !== 'undefined' ? `${window.location.origin}/share/${encodeURIComponent(token)}` : ''}
+          title={file.title}
+          allowDownload={file.allowDownload}
+          onClose={() => setQrOpen(false)}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 };

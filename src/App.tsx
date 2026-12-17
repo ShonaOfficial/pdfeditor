@@ -271,6 +271,7 @@ export default function App() {
   const [blockedFeatureKey, setBlockedFeatureKey] = useState<string | null>(null);
 
   const [cloudSaveModalOpen, setCloudSaveModalOpen] = useState<boolean>(false);
+  const [cloudSaveDefaultPublic, setCloudSaveDefaultPublic] = useState<boolean>(false);
   const [cloudSaving, setCloudSaving] = useState<boolean>(false);
   const [cloudSavedFile, setCloudSavedFile] = useState<CloudPdfFile | null>(null);
   const [cloudSaveError, setCloudSaveError] = useState<string | null>(null);
@@ -2019,7 +2020,7 @@ export default function App() {
     setTextExtractorOpen(true);
   }, [activeDoc, checkFeatureAccess]);
 
-  // Cloud Save & Cloud Open handlers
+  // Cloud Save & Share handlers
   const handleOpenCloudSave = useCallback(() => {
     if (!activeDoc) return;
     if (!currentUser) {
@@ -2028,6 +2029,22 @@ export default function App() {
       return;
     }
     if (!checkFeatureAccess('cloud_save')) return;
+    setCloudSaveDefaultPublic(false);
+    setCloudSavedFile(null);
+    setCloudSaveError(null);
+    setCloudSaveModalOpen(true);
+  }, [activeDoc, currentUser, checkFeatureAccess, handleOpenAuthModal, addToast]);
+
+  const handleOpenShareModal = useCallback(() => {
+    if (!activeDoc) return;
+    if (!currentUser) {
+      addToast('Silakan masuk atau daftar akun untuk membagikan dokumen lewat tautan & QR Code.', 'info');
+      handleOpenAuthModal('login');
+      return;
+    }
+    if (!checkFeatureAccess('cloud_save')) return;
+    if (!checkFeatureAccess('share_pdf')) return;
+    setCloudSaveDefaultPublic(true);
     setCloudSavedFile(null);
     setCloudSaveError(null);
     setCloudSaveModalOpen(true);
@@ -2737,6 +2754,7 @@ export default function App() {
       <CloudSaveModal
         open={cloudSaveModalOpen}
         defaultTitle={activeDoc?.name || 'Dokumen PDF'}
+        defaultPublic={cloudSaveDefaultPublic}
         pageCount={activeDoc?.pages.length || 1}
         saving={cloudSaving}
         savedFile={cloudSavedFile}
@@ -2747,6 +2765,7 @@ export default function App() {
           setCloudSaveModalOpen(false);
           navigateTo('/dashboard');
         }}
+        onToast={addToast}
       />
 
       {/* Toast Stack */}
@@ -2788,6 +2807,7 @@ export default function App() {
           token={route.token}
           onBackToEditor={() => navigateTo('/')}
           onEditSharedFile={handleEditSharedFile}
+          onToast={addToast}
         />
         {sharedModalsAndToasts}
       </>
@@ -2919,6 +2939,7 @@ export default function App() {
           onCloseDoc={handleCloseDoc}
           onCreateNewDoc={handleCreateNewDoc}
           onExportPdf={() => setExportModalOpen(true)}
+          onOpenShare={handleOpenShareModal}
           onOpenCloudSave={handleOpenCloudSave}
           onOpenPremium={() => {
             setBlockedFeatureKey(null);
@@ -3057,6 +3078,7 @@ export default function App() {
             setScannerModalOpen(true);
           }}
           onOpenExportModal={() => setExportModalOpen(true)}
+          onOpenShareModal={handleOpenShareModal}
           onOpenCompressModal={() => {
             if (!checkFeatureAccess('compress_pdf')) return;
             setCompressModalOpen(true);

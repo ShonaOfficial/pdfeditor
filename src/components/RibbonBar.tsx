@@ -42,6 +42,7 @@ import {
   ScanLine,
   Scissors,
   Search,
+  Share2,
   ShieldAlert,
   Square,
   SquareSlash,
@@ -80,6 +81,7 @@ interface RibbonBarProps {
   onImportPdf: () => void;
   onOpenScannerModal: () => void;
   onOpenExportModal: () => void;
+  onOpenShareModal: () => void;
   onOpenCompressModal: () => void;
   onToggleCompareMode: () => void;
   onToggleGlobalFontLock: () => void;
@@ -255,6 +257,12 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               icon={<Download className="w-4 h-4" />}
               label="Ekspor"
               onClick={props.onOpenExportModal}
+            />
+            <RibbonBtn
+              icon={<Share2 className="w-4 h-4" />}
+              label="Bagikan & QR"
+              onClick={props.onOpenShareModal}
+              accent
             />
             <RibbonBtn
               icon={<Minimize2 className="w-4 h-4" />}

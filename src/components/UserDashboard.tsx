@@ -16,6 +16,7 @@ import {
   Lock,
   LogOut,
   Moon,
+  QrCode,
   RefreshCw,
   Search,
   Shield,
@@ -23,6 +24,7 @@ import {
   Ticket,
   Trash2,
 } from 'lucide-react';
+import { ShareQrModal } from './ShareQrModal';
 import type {
   AppUser,
   CloudPdfFile,
@@ -91,6 +93,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'private'>('all');
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [shareQrFile, setShareQrFile] = useState<CloudPdfFile | null>(null);
 
   // Voucher redeem form inside dashboard
   const [voucherCode, setVoucherCode] = useState('');
@@ -194,6 +197,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       onToast('Tautan berbagi berhasil disalin ke clipboard.', 'success');
     } catch {
       onToast(url, 'info');
+    }
+  };
+
+  const handleOpenShareQr = async (file: CloudPdfFile) => {
+    if (file.isPublic) {
+      setShareQrFile(file);
+      return;
+    }
+    setBusyFileId(file.id);
+    try {
+      const res = await apiClient.updateCloudFile(file.id, { isPublic: true });
+      setFiles((prev) => prev.map((x) => (x.id === file.id ? res.file : x)));
+      setShareQrFile(res.file);
+      onToast('Tautan publik & QR Code diaktifkan.', 'success');
+    } catch (err) {
+      if (err instanceof ApiError && err.requiresPremium) {
+        onOpenPremiumModal();
+      }
+      onToast(err instanceof ApiError ? err.message : 'Gagal mengaktifkan tautan berbagi.', 'error');
+    } finally {
+      setBusyFileId(null);
     }
   };
 
@@ -715,6 +739,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 >
                                   {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Edit'}
                                 </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleOpenShareQr(file)}
+                                  title={file.isPublic ? 'Bagikan Link & QR Code' : 'Aktifkan Link Publik & QR Code'}
+                                  className={`p-1.5 rounded-lg border transition-colors disabled:opacity-50 ${
+                                    file.isPublic
+                                      ? 'border-foxit-300 dark:border-foxit-500/40 bg-foxit-50 dark:bg-foxit-500/15 text-foxit-700 dark:text-foxit-300 hover:bg-foxit-100 dark:hover:bg-foxit-500/25'
+                                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  <QrCode className="w-3.5 h-3.5" />
+                                </button>
                                 {file.isPublic && (
                                   <>
                                     <button
@@ -1070,6 +1107,15 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           )}
         </main>
       </div>
+
+      <ShareQrModal
+        open={Boolean(shareQrFile)}
+        shareUrl={shareQrFile ? `${window.location.origin}/share/${shareQrFile.shareToken}` : ''}
+        title={shareQrFile?.title || 'Dokumen PDF'}
+        allowDownload={shareQrFile?.allowDownload}
+        onClose={() => setShareQrFile(null)}
+        onToast={onToast}
+      />
     </div>
   );
 };
