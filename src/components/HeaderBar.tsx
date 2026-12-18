@@ -135,10 +135,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="w-16 h-7 rounded-full skeleton-shimmer shrink-0" />
         </div>
 
-        {/* Right Skeleton: Search, Cloud, Profile Avatar Pill & Theme */}
+        {/* Right Skeleton: Search, Profile Avatar Pill & Theme */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
-          <div className="hidden sm:block w-9 xl:w-28 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
             <div className="w-6 h-6 rounded-lg skeleton-shimmer shrink-0" />
             <div className="hidden xl:block w-16 h-3 rounded-full skeleton-shimmer" />
@@ -332,16 +331,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <Search className="w-4 h-4" />
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenCloudSave}
-          title="Simpan PDF ke Cloud Dashboard"
-          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-        >
-          <CloudUpload className="w-3.5 h-3.5 text-foxit-500" />
-          <span className="hidden xl:inline">Simpan Cloud</span>
-        </button>
-
         {/* Auth / User Account Menu */}
         {user ? (
           <div className="relative" ref={menuRef}>
@@ -396,7 +385,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       setAccountMenuOpen(false);
                       onOpenCloudSave();
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-left sm:hidden"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-left"
                   >
                     <CloudUpload className="w-4 h-4 text-slate-500" />
                     <span>Simpan ke Cloud</span>

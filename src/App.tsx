@@ -3415,6 +3415,7 @@ export default function App() {
             setSaveStatusText(`Tersimpan ${new Date().toLocaleTimeString('id-ID')}`);
             addToast('Dokumen tersimpan pada sesi kerja', 'success');
           }}
+          onOpenCloudSave={handleOpenCloudSave}
           onOpenScannerModal={() => {
             if (!checkFeatureAccess('camera_scanner')) return;
             setScannerModalOpen(true);

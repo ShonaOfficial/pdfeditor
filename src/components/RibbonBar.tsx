@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Camera,
   Circle,
+  CloudUpload,
   Columns2,
   Copy,
   Crop,
@@ -90,6 +91,7 @@ interface RibbonBarProps {
   onSelectShape: (shape: ShapeKind) => void;
   onImportPdf: () => void;
   onSave: () => void;
+  onOpenCloudSave: () => void;
   onOpenScannerModal: () => void;
   onOpenExportModal: () => void;
   onPrint: () => void;
@@ -293,6 +295,12 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               icon={<Save className="w-4 h-4" />}
               label="Simpan Sesi"
               onClick={props.onSave}
+            />
+            <RibbonBtn
+              icon={<CloudUpload className="w-4 h-4" />}
+              label="Simpan Cloud"
+              onClick={props.onOpenCloudSave}
+              accent
             />
             <RibbonBtn
               icon={<Camera className="w-4 h-4" />}
