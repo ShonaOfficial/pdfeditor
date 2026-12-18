@@ -22,6 +22,8 @@ export interface FeatureFlag {
   category: string;
   tier: PlanTier;
   enabled: boolean;
+  unlockableViaAd?: boolean;
+  adUnlockMinutes?: number;
   sortOrder: number;
   updatedAt?: string;
 }
@@ -285,6 +287,7 @@ export interface SiteSeoAdsSettings {
 export interface BootstrapResponse {
   user: AppUser | null;
   features: FeatureFlag[];
+  featureUnlocks?: Record<string, number>;
   planSettings: PlanSettings;
   planPackages?: PlanPackage[];
   branding?: SiteBranding;

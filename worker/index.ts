@@ -53,6 +53,8 @@ interface FeatureFlagRow {
   category: string;
   tier: 'free' | 'premium';
   enabled: number;
+  unlockable_via_ad?: number;
+  ad_unlock_minutes?: number;
   sort_order: number;
   updated_at: string;
 }
@@ -179,9 +181,20 @@ const SCHEMA_STATEMENTS: string[] = [
     category TEXT NOT NULL DEFAULT 'editor',
     tier TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free', 'premium')),
     enabled INTEGER NOT NULL DEFAULT 1,
+    unlockable_via_ad INTEGER NOT NULL DEFAULT 0,
+    ad_unlock_minutes INTEGER NOT NULL DEFAULT 60,
     sort_order INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS ad_feature_unlocks (
+    user_id TEXT NOT NULL,
+    feature_key TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    unlocked_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, feature_key),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_feature_unlocks_exp ON ad_feature_unlocks(expires_at)`,
   `CREATE TABLE IF NOT EXISTS vouchers (
     id TEXT PRIMARY KEY,
     code TEXT NOT NULL UNIQUE,
@@ -430,6 +443,14 @@ async function ensureSchema(env: WorkerEnv): Promise<void> {
   for (const ddl of SCHEMA_STATEMENTS) {
     await rawQuery(env, ddl);
   }
+  const featureColsRes = await rawQuery<{ name: string }>(env, `PRAGMA table_info(feature_flags)`);
+  const featureColNames = new Set((featureColsRes.rows || []).map((c) => c.name));
+  if (!featureColNames.has('unlockable_via_ad')) {
+    await rawQuery(env, `ALTER TABLE feature_flags ADD COLUMN unlockable_via_ad INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!featureColNames.has('ad_unlock_minutes')) {
+    await rawQuery(env, `ALTER TABLE feature_flags ADD COLUMN ad_unlock_minutes INTEGER NOT NULL DEFAULT 60`);
+  }
   await rawQuery(
     env,
     `INSERT OR IGNORE INTO plan_settings (id, monthly_price_idr, yearly_price_idr, free_max_files, premium_max_files, free_max_file_mb, premium_max_file_mb)
@@ -664,6 +685,8 @@ function mapFeatureRow(r: FeatureFlagRow) {
     category: r.category,
     tier: r.tier,
     enabled: Boolean(r.enabled),
+    unlockableViaAd: Boolean(r.unlockable_via_ad),
+    adUnlockMinutes: Math.max(1, Math.min(10080, Math.round(Number(r.ad_unlock_minutes ?? 60) || 60))),
     sortOrder: Number(r.sort_order),
     updatedAt: r.updated_at,
   };
@@ -1901,9 +1924,19 @@ async function checkFeatureAllowed(
     return { allowed: false, reason: `Fitur "${flag.label}" sedang dinonaktifkan oleh Admin.` };
   }
   if (flag.tier === 'premium' && normalizeEffectivePlan(user) !== 'premium' && user.role !== 'admin') {
+    if (Boolean(flag.unlockable_via_ad)) {
+      const activeUnlock = await sqlQueryOne<{ expires_at: number }>(
+        env,
+        `SELECT expires_at FROM ad_feature_unlocks WHERE user_id = ? AND feature_key = ? AND expires_at > ?`,
+        [user.id, featureKey, Date.now()],
+      );
+      if (activeUnlock) {
+        return { allowed: true };
+      }
+    }
     return {
       allowed: false,
-      reason: `Fitur "${flag.label}" hanya tersedia untuk paket Premium. Upgrade atau gunakan kode voucher untuk membukanya.`,
+      reason: `Fitur "${flag.label}" hanya tersedia untuk paket Premium. Upgrade, gunakan voucher, atau buka sementara dengan menonton iklan.`,
     };
   }
   return { allowed: true };
@@ -2065,17 +2098,30 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
     // 1. Bootstrap
     if (method === 'GET' && path === '/api/bootstrap') {
       const auth = await resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null }));
-      const [featureRows, planRow, packageRows, adminCountRow, branding, seoAds] = await Promise.all([
+      const nowMs = Date.now();
+      const [featureRows, planRow, packageRows, adminCountRow, branding, seoAds, unlockRows] = await Promise.all([
         sqlQuery<FeatureFlagRow>(env, `SELECT * FROM feature_flags ORDER BY sort_order ASC, feature_key ASC`),
         sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`),
         sqlQuery<PlanPackageRow>(env, `SELECT * FROM plan_packages WHERE active = 1 ORDER BY sort_order ASC, created_at ASC`),
         sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM users WHERE role = 'admin'`),
         getSiteBranding(env),
         getSiteSeoAds(env),
+        auth.user
+          ? sqlQuery<{ feature_key: string; expires_at: number }>(
+              env,
+              `SELECT feature_key, expires_at FROM ad_feature_unlocks WHERE user_id = ? AND expires_at > ?`,
+              [auth.user.id, nowMs],
+            )
+          : Promise.resolve([]),
       ]);
+      const featureUnlocks: Record<string, number> = {};
+      for (const row of unlockRows) {
+        featureUnlocks[row.feature_key] = Number(row.expires_at);
+      }
       return jsonResponse({
         user: auth.user ? serializeUser(auth.user) : null,
         features: featureRows.map(mapFeatureRow),
+        featureUnlocks,
         planSettings: mapPlanSettings(planRow),
         planPackages: packageRows.map(mapPlanPackage),
         branding,
@@ -2084,6 +2130,43 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         hasAdmin: Number(adminCountRow?.total || 0) > 0,
         adminPasscodeConfigured: Boolean(cleanEnv(env.ADMIN_PASSCODE)),
         callbackUrl: getRedirectUri(request, env),
+      });
+    }
+
+    // 1b. Unlock a Premium feature temporarily after watching an ad
+    const unlockFeatureMatch = path.match(/^\/api\/features\/([^/]+)\/unlock-ad$/);
+    if (method === 'POST' && unlockFeatureMatch) {
+      if (!isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      const key = decodeURIComponent(unlockFeatureMatch[1]);
+      const flag = await sqlQueryOne<FeatureFlagRow>(env, `SELECT * FROM feature_flags WHERE feature_key = ?`, [key]);
+      if (!flag) return jsonResponse({ error: 'Fitur tidak ditemukan.' }, 404);
+      if (!flag.enabled) {
+        return jsonResponse({ error: `Fitur "${flag.label}" sedang dinonaktifkan oleh Admin.` }, 400);
+      }
+      if (flag.tier !== 'premium') {
+        return jsonResponse({ error: `Fitur "${flag.label}" sudah gratis untuk semua pengguna.` }, 400);
+      }
+      if (!flag.unlockable_via_ad) {
+        return jsonResponse({ error: `Fitur "${flag.label}" tidak diizinkan dibuka lewat iklan.` }, 403);
+      }
+      const durationMinutes = Math.max(1, Math.min(10080, Math.round(Number(flag.ad_unlock_minutes ?? 60) || 60)));
+      const expiresAt = Date.now() + durationMinutes * 60_000;
+      const auth = await resolveAuth(request, env).catch(() => ({ user: null, viaCookieOnly: false, rawToken: null }));
+      if (auth.user) {
+        await sqlExecute(
+          env,
+          `INSERT OR REPLACE INTO ad_feature_unlocks (user_id, feature_key, expires_at, unlocked_at)
+           VALUES (?, ?, ?, datetime('now'))`,
+          [auth.user.id, key, expiresAt],
+        );
+      }
+      return jsonResponse({
+        featureKey: key,
+        expiresAt,
+        durationMinutes,
+        label: flag.label,
       });
     }
 
@@ -2691,10 +2774,26 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         const body = await readJsonBody(request);
         const nextTier = body.tier === 'free' || body.tier === 'premium' ? body.tier : existing.tier;
         const nextEnabled = body.enabled === undefined ? existing.enabled : body.enabled ? 1 : 0;
+        const nextUnlockableViaAd =
+          body.unlockableViaAd === undefined
+            ? Number(existing.unlockable_via_ad ?? 0)
+            : body.unlockableViaAd
+              ? 1
+              : 0;
+        const rawMinutes =
+          body.adUnlockMinutes === undefined
+            ? Number(existing.ad_unlock_minutes ?? 60)
+            : Math.round(Number(body.adUnlockMinutes));
+        const nextAdUnlockMinutes = Math.max(
+          1,
+          Math.min(10080, Number.isFinite(rawMinutes) ? rawMinutes : 60),
+        );
         await sqlExecute(
           env,
-          `UPDATE feature_flags SET tier = ?, enabled = ?, updated_at = datetime('now') WHERE feature_key = ?`,
-          [nextTier, nextEnabled, key],
+          `UPDATE feature_flags
+           SET tier = ?, enabled = ?, unlockable_via_ad = ?, ad_unlock_minutes = ?, updated_at = datetime('now')
+           WHERE feature_key = ?`,
+          [nextTier, nextEnabled, nextUnlockableViaAd, nextAdUnlockMinutes, key],
         );
         const updated = await sqlQueryOne<FeatureFlagRow>(env, `SELECT * FROM feature_flags WHERE feature_key = ?`, [key]);
         return jsonResponse({ feature: updated ? mapFeatureRow(updated) : null });

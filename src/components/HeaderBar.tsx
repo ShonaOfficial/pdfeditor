@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  Clock,
   CloudUpload,
   Crown,
   Download,
@@ -24,6 +25,13 @@ import {
 } from 'lucide-react';
 import type { AppUser, SiteBranding } from '../types/account';
 import type { PdfDocument } from '../types/pdf';
+import { formatRemainingCountdown } from '../utils/apiClient';
+
+export interface ActiveAdUnlockSummary {
+  featureKey: string;
+  label: string;
+  expiresAt: number;
+}
 
 interface HeaderBarProps {
   documents: PdfDocument[];
@@ -33,6 +41,8 @@ interface HeaderBarProps {
   darkMode: boolean;
   user: AppUser | null;
   branding: SiteBranding;
+  activeAdUnlocks?: ActiveAdUnlockSummary[];
+  nowMs?: number;
   isLoading?: boolean;
   onToggleLeftSidebar: () => void;
   onImportPdf: () => void;
@@ -62,6 +72,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   darkMode,
   user,
   branding,
+  activeAdUnlocks = [],
+  nowMs = Date.now(),
   isLoading = false,
   onToggleLeftSidebar,
   onImportPdf,
@@ -83,9 +95,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onToggleDarkMode,
 }) => {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [unlockPopoverOpen, setUnlockPopoverOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const unlockMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -96,17 +110,22 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   }, [branding.logoUrl]);
 
   useEffect(() => {
-    if (!accountMenuOpen) return;
+    if (!accountMenuOpen && !unlockPopoverOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      if (accountMenuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
+      }
+      if (unlockPopoverOpen && unlockMenuRef.current && !unlockMenuRef.current.contains(e.target as Node)) {
+        setUnlockPopoverOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
-  }, [accountMenuOpen]);
+  }, [accountMenuOpen, unlockPopoverOpen]);
 
   const isPremium = user?.plan === 'premium' || user?.role === 'admin';
+  const liveUnlocks = !isPremium ? activeAdUnlocks.filter((u) => u.expiresAt > nowMs) : [];
+  const primaryUnlock = liveUnlocks[0] || null;
   const userInitial = (user?.name || user?.email || 'U').trim().charAt(0).toUpperCase();
 
   if (isLoading) {
@@ -295,8 +314,69 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
       </div>
 
-      {/* Right: Cloud Save, Premium/Voucher, Export, Account & Theme */}
+      {/* Right: Ad Unlock Countdown, Cloud Save, Premium/Voucher, Export, Account & Theme */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        {primaryUnlock && (
+          <div className="relative" ref={unlockMenuRef}>
+            <button
+              type="button"
+              onClick={() => setUnlockPopoverOpen((o) => !o)}
+              title="Fitur terbuka lewat iklan beserta sisa waktunya"
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="hidden lg:inline max-w-[110px] truncate">{primaryUnlock.label}</span>
+              <span className="font-mono font-bold tabular-nums">
+                {formatRemainingCountdown(primaryUnlock.expiresAt - nowMs)}
+              </span>
+              {liveUnlocks.length > 1 && (
+                <span className="px-1 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-bold leading-none">
+                  +{liveUnlocks.length - 1}
+                </span>
+              )}
+            </button>
+
+            {unlockPopoverOpen && (
+              <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl p-3 z-50 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-emerald-500" />
+                    Akses Iklan Aktif
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {liveUnlocks.length} fitur
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {liveUnlocks.map((item) => (
+                    <div
+                      key={item.featureKey}
+                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200/70 dark:border-emerald-800/60 text-xs"
+                    >
+                      <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                        {item.label}
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
+                        {formatRemainingCountdown(item.expiresAt - nowMs)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockPopoverOpen(false);
+                    onOpenPremium();
+                  }}
+                  className="w-full py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  Upgrade Permanen / Tukar Voucher
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={onOpenCloudSave}

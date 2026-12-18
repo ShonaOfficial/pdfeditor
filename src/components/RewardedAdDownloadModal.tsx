@@ -24,6 +24,9 @@ interface RewardedAdDownloadModalProps {
   fileName: string;
   seoAds: SiteSeoAdsSettings;
   previewMode?: boolean;
+  mode?: 'download' | 'unlock_feature';
+  featureLabel?: string;
+  unlockDurationText?: string;
   onClose: () => void;
   onCompleteDownload: () => void;
   onOpenUpgrade?: () => void;
@@ -43,6 +46,9 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
   fileName,
   seoAds,
   previewMode = false,
+  mode = 'download',
+  featureLabel,
+  unlockDurationText,
   onClose,
   onCompleteDownload,
   onOpenUpgrade,
@@ -315,11 +321,24 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
             </div>
             <div className="min-w-0">
               <h3 id="rewarded-ad-title" className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                {seoAds.rewardedVideoTitle || 'Tonton Video Iklan untuk Unduh PDF'}
+                {mode === 'unlock_feature'
+                  ? `Tonton Iklan untuk Buka Fitur${featureLabel ? `: ${featureLabel}` : ''}`
+                  : seoAds.rewardedVideoTitle || 'Tonton Video Iklan untuk Unduh PDF'}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {previewMode ? 'Mode Pratinjau Admin — ' : ''}
-                File: <span className="font-medium text-slate-700 dark:text-slate-200">{fileName}</span>
+                {mode === 'unlock_feature' ? (
+                  <>
+                    Akses gratis selama{' '}
+                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                      {unlockDurationText || 'sementara'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    File: <span className="font-medium text-slate-700 dark:text-slate-200">{fileName}</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -327,7 +346,7 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
-            title="Batalkan unduhan"
+            title={mode === 'unlock_feature' ? 'Tutup' : 'Batalkan unduhan'}
           >
             <X className="w-4 h-4" />
           </button>
@@ -624,12 +643,16 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
 
                 <p className="text-sm sm:text-base font-bold text-white max-w-md">
                   {unlocked
-                    ? 'Terima kasih! File PDF Anda siap diunduh.'
+                    ? mode === 'unlock_feature'
+                      ? `Terima kasih! Fitur "${featureLabel || 'Premium'}" siap dibuka.`
+                      : 'Terima kasih! File PDF Anda siap diunduh.'
                     : seoAds.rewardedVideoSponsorName || 'Sponsor PurrPDF'}
                 </p>
                 <p className="text-xs text-slate-300 mt-1 max-w-sm">
                   {unlocked
-                    ? 'Klik tombol Unduh PDF Sekarang di bawah untuk menyimpan dokumen ke perangkat Anda.'
+                    ? mode === 'unlock_feature'
+                      ? `Klik tombol di bawah untuk mengaktifkan fitur selama ${unlockDurationText || 'durasi promo'}.`
+                      : 'Klik tombol Unduh PDF Sekarang di bawah untuk menyimpan dokumen ke perangkat Anda.'
                     : seoAds.customBannerText ||
                       'Iklan singkat ini membantu kami menjaga editor PDF tetap gratis untuk semua pengguna.'}
                 </p>
@@ -666,14 +689,24 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                   <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    Unduhan PDF telah terbuka!
+                    {mode === 'unlock_feature'
+                      ? `Fitur "${featureLabel || 'Premium'}" telah terbuka (${unlockDurationText || 'aktif'})!`
+                      : 'Unduhan PDF telah terbuka!'}
                   </span>
                 </>
               ) : (
                 <>
                   <Lock className="w-4 h-4 text-amber-500 shrink-0" />
                   <span>
-                    Tetap di halaman ini selama <strong>{remaining} detik</strong> lagi untuk membuka unduhan.
+                    {mode === 'unlock_feature' ? (
+                      <>
+                        Tetap di halaman ini selama <strong>{remaining} detik</strong> lagi untuk membuka fitur.
+                      </>
+                    ) : (
+                      <>
+                        Tetap di halaman ini selama <strong>{remaining} detik</strong> lagi untuk membuka unduhan.
+                      </>
+                    )}
                   </span>
                 </>
               )}
@@ -717,12 +750,22 @@ export const RewardedAdDownloadModal: React.FC<RewardedAdDownloadModalProps> = (
             }}
             className="px-4 py-2.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
           >
-            {unlocked ? <Download className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+            {unlocked ? (
+              mode === 'unlock_feature' ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )
+            ) : (
+              <Lock className="w-3.5 h-3.5" />
+            )}
             <span>
               {unlocked
                 ? previewMode
                   ? 'Selesai Pratinjau'
-                  : 'Unduh PDF Sekarang'
+                  : mode === 'unlock_feature'
+                    ? `Buka Fitur (${unlockDurationText || 'Aktif'})`
+                    : 'Unduh PDF Sekarang'
                 : `Tunggu ${remaining} Detik...`}
             </span>
           </button>

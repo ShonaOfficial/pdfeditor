@@ -64,6 +64,7 @@ import {
   formatDateId,
   formatDateTimeId,
   formatIdr,
+  formatUnlockDurationText,
   generateRandomVoucherCode,
   getBaseReferencePackage,
 } from '../utils/apiClient';
@@ -218,14 +219,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Feature search, filter & mutation tracking
   const [featureSearch, setFeatureSearch] = useState('');
-  const [featureFilter, setFeatureFilter] = useState<'all' | 'free' | 'premium' | 'disabled'>('all');
+  const [featureFilter, setFeatureFilter] = useState<'all' | 'free' | 'premium' | 'ad_unlockable' | 'disabled'>('all');
   const [busyFeatureKey, setBusyFeatureKey] = useState<string | null>(null);
+  const [adDurationDrafts, setAdDurationDrafts] = useState<Record<string, { hours: number; minutes: number }>>({});
 
   const filteredFeatures = useMemo(() => {
     const q = featureSearch.trim().toLowerCase();
     return features.filter((f) => {
       if (featureFilter === 'free' && f.tier !== 'free') return false;
       if (featureFilter === 'premium' && f.tier !== 'premium') return false;
+      if (featureFilter === 'ad_unlockable' && !(f.tier === 'premium' && f.unlockableViaAd)) return false;
       if (featureFilter === 'disabled' && f.enabled) return false;
       if (!q) return true;
       return (
@@ -531,7 +534,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
   }, [allFiles, fileSearch]);
 
-  const handleUpdateFeature = async (featureKey: string, patch: { tier?: PlanTier; enabled?: boolean }) => {
+  const handleUpdateFeature = async (
+    featureKey: string,
+    patch: { tier?: PlanTier; enabled?: boolean; unlockableViaAd?: boolean; adUnlockMinutes?: number }
+  ) => {
     setBusyFeatureKey(featureKey);
     try {
       const res = await apiClient.updateFeatureFlag(featureKey, patch);
@@ -544,6 +550,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } finally {
       setBusyFeatureKey(null);
     }
+  };
+
+  const getDraftDurationParts = (f: FeatureFlag) => {
+    const draft = adDurationDrafts[f.featureKey];
+    if (draft) return draft;
+    const total = Math.max(1, Math.min(10080, Math.round(Number(f.adUnlockMinutes ?? 60) || 60)));
+    return {
+      hours: Math.floor(total / 60),
+      minutes: total % 60,
+    };
+  };
+
+  const handleSaveAdDuration = async (f: FeatureFlag) => {
+    const parts = getDraftDurationParts(f);
+    const totalMinutes = Math.max(1, Math.min(10080, Math.round(parts.hours * 60 + parts.minutes)));
+    await handleUpdateFeature(f.featureKey, {
+      unlockableViaAd: f.unlockableViaAd ?? true,
+      adUnlockMinutes: totalMinutes,
+    });
+    setAdDurationDrafts((prev) => {
+      const next = { ...prev };
+      delete next[f.featureKey];
+      return next;
+    });
   };
 
   const syncPlanSettingsFromPackages = async (nextPackages: PlanPackage[]) => {
@@ -1357,8 +1387,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-                    {(['all', 'free', 'premium', 'disabled'] as const).map((flt) => (
+                  <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                    {(['all', 'free', 'premium', 'ad_unlockable', 'disabled'] as const).map((flt) => (
                       <button
                         key={flt}
                         type="button"
@@ -1369,7 +1399,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
-                        {flt === 'all' ? 'Semua' : flt === 'free' ? 'Free' : flt === 'premium' ? 'Premium' : 'Nonaktif'}
+                        {flt === 'all'
+                          ? 'Semua'
+                          : flt === 'free'
+                            ? 'Free'
+                            : flt === 'premium'
+                              ? 'Premium'
+                              : flt === 'ad_unlockable'
+                                ? 'Bisa via Iklan'
+                                : 'Nonaktif'}
                       </button>
                     ))}
                   </div>
@@ -1382,13 +1420,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <th className="py-3 px-4">Fitur</th>
                       <th className="py-3 px-3">Kategori</th>
                       <th className="py-3 px-3">Tier Paket</th>
+                      <th className="py-3 px-3">Buka via Iklan &amp; Durasi</th>
                       <th className="py-3 px-4 text-right">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {filteredFeatures.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                        <td colSpan={5} className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
                           <p className="font-semibold text-slate-700 dark:text-slate-300">
                             Tidak ada fitur yang cocok dengan pencarian Anda.
                           </p>
@@ -1407,6 +1446,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     ) : (
                       filteredFeatures.map((f) => {
                         const busy = busyFeatureKey === f.featureKey;
+                        const savedMins = Math.max(1, Math.min(10080, Math.round(Number(f.adUnlockMinutes ?? 60) || 60)));
+                        const draftParts = getDraftDurationParts(f);
+                        const draftTotalMins = Math.max(
+                          1,
+                          Math.min(10080, Math.round(draftParts.hours * 60 + draftParts.minutes)),
+                        );
+                        const durationDirty = draftTotalMins !== savedMins;
                         return (
                           <tr key={f.featureKey} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
                             <td className="py-3 px-4">
@@ -1441,6 +1487,99 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   Premium
                                 </button>
                               </div>
+                            </td>
+                            <td className="py-3 px-3">
+                              {f.tier === 'free' ? (
+                                <span className="text-[11px] text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                                  Sudah gratis (Free)
+                                </span>
+                              ) : (
+                                <div className="flex flex-col gap-1.5 min-w-[235px]">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleUpdateFeature(f.featureKey, {
+                                          unlockableViaAd: !f.unlockableViaAd,
+                                        })
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                                        f.unlockableViaAd
+                                          ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                                          : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {f.unlockableViaAd ? 'Buka via Iklan: Aktif' : 'Iklan: Nonaktif'}
+                                    </button>
+                                    {f.unlockableViaAd && (
+                                      <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 whitespace-nowrap">
+                                        <Clock className="w-3 h-3" />
+                                        {formatUnlockDurationText(savedMins)}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {f.unlockableViaAd && (
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={168}
+                                          value={draftParts.hours}
+                                          onChange={(e) => {
+                                            const hrs = Math.max(0, Math.min(168, Math.round(Number(e.target.value) || 0)));
+                                            setAdDurationDrafts((prev) => ({
+                                              ...prev,
+                                              [f.featureKey]: {
+                                                hours: hrs,
+                                                minutes: draftParts.minutes,
+                                              },
+                                            }));
+                                          }}
+                                          aria-label={`Jam buka iklan untuk ${f.label}`}
+                                          className="w-12 px-1.5 py-1 rounded-md text-[11px] font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                                        />
+                                        <span>jam</span>
+                                      </label>
+                                      <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={59}
+                                          value={draftParts.minutes}
+                                          onChange={(e) => {
+                                            const mins = Math.max(0, Math.min(59, Math.round(Number(e.target.value) || 0)));
+                                            setAdDurationDrafts((prev) => ({
+                                              ...prev,
+                                              [f.featureKey]: {
+                                                hours: draftParts.hours,
+                                                minutes: mins,
+                                              },
+                                            }));
+                                          }}
+                                          aria-label={`Menit buka iklan untuk ${f.label}`}
+                                          className="w-12 px-1.5 py-1 rounded-md text-[11px] font-mono tabular-nums bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                                        />
+                                        <span>mnt</span>
+                                      </label>
+                                      <button
+                                        type="button"
+                                        disabled={busy || !durationDirty}
+                                        onClick={() => void handleSaveAdDuration(f)}
+                                        className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                                          durationDirty
+                                            ? 'bg-foxit-500 hover:bg-foxit-600 text-white'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default'
+                                        }`}
+                                      >
+                                        Simpan
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <button

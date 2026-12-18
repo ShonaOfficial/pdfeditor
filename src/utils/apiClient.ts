@@ -556,10 +556,40 @@ export function formatDateTimeId(iso: string | null | undefined): string {
   });
 }
 
+export function formatUnlockDurationText(totalMinutes: number | null | undefined): string {
+  const safe = Math.max(1, Math.min(10080, Math.round(Number(totalMinutes) || 60)));
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  if (hours > 0 && mins > 0) return `${hours} jam ${mins} menit`;
+  if (hours > 0) return `${hours} jam`;
+  return `${mins} menit`;
+}
+
+export function formatRemainingCountdown(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hrs > 0) return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+  return `${pad(mins)}:${pad(secs)}`;
+}
+
 export const apiClient = {
   // Bootstrap & Auth
   getBootstrap(): Promise<BootstrapResponse> {
     return apiRequest<BootstrapResponse>('/api/bootstrap');
+  },
+
+  unlockFeatureViaAd(
+    featureKey: string
+  ): Promise<{ featureKey: string; expiresAt: number; durationMinutes: number; label?: string }> {
+    return apiRequest<{ featureKey: string; expiresAt: number; durationMinutes: number; label?: string }>(
+      `/api/features/${encodeURIComponent(featureKey)}/unlock-ad`,
+      {
+        method: 'POST',
+      }
+    );
   },
 
   async login(email: string, password: string): Promise<{ user: AppUser; token?: string }> {
@@ -684,7 +714,10 @@ export const apiClient = {
     return apiRequest<{ features: FeatureFlag[]; planSettings: PlanSettings; planPackages?: PlanPackage[] }>('/api/admin/features');
   },
 
-  updateFeatureFlag(featureKey: string, patch: { tier?: PlanTier; enabled?: boolean }): Promise<{ feature: FeatureFlag }> {
+  updateFeatureFlag(
+    featureKey: string,
+    patch: { tier?: PlanTier; enabled?: boolean; unlockableViaAd?: boolean; adUnlockMinutes?: number }
+  ): Promise<{ feature: FeatureFlag }> {
     return apiRequest<{ feature: FeatureFlag }>(`/api/admin/features/${encodeURIComponent(featureKey)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

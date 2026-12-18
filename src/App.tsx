@@ -61,6 +61,7 @@ import {
   DEFAULT_PLAN_SETTINGS,
   DEFAULT_SITE_BRANDING,
   DEFAULT_SITE_SEO_ADS,
+  formatUnlockDurationText,
 } from './utils/apiClient';
 import { syncHeadWithBrandingAndSeo } from './utils/seoHeadSync';
 import { HeaderBar } from './components/HeaderBar';
@@ -125,6 +126,26 @@ function base64ToPdfFile(base64: string, fileName: string): File {
 
 const STORAGE_SIGS_KEY = 'pdf-studio-pro-signatures';
 const STORAGE_THEME_KEY = 'pdf-studio-pro-theme';
+const STORAGE_AD_UNLOCKS_KEY = 'purrpdf_ad_feature_unlocks_v1';
+
+function loadStoredAdUnlocks(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(STORAGE_AD_UNLOCKS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > now) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 const TOOL_LABELS: Record<ToolType, string> = {
   hand: 'Hand Tool (Geser)',
@@ -294,6 +315,39 @@ export default function App() {
     fileName: string;
     proceed: () => void;
   } | null>(null);
+  const [featureUnlocks, setFeatureUnlocks] = useState<Record<string, number>>(loadStoredAdUnlocks);
+  const [pendingAdFeatureUnlock, setPendingAdFeatureUnlock] = useState<FeatureFlag | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [singleNavMeta, setSingleNavMeta] = useState<{
+    docId: string;
+    page: number;
+    viewMode: 'continuous' | 'single';
+    dir: 'next' | 'prev' | 'fade';
+  }>({
+    docId: activeDocId,
+    page: currentPage,
+    viewMode,
+    dir: 'fade',
+  });
+
+  if (
+    singleNavMeta.docId !== activeDocId ||
+    singleNavMeta.page !== currentPage ||
+    singleNavMeta.viewMode !== viewMode
+  ) {
+    const nextDir: 'next' | 'prev' | 'fade' =
+      singleNavMeta.docId !== activeDocId || singleNavMeta.viewMode !== 'single' || viewMode !== 'single'
+        ? 'fade'
+        : currentPage > singleNavMeta.page
+          ? 'next'
+          : 'prev';
+    setSingleNavMeta({
+      docId: activeDocId,
+      page: currentPage,
+      viewMode,
+      dir: nextDir,
+    });
+  }
 
   // Refs
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -418,6 +472,21 @@ export default function App() {
       if (data.seoAds) {
         setSeoAds(data.seoAds);
       }
+      if (data.featureUnlocks && typeof data.featureUnlocks === 'object') {
+        const now = Date.now();
+        setFeatureUnlocks((prev) => {
+          const merged: Record<string, number> = {};
+          for (const [k, v] of Object.entries(prev)) {
+            if (typeof v === 'number' && v > now) merged[k] = v;
+          }
+          for (const [k, v] of Object.entries(data.featureUnlocks || {})) {
+            if (typeof v === 'number' && v > now) {
+              merged[k] = Math.max(merged[k] || 0, v);
+            }
+          }
+          return merged;
+        });
+      }
       setGoogleOAuthConfigured(Boolean(data.googleOAuthConfigured));
       return data.user || null;
     } catch {
@@ -429,8 +498,120 @@ export default function App() {
   const isUserPremiumOrAdmin = Boolean(
     currentUser && (currentUser.role === 'admin' || currentUser.plan === 'premium')
   );
-  const isPremiumAdFree = Boolean(seoAds.premiumAdFreeEnabled && isUserPremiumOrAdmin);
-  const needsRewardedAdForDownload = Boolean(seoAds.rewardedVideoDownloadEnabled && !isUserPremiumOrAdmin);
+  const adFreeFlag = features.find((f) => f.featureKey === 'ad_free');
+  const isAdFreeUnlockedViaAd = Boolean(
+    adFreeFlag?.unlockableViaAd && (featureUnlocks.ad_free || 0) > nowMs
+  );
+  const isPremiumAdFree = Boolean(seoAds.premiumAdFreeEnabled && (isUserPremiumOrAdmin || isAdFreeUnlockedViaAd));
+  const needsRewardedAdForDownload = Boolean(
+    seoAds.rewardedVideoDownloadEnabled && !isUserPremiumOrAdmin && !isAdFreeUnlockedViaAd
+  );
+
+  // Persist ad-unlocked features in localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_AD_UNLOCKS_KEY, JSON.stringify(featureUnlocks));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [featureUnlocks]);
+
+  // Live 1-second countdown ticker when at least 1 ad-unlocked feature is active
+  const hasActiveAdUnlock = useMemo(
+    () => !isUserPremiumOrAdmin && Object.values(featureUnlocks).some((exp) => exp > nowMs),
+    [isUserPremiumOrAdmin, featureUnlocks, nowMs]
+  );
+
+  useEffect(() => {
+    if (!hasActiveAdUnlock) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveAdUnlock]);
+
+  // Clean up expired ad unlocks and notify the user
+  useEffect(() => {
+    const expiredKeys = Object.entries(featureUnlocks)
+      .filter(([, exp]) => exp <= nowMs)
+      .map(([k]) => k);
+    if (expiredKeys.length === 0) return;
+
+    setFeatureUnlocks((prev) => {
+      const next: Record<string, number> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (v > nowMs) next[k] = v;
+      }
+      return next;
+    });
+
+    for (const k of expiredKeys) {
+      const feat = features.find((f) => f.featureKey === k);
+      addToast(`Masa akses fitur "${feat?.label || k}" dari iklan telah berakhir.`, 'info');
+    }
+  }, [featureUnlocks, nowMs, features, addToast]);
+
+  // Scroll workspace back to top on single-page switches for clean viewing
+  useEffect(() => {
+    if (viewMode === 'single' && workspaceRef.current) {
+      workspaceRef.current.scrollTop = 0;
+    }
+  }, [viewMode, currentPage, activeDocId]);
+
+  const activeAdUnlockList = useMemo(() => {
+    const now = nowMs;
+    return Object.entries(featureUnlocks)
+      .filter(([, exp]) => exp > now)
+      .map(([featureKey, expiresAt]) => {
+        const flag = features.find((f) => f.featureKey === featureKey);
+        return {
+          featureKey,
+          label: flag?.label || featureKey,
+          expiresAt,
+        };
+      })
+      .filter((item) => {
+        const flag = features.find((f) => f.featureKey === item.featureKey);
+        return !flag || (flag.enabled && flag.tier === 'premium' && Boolean(flag.unlockableViaAd));
+      })
+      .sort((a, b) => a.expiresAt - b.expiresAt);
+  }, [featureUnlocks, features, nowMs]);
+
+  const handleCompleteAdFeatureUnlock = useCallback(async () => {
+    const target = pendingAdFeatureUnlock;
+    if (!target) return;
+    setPendingAdFeatureUnlock(null);
+
+    const fallbackMins = Math.max(1, Math.min(10080, Math.round(Number(target.adUnlockMinutes ?? 60) || 60)));
+    let expiresAt = Date.now() + fallbackMins * 60_000;
+    let durationMins = fallbackMins;
+
+    try {
+      const res = await apiClient.unlockFeatureViaAd(target.featureKey);
+      if (typeof res.expiresAt === 'number' && res.expiresAt > Date.now()) {
+        expiresAt = res.expiresAt;
+      }
+      if (typeof res.durationMinutes === 'number' && res.durationMinutes > 0) {
+        durationMins = res.durationMinutes;
+      }
+    } catch (err) {
+      // Keep graceful local preview fallback if Worker API is unreachable in local Vite dev
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        addToast(err.message, 'error');
+        return;
+      }
+    }
+
+    setNowMs(Date.now());
+    setFeatureUnlocks((prev) => ({
+      ...prev,
+      [target.featureKey]: expiresAt,
+    }));
+    addToast(
+      `Fitur "${target.label}" terbuka selama ${formatUnlockDurationText(durationMins)}!`,
+      'success'
+    );
+  }, [pendingAdFeatureUnlock, addToast]);
 
   const runWithRewardedAdGate = useCallback(
     (fileName: string, proceed: () => void) => {
@@ -463,7 +644,7 @@ export default function App() {
     };
   }, [refreshBootstrap]);
 
-  // Feature gating check (Free vs Premium & Admin feature toggle)
+  // Feature gating check (Free vs Premium, Ad-Unlocked & Admin feature toggle)
   const checkFeatureAccess = useCallback(
     (featureKey: string): boolean => {
       if (currentUser?.role === 'admin') return true;
@@ -474,13 +655,17 @@ export default function App() {
         return false;
       }
       if (flag.tier === 'premium' && currentUser?.plan !== 'premium') {
+        const exp = featureUnlocks[featureKey] || 0;
+        if (flag.unlockableViaAd && exp > Date.now()) {
+          return true;
+        }
         setBlockedFeatureKey(featureKey);
         setPremiumModalOpen(true);
         return false;
       }
       return true;
     },
-    [currentUser, features, addToast]
+    [currentUser, features, featureUnlocks, addToast]
   );
 
   const handleOpenAuthModal = useCallback((tab: 'login' | 'register' = 'login') => {
@@ -2808,6 +2993,11 @@ export default function App() {
         planSettings={planSettings}
         planPackages={planPackages}
         blockedFeatureKey={blockedFeatureKey}
+        featureUnlocks={featureUnlocks}
+        nowMs={nowMs}
+        onWatchAdToUnlock={(feature) => {
+          setPendingAdFeatureUnlock(feature);
+        }}
         onClose={() => {
           setPremiumModalOpen(false);
           setBlockedFeatureKey(null);
@@ -2840,17 +3030,31 @@ export default function App() {
       />
 
       <RewardedAdDownloadModal
-        open={Boolean(pendingAdDownload)}
+        open={Boolean(pendingAdFeatureUnlock || pendingAdDownload)}
+        mode={pendingAdFeatureUnlock ? 'unlock_feature' : 'download'}
+        featureLabel={pendingAdFeatureUnlock?.label}
+        unlockDurationText={
+          pendingAdFeatureUnlock ? formatUnlockDurationText(pendingAdFeatureUnlock.adUnlockMinutes) : undefined
+        }
         fileName={pendingAdDownload?.fileName || 'Dokumen.pdf'}
         seoAds={seoAds}
-        onClose={() => setPendingAdDownload(null)}
+        onClose={() => {
+          if (pendingAdFeatureUnlock) setPendingAdFeatureUnlock(null);
+          else setPendingAdDownload(null);
+        }}
         onCompleteDownload={() => {
+          if (pendingAdFeatureUnlock) {
+            void handleCompleteAdFeatureUnlock();
+            return;
+          }
           const action = pendingAdDownload?.proceed;
           setPendingAdDownload(null);
           if (action) action();
         }}
         onOpenUpgrade={() => {
-          setBlockedFeatureKey('ad_free');
+          setBlockedFeatureKey(pendingAdFeatureUnlock?.featureKey || 'ad_free');
+          setPendingAdFeatureUnlock(null);
+          setPendingAdDownload(null);
           setPremiumModalOpen(true);
         }}
       />
@@ -3000,6 +3204,8 @@ export default function App() {
           darkMode={darkMode}
           user={currentUser}
           branding={branding}
+          activeAdUnlocks={activeAdUnlockList}
+          nowMs={nowMs}
           isLoading={bootstrapLoading}
           onToggleLeftSidebar={() => {
             setLeftSidebarOpen((o) => !o);
@@ -3441,43 +3647,59 @@ export default function App() {
           <div
             ref={pagesContainerRef}
             id="pages-container"
-            className={`w-max min-w-full mx-auto flex flex-col items-center gap-6 pb-8 lg:pb-12 ${
+            className={`w-max min-w-full mx-auto flex flex-col items-center gap-6 pb-8 lg:pb-12 overflow-x-clip ${
               activeTool === 'edit' && !compareMode ? 'edit-mode-active' : ''
             }`}
           >
             {activeDoc &&
-              visiblePages.map(({ page, pageIndex }) => (
-                <PageCanvas
-                  key={page.id}
-                  page={page}
-                  pageIndex={pageIndex}
-                  totalPages={activeDoc.pages.length}
-                  zoom={zoom}
-                  activeTool={activeTool}
-                  toolProps={toolProps}
-                  watermark={activeDoc.watermark}
-                  headerFooter={activeDoc.headerFooter}
-                  highlightedFontId={highlightedFontId}
-                  selectedQrId={selectedQrRef?.qrId || null}
-                  showQrOverlays={showQrOverlays}
-                  compareMode={compareMode}
-                  compareSplit={compareSplit}
-                  isCropTarget={activeTool === 'crop' && pageIndex === Math.max(0, currentPage - 1)}
-                  onChangeCompareSplit={setCompareSplit}
-                  onApplyCrop={(pIdx, rect) => void handleApplyCrop(pIdx, rect)}
-                  onExportCropImage={(pIdx, rect) => void handleExportCropImage(pIdx, rect)}
-                  onCancelCrop={() => setActiveTool('edit')}
-                  onActivatePage={setCurrentPage}
-                  onPlaceToolAt={handlePlaceToolAt}
-                  onFocusEditable={handleFocusEditable}
-                  onEditPdfBlock={handleEditPdfBlock}
-                  onSelectQrCode={handleSelectQrCode}
-                  onHtmlContentChange={handleHtmlContentChange}
-                  onUpdateCanvasData={handleUpdateCanvasData}
-                  onUpdateOverlay={handleUpdateOverlay}
-                  onDeleteOverlay={handleDeleteOverlay}
-                />
-              ))}
+              visiblePages.map(({ page, pageIndex }) => {
+                const canvasEl = (
+                  <PageCanvas
+                    key={page.id}
+                    page={page}
+                    pageIndex={pageIndex}
+                    totalPages={activeDoc.pages.length}
+                    zoom={zoom}
+                    activeTool={activeTool}
+                    toolProps={toolProps}
+                    watermark={activeDoc.watermark}
+                    headerFooter={activeDoc.headerFooter}
+                    highlightedFontId={highlightedFontId}
+                    selectedQrId={selectedQrRef?.qrId || null}
+                    showQrOverlays={showQrOverlays}
+                    compareMode={compareMode}
+                    compareSplit={compareSplit}
+                    isCropTarget={activeTool === 'crop' && pageIndex === Math.max(0, currentPage - 1)}
+                    onChangeCompareSplit={setCompareSplit}
+                    onApplyCrop={(pIdx, rect) => void handleApplyCrop(pIdx, rect)}
+                    onExportCropImage={(pIdx, rect) => void handleExportCropImage(pIdx, rect)}
+                    onCancelCrop={() => setActiveTool('edit')}
+                    onActivatePage={setCurrentPage}
+                    onPlaceToolAt={handlePlaceToolAt}
+                    onFocusEditable={handleFocusEditable}
+                    onEditPdfBlock={handleEditPdfBlock}
+                    onSelectQrCode={handleSelectQrCode}
+                    onHtmlContentChange={handleHtmlContentChange}
+                    onUpdateCanvasData={handleUpdateCanvasData}
+                    onUpdateOverlay={handleUpdateOverlay}
+                    onDeleteOverlay={handleDeleteOverlay}
+                  />
+                );
+                if (viewMode === 'single') {
+                  const slideClass =
+                    singleNavMeta.dir === 'next'
+                      ? 'pdf-page-slide-next'
+                      : singleNavMeta.dir === 'prev'
+                        ? 'pdf-page-slide-prev'
+                        : 'pdf-page-fade-in';
+                  return (
+                    <div key={`single-${page.id}`} className={slideClass}>
+                      {canvasEl}
+                    </div>
+                  );
+                }
+                return canvasEl;
+              })}
           </div>
         </main>
 

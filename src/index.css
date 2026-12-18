@@ -307,6 +307,54 @@
   animation: ad-badge-pulse 2.4s ease-in-out infinite;
 }
 
+@keyframes pdf-page-enter-next {
+  0% {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pdf-page-enter-prev {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pdf-page-enter-fade {
+  0% {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pdf-page-slide-next {
+  animation: pdf-page-enter-next 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.pdf-page-slide-prev {
+  animation: pdf-page-enter-prev 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.pdf-page-fade-in {
+  animation: pdf-page-enter-fade 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton-shimmer,
   .ad-card-enter,
@@ -321,7 +369,10 @@
   .ad-cta-shine,
   .ad-cta-shine::after,
   .ad-img-float,
-  .ad-badge-pulse {
+  .ad-badge-pulse,
+  .pdf-page-slide-next,
+  .pdf-page-slide-prev,
+  .pdf-page-fade-in {
     animation: none !important;
   }
 }

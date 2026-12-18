@@ -3,9 +3,11 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Clock,
   Crown,
   Loader2,
   Lock,
+  Play,
   Sparkles,
   Ticket,
   X,
@@ -17,6 +19,8 @@ import {
   calculatePackageSavings,
   formatDateId,
   formatIdr,
+  formatRemainingCountdown,
+  formatUnlockDurationText,
   getBaseReferencePackage,
 } from '../utils/apiClient';
 
@@ -27,6 +31,9 @@ interface PremiumVoucherModalProps {
   planSettings: PlanSettings;
   planPackages: PlanPackage[];
   blockedFeatureKey?: string | null;
+  featureUnlocks?: Record<string, number>;
+  nowMs?: number;
+  onWatchAdToUnlock?: (feature: FeatureFlag) => void;
   onClose: () => void;
   onOpenLogin: () => void;
   onUserUpdated: (user: AppUser, message: string) => void;
@@ -39,6 +46,9 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
   planSettings,
   planPackages,
   blockedFeatureKey,
+  featureUnlocks = {},
+  nowMs = Date.now(),
+  onWatchAdToUnlock,
   onClose,
   onOpenLogin,
   onUserUpdated,
@@ -165,31 +175,83 @@ export const PremiumVoucherModal: React.FC<PremiumVoucherModalProps> = ({
         </div>
 
         <div className="p-5 sm:p-6 overflow-y-auto space-y-6">
-          {/* Blocked feature notice */}
+          {/* Blocked feature notice + Watch Ad to Unlock */}
           {blockedFeature && !isPremium && (
-            <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70">
-              <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
-                <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold">
-                    Fitur "{blockedFeature.label}" termasuk dalam paket Premium.
-                  </p>
-                  <p className="text-amber-800/80 dark:text-amber-300/80 mt-0.5">
-                    {blockedFeature.description}. Aktifkan Premium menggunakan kode voucher di bawah ini.
-                  </p>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70">
+                <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                  <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">
+                      Fitur "{blockedFeature.label}" termasuk dalam paket Premium.
+                    </p>
+                    <p className="text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+                      {blockedFeature.description}.{' '}
+                      {blockedFeature.unlockableViaAd
+                        ? `Buka gratis selama ${formatUnlockDurationText(blockedFeature.adUnlockMinutes)} dengan menonton iklan, atau gunakan voucher di bawah.`
+                        : 'Aktifkan Premium menggunakan kode voucher di bawah ini.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  {blockedFeature.unlockableViaAd && onWatchAdToUnlock && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onWatchAdToUnlock(blockedFeature);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors whitespace-nowrap"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Tonton Iklan · Buka {formatUnlockDurationText(blockedFeature.adUnlockMinutes)}</span>
+                    </button>
+                  )}
+                  {!user && (
+                    <button
+                      type="button"
+                      onClick={onOpenLogin}
+                      className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold whitespace-nowrap shrink-0"
+                    >
+                      Masuk / Daftar
+                    </button>
+                  )}
                 </div>
               </div>
-              {!user && (
-                <button
-                  type="button"
-                  onClick={onOpenLogin}
-                  className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold whitespace-nowrap shrink-0"
-                >
-                  Masuk / Daftar
-                </button>
-              )}
             </div>
           )}
+
+          {/* Active Ad-Unlocked Features with Live Countdown */}
+          {!isPremium &&
+            Object.entries(featureUnlocks).some(([, exp]) => exp > nowMs) && (
+              <div className="p-4 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                  <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Fitur Premium Sedang Terbuka via Iklan</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(featureUnlocks)
+                    .filter(([, exp]) => exp > nowMs)
+                    .sort((a, b) => a[1] - b[1])
+                    .map(([fKey, exp]) => {
+                      const feat = features.find((item) => item.featureKey === fKey);
+                      return (
+                        <div
+                          key={fKey}
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-xs"
+                        >
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            {feat?.label || fKey}
+                          </span>
+                          <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                            {formatRemainingCountdown(exp - nowMs)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
 
           {/* Voucher Redemption Bar */}
           <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-3">
