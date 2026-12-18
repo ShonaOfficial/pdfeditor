@@ -35,6 +35,7 @@ import {
   Pencil,
   Percent,
   QrCode,
+  Redo2,
   RefreshCw,
   RotateCcw,
   RotateCw,
@@ -51,6 +52,7 @@ import {
   Sun,
   Trash2,
   Type,
+  Undo2,
   Unlock,
 } from 'lucide-react';
 import type { RibbonTab, ShapeKind, StampLabel, ToolType } from '../types/pdf';
@@ -72,8 +74,12 @@ interface RibbonBarProps {
   leftSidebarOpen: boolean;
   rightSidebarOpen: boolean;
   darkMode: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
   saveStatusText: string;
   isLoading?: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
   onSwitchRibbon: (tab: RibbonTab) => void;
   onSetTool: (tool: ToolType) => void;
   onSelectStamp: (stamp: StampLabel) => void;
@@ -176,8 +182,8 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
         className="no-print bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 select-none"
       >
         {/* Skeleton Ribbon Tab Row */}
-        <div className="flex items-center justify-between px-2.5 sm:px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1">
             {SKELETON_TAB_WIDTHS.map((widthClass, idx) => (
               <div
                 key={idx}
@@ -185,7 +191,11 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               />
             ))}
           </div>
-          <div className="hidden xl:block w-52 h-3.5 rounded-full skeleton-shimmer shrink-0" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="w-7 h-6 rounded-lg skeleton-shimmer shrink-0" />
+            <div className="w-7 h-6 rounded-lg skeleton-shimmer shrink-0" />
+            <div className="hidden xl:block w-48 h-3.5 rounded-full skeleton-shimmer shrink-0 ml-1" />
+          </div>
         </div>
 
         {/* Skeleton Tool Icons & Tool Names Strip */}
@@ -211,9 +221,9 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
 
   return (
     <div className="no-print bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 select-none">
-      {/* Modern Pill Ribbon Tab Row */}
-      <div className="flex items-center justify-between px-2.5 sm:px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1">
+      {/* Modern Pill Ribbon Tab Row + Undo/Redo Controls */}
+      <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 bg-slate-50/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1">
           {TABS.map((tab) => {
             const isActive = activeRibbon === tab.id;
             return (
@@ -232,9 +242,34 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
             );
           })}
         </div>
-        <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap pl-3">
-          {props.saveStatusText}
-        </span>
+
+        <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-slate-200/80 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={props.onUndo}
+            disabled={!props.canUndo}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-semibold transition-colors disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Undo</span>
+          </button>
+          <button
+            type="button"
+            onClick={props.onRedo}
+            disabled={!props.canRedo}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-semibold transition-colors disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Redo</span>
+          </button>
+          <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap pl-2 border-l border-slate-200/80 dark:border-slate-800">
+            {props.saveStatusText}
+          </span>
+        </div>
       </div>
 
       {/* Touch-Friendly Horizontal Scroll Tool Strip */}

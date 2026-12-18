@@ -184,7 +184,6 @@ export function syncHeadWithBrandingAndSeo(
       ensureExternalScript(
         'purrpdf-gpt-js',
         'https://securepubads.g.doubleclick.net/tag/js/gpt.js',
-        'anonymous',
       );
     }
   }

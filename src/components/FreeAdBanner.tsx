@@ -12,7 +12,7 @@ interface FreeAdBannerProps {
   compact?: boolean;
   replayTrigger?: number;
   previewVisitIndexOverride?: number;
-  forcePreviewSource?: 'auto' | 'custom' | 'shopee';
+  forcePreviewSource?: 'auto' | 'custom' | 'shopee' | 'gam';
 }
 
 function isSafeImageSrc(url: string): boolean {
@@ -178,7 +178,9 @@ export const FreeAdBanner: React.FC<FreeAdBannerProps> = ({
   type BannerSource = 'adsense' | 'gam' | 'shopee' | 'custom' | 'fallback';
   let resolvedSource: BannerSource = 'fallback';
 
-  if (forcePreviewSource === 'shopee' && hasShopee) {
+  if (forcePreviewSource === 'gam' && canUseGam) {
+    resolvedSource = 'gam';
+  } else if (forcePreviewSource === 'shopee' && hasShopee) {
     resolvedSource = 'shopee';
   } else if (forcePreviewSource === 'custom' && hasCustomAd) {
     resolvedSource = 'custom';

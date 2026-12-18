@@ -33,6 +33,11 @@ import type {
 } from '../types/account';
 import { apiClient, ApiError, DEFAULT_SITE_SEO_ADS } from '../utils/apiClient';
 import { FreeAdBanner } from './FreeAdBanner';
+import {
+  GoogleAdManagerSlot,
+  isValidGamAdUnitPath,
+  type GamDiagnosticInfo,
+} from './GoogleAdManagerSlot';
 import { RewardedAdDownloadModal } from './RewardedAdDownloadModal';
 
 interface AdminSeoAdsSectionProps {
@@ -104,6 +109,8 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
   const [sectionFilter, setSectionFilter] = useState<SectionFilter>('all');
   const [previewVideoModalOpen, setPreviewVideoModalOpen] = useState(false);
   const [previewReloadTurn, setPreviewReloadTurn] = useState(0);
+  const [gamTestRunId, setGamTestRunId] = useState(0);
+  const [gamDiag, setGamDiag] = useState<GamDiagnosticInfo | null>(null);
   const bannerUploadRef = useRef<HTMLInputElement | null>(null);
   const posterUploadRef = useRef<HTMLInputElement | null>(null);
 
@@ -1094,6 +1101,95 @@ export const AdminSeoAdsSection: React.FC<AdminSeoAdsSectionProps> = ({
                   Kosongkan jika modal unduh hanya ingin memakai Shopee Affiliate / Video / Poster kustom.
                 </p>
               </div>
+            </div>
+
+            {/* GAM Live Diagnostic & Strategy Check */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-foxit-500" />
+                    <span>Diagnosa &amp; Uji Slot Google Ad Manager</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Catatan: akun <strong>Admin/Premium</strong> otomatis bebas iklan di editor. Uji slot di bawah atau buka tab Incognito untuk melihat tampilan pengguna Free.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!isValidGamAdUnitPath(form.gamBannerAdUnitPath)}
+                  onClick={() => {
+                    setGamDiag({
+                      phase: 'loading',
+                      detail: 'Menjalankan permintaan iklan ke Google Ad Manager...',
+                    });
+                    setGamTestRunId((n) => n + 1);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-foxit-500 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Uji Slot GAM Sekarang</span>
+                </button>
+              </div>
+
+              {form.adNetworkStrategy === 'shopee_first' && form.affiliateAdsEnabled && (
+                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200">
+                  <span>
+                    Strategi iklan saat ini masih <strong>Utamakan Shopee Affiliate</strong>, sehingga banner editor memprioritaskan Shopee sebelum GAM.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        adNetworkStrategy: 'alternate_per_visit',
+                        affiliatePriorityOverAdsense: false,
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap"
+                  >
+                    Ubah ke Bergantian (GAM + Shopee)
+                  </button>
+                </div>
+              )}
+
+              {gamDiag && (
+                <div
+                  className={`p-2.5 rounded-lg border text-[11px] leading-relaxed ${
+                    gamDiag.phase === 'filled'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : gamDiag.phase === 'loading'
+                        ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+                        : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
+                  <p className="font-bold">
+                    {gamDiag.phase === 'filled'
+                      ? 'GAM Berhasil Memuat Iklan'
+                      : gamDiag.phase === 'loading'
+                        ? 'Sedang Menguji Slot GAM...'
+                        : gamDiag.phase === 'unfilled'
+                          ? 'Server GAM Membalas Kosong (Unfilled)'
+                          : gamDiag.phase === 'script_blocked'
+                            ? 'Skrip GAM Tidak Merespons / Diblokir'
+                            : 'Konfigurasi Path GAM Belum Valid'}
+                  </p>
+                  <p className="mt-0.5">{gamDiag.detail}</p>
+                </div>
+              )}
+
+              {gamTestRunId > 0 && isValidGamAdUnitPath(form.gamBannerAdUnitPath) && (
+                <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 min-h-[60px] flex items-center justify-center">
+                  <GoogleAdManagerSlot
+                    key={`gam-test-${gamTestRunId}`}
+                    adUnitPath={form.gamBannerAdUnitPath}
+                    placement="banner"
+                    sizePreset={form.gamBannerSizePreset || 'responsive'}
+                    onDiagnostic={setGamDiag}
+                    className="w-full"
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -3199,8 +3199,6 @@ export default function App() {
         <HeaderBar
           documents={documents}
           activeDocId={activeDocId}
-          canUndo={undoStack.length > 0}
-          canRedo={redoStack.length > 0}
           darkMode={darkMode}
           user={currentUser}
           branding={branding}
@@ -3211,13 +3209,10 @@ export default function App() {
             setLeftSidebarOpen((o) => !o);
             if (window.innerWidth < 1024) setRightSidebarOpen(false);
           }}
-          onImportPdf={() => pdfFileInputRef.current?.click()}
           onSave={() => {
             setSaveStatusText(`Tersimpan ${new Date().toLocaleTimeString('id-ID')}`);
             addToast('Dokumen tersimpan pada sesi kerja', 'success');
           }}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
           onToggleFind={() => {
             setFindOpen((prev) => {
               if (prev) clearFindHighlights();
@@ -3236,7 +3231,6 @@ export default function App() {
           }}
           onCloseDoc={handleCloseDoc}
           onCreateNewDoc={handleCreateNewDoc}
-          onExportPdf={() => setExportModalOpen(true)}
           onOpenCloudSave={handleOpenCloudSave}
           onOpenPremium={() => {
             setBlockedFeatureKey(null);
@@ -3347,8 +3341,12 @@ export default function App() {
           leftSidebarOpen={leftSidebarOpen}
           rightSidebarOpen={rightSidebarOpen}
           darkMode={darkMode}
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
           saveStatusText={saveStatusText}
           isLoading={bootstrapLoading}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
           onSwitchRibbon={setActiveRibbon}
           onSetTool={(tool) => {
             if ((tool === 'redact' || tool === 'crop') && !checkFeatureAccess('redact_crop')) return;

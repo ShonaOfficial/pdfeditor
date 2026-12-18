@@ -3,10 +3,7 @@ import {
   ChevronDown,
   Clock,
   CloudUpload,
-  Crown,
-  Download,
   FileText,
-  FolderOpen,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -14,13 +11,11 @@ import {
   Moon,
   Plus,
   Printer,
-  Redo2,
   Save,
   Search,
   Shield,
   Sun,
   Ticket,
-  Undo2,
   X,
 } from 'lucide-react';
 import type { AppUser, SiteBranding } from '../types/account';
@@ -36,8 +31,6 @@ export interface ActiveAdUnlockSummary {
 interface HeaderBarProps {
   documents: PdfDocument[];
   activeDocId: string;
-  canUndo: boolean;
-  canRedo: boolean;
   darkMode: boolean;
   user: AppUser | null;
   branding: SiteBranding;
@@ -45,16 +38,12 @@ interface HeaderBarProps {
   nowMs?: number;
   isLoading?: boolean;
   onToggleLeftSidebar: () => void;
-  onImportPdf: () => void;
   onSave: () => void;
-  onUndo: () => void;
-  onRedo: () => void;
   onToggleFind: () => void;
   onPrint: () => void;
   onSwitchDoc: (id: string) => void;
   onCloseDoc: (id: string) => void;
   onCreateNewDoc: () => void;
-  onExportPdf: () => void;
   onOpenCloudSave: () => void;
   onOpenPremium: () => void;
   onOpenLogin: (tab?: 'login' | 'register') => void;
@@ -67,8 +56,6 @@ interface HeaderBarProps {
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   documents,
   activeDocId,
-  canUndo,
-  canRedo,
   darkMode,
   user,
   branding,
@@ -76,16 +63,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   nowMs = Date.now(),
   isLoading = false,
   onToggleLeftSidebar,
-  onImportPdf,
   onSave,
-  onUndo,
-  onRedo,
   onToggleFind,
   onPrint,
   onSwitchDoc,
   onCloseDoc,
   onCreateNewDoc,
-  onExportPdf,
   onOpenCloudSave,
   onOpenPremium,
   onOpenLogin,
@@ -145,10 +128,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </div>
 
           <div className="flex items-center gap-1 min-w-0">
-            <div className="w-8 sm:w-[74px] h-7 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
             <div className="hidden sm:block w-8 h-8 rounded-xl skeleton-shimmer shrink-0" />
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
             <div className="hidden xl:block w-8 h-8 rounded-xl skeleton-shimmer shrink-0" />
           </div>
@@ -160,11 +140,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="w-16 h-7 rounded-full skeleton-shimmer shrink-0" />
         </div>
 
-        {/* Right Skeleton: Cloud, Premium, Export, Profile Avatar Pill & Theme */}
+        {/* Right Skeleton: Cloud, Profile Avatar Pill & Theme */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <div className="hidden sm:block w-9 xl:w-28 h-8 rounded-xl skeleton-shimmer shrink-0" />
-          <div className="w-8 md:w-22 h-8 rounded-xl skeleton-shimmer shrink-0" />
-          <div className="w-9 sm:w-20 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
             <div className="w-6 h-6 rounded-lg skeleton-shimmer shrink-0" />
             <div className="hidden xl:block w-16 h-3 rounded-full skeleton-shimmer" />
@@ -210,38 +188,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
           <button
             type="button"
-            onClick={onImportPdf}
-            title="Import PDF (Ctrl+O)"
-            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-foxit-50 dark:bg-foxit-500/15 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 text-foxit-600 dark:text-foxit-400 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            <FolderOpen className="w-4 h-4" />
-            <span className="hidden sm:inline">Import</span>
-          </button>
-          <button
-            type="button"
             onClick={onSave}
             title="Simpan Sesi (Ctrl+S)"
             className="hidden sm:inline-flex p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
           >
             <Save className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onUndo}
-            disabled={!canUndo}
-            title="Undo (Ctrl+Z)"
-            className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-35 shrink-0"
-          >
-            <Undo2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onRedo}
-            disabled={!canRedo}
-            title="Redo (Ctrl+Y)"
-            className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors disabled:opacity-35 shrink-0"
-          >
-            <Redo2 className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -314,7 +265,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
       </div>
 
-      {/* Right: Ad Unlock Countdown, Cloud Save, Premium/Voucher, Export, Account & Theme */}
+      {/* Right: Ad Unlock Countdown, Cloud Save, Account & Theme */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         {primaryUnlock && (
           <div className="relative" ref={unlockMenuRef}>
@@ -385,30 +336,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           <CloudUpload className="w-3.5 h-3.5 text-foxit-500" />
           <span className="hidden xl:inline">Simpan Cloud</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenPremium}
-          title="Paket Premium & Tukar Voucher"
-          className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            isPremium
-              ? 'border-amber-300/80 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
-              : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-          }`}
-        >
-          <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          <span className="hidden md:inline">{isPremium ? 'Premium' : 'Upgrade'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onExportPdf}
-          title="Ekspor ke PDF, PNG, atau JPG"
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Ekspor</span>
         </button>
 
         {/* Auth / User Account Menu */}

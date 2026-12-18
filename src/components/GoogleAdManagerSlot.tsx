@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { GamBannerSizePreset } from '../types/account';
 
 interface GptSizeMappingBuilder {
@@ -17,11 +17,11 @@ interface GptPubAdsService {
   collapseEmptyDivs: () => void;
   addEventListener: (
     eventType: string,
-    listener: (event: { slot: GptSlot; isEmpty: boolean }) => void,
+    listener: (event: { slot: GptSlot; isEmpty: boolean; size?: [number, number] | number[] | null }) => void,
   ) => void;
   removeEventListener?: (
     eventType: string,
-    listener: (event: { slot: GptSlot; isEmpty: boolean }) => void,
+    listener: (event: { slot: GptSlot; isEmpty: boolean; size?: [number, number] | number[] | null }) => void,
   ) => void;
 }
 
@@ -47,21 +47,30 @@ declare global {
   }
 }
 
-function ensureGptScriptLoaded(): void {
+let globalGptMountSeq = 0;
+
+function ensureGptScriptLoaded(onScriptError?: () => void): void {
   if (typeof document === 'undefined') return;
   const src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
-  if (document.getElementById('purrpdf-gpt-js')) return;
-  const exists = Array.from(document.head.querySelectorAll('script')).some((s) =>
-    s.src.includes('securepubads.g.doubleclick.net/tag/js/gpt.js'),
-  );
-  if (!exists) {
-    const script = document.createElement('script');
-    script.id = 'purrpdf-gpt-js';
-    script.async = true;
-    script.src = src;
-    script.crossOrigin = 'anonymous';
-    document.head.appendChild(script);
+  const existing =
+    document.getElementById('purrpdf-gpt-js') ||
+    Array.from(document.head.querySelectorAll('script')).find((s) =>
+      s.src.includes('securepubads.g.doubleclick.net/tag/js/gpt.js'),
+    );
+  if (existing) {
+    if (onScriptError) {
+      existing.addEventListener('error', onScriptError, { once: true });
+    }
+    return;
   }
+  const script = document.createElement('script');
+  script.id = 'purrpdf-gpt-js';
+  script.async = true;
+  script.src = src;
+  if (onScriptError) {
+    script.addEventListener('error', onScriptError, { once: true });
+  }
+  document.head.appendChild(script);
 }
 
 export function isValidGamAdUnitPath(path: string | undefined | null): boolean {
@@ -69,11 +78,18 @@ export function isValidGamAdUnitPath(path: string | undefined | null): boolean {
   return /^\/[a-zA-Z0-9_.\-/]{2,150}$/.test(clean) && !clean.includes('..') && !clean.includes('//');
 }
 
+export interface GamDiagnosticInfo {
+  phase: 'loading' | 'script_blocked' | 'filled' | 'unfilled' | 'invalid';
+  detail: string;
+  size?: [number, number] | null;
+}
+
 interface GoogleAdManagerSlotProps {
   adUnitPath: string;
   placement: 'banner' | 'modal';
   sizePreset?: GamBannerSizePreset;
   onUnfilled?: () => void;
+  onDiagnostic?: (diag: GamDiagnosticInfo) => void;
   className?: string;
 }
 
@@ -82,33 +98,66 @@ export const GoogleAdManagerSlot: React.FC<GoogleAdManagerSlotProps> = ({
   placement,
   sizePreset = 'responsive',
   onUnfilled,
+  onDiagnostic,
   className = '',
 }) => {
-  const rawId = useId();
-  const slotDivId = `div-gpt-ad-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const [slotDivId] = React.useState(() => {
+    globalGptMountSeq += 1;
+    return `div-gpt-ad-purr-${globalGptMountSeq}-${Math.random().toString(36).slice(2, 7)}`;
+  });
   const onUnfilledRef = useRef(onUnfilled);
   onUnfilledRef.current = onUnfilled;
+  const onDiagnosticRef = useRef(onDiagnostic);
+  onDiagnosticRef.current = onDiagnostic;
 
   useEffect(() => {
     const cleanPath = adUnitPath.trim();
     if (!isValidGamAdUnitPath(cleanPath)) {
+      onDiagnosticRef.current?.({
+        phase: 'invalid',
+        detail: 'Format Ad Unit Path tidak valid (harus diawali "/", contoh: /23412288402/nama_unit).',
+      });
       onUnfilledRef.current?.();
       return;
     }
 
-    ensureGptScriptLoaded();
-    window.googletag = window.googletag || ({ cmd: [] } as unknown as GoogleTagApi);
+    onDiagnosticRef.current?.({
+      phase: 'loading',
+      detail: `Memuat gpt.js & meminta iklan untuk ${cleanPath}...`,
+    });
 
     let cancelled = false;
     let definedSlot: GptSlot | null = null;
     let settled = false;
-    let renderListener: ((event: { slot: GptSlot; isEmpty: boolean }) => void) | null = null;
+    let renderListener:
+      | ((event: { slot: GptSlot; isEmpty: boolean; size?: [number, number] | number[] | null }) => void)
+      | null = null;
+
+    const handleScriptError = () => {
+      if (cancelled || settled) return;
+      settled = true;
+      window.clearTimeout(fallbackTimer);
+      onDiagnosticRef.current?.({
+        phase: 'script_blocked',
+        detail: 'Skrip Google Publisher Tag (gpt.js) diblokir oleh AdBlocker / perisai browser atau jaringan.',
+      });
+      onUnfilledRef.current?.();
+    };
+
+    ensureGptScriptLoaded(handleScriptError);
+    window.googletag = window.googletag || ({ cmd: [] } as unknown as GoogleTagApi);
 
     const fallbackTimer = window.setTimeout(() => {
       if (!cancelled && !settled) {
+        settled = true;
+        onDiagnosticRef.current?.({
+          phase: 'script_blocked',
+          detail:
+            'Tidak ada respons dari server Google Ad Manager dalam 6,5 detik (kemungkinan diblokir AdBlocker/DNS atau gpt.js belum termuat).',
+        });
         onUnfilledRef.current?.();
       }
-    }, 3200);
+    }, 6500);
 
     window.googletag.cmd.push(() => {
       if (cancelled || !window.googletag) return;
@@ -140,6 +189,12 @@ export const GoogleAdManagerSlot: React.FC<GoogleAdManagerSlotProps> = ({
 
       const slot = gt.defineSlot(cleanPath, defaultSizes, slotDivId);
       if (!slot) {
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        onDiagnosticRef.current?.({
+          phase: 'invalid',
+          detail: `Gagal mendefinisikan slot GAM untuk ${cleanPath}. Periksa kembali Ad Unit Path.`,
+        });
         onUnfilledRef.current?.();
         return;
       }
@@ -168,19 +223,37 @@ export const GoogleAdManagerSlot: React.FC<GoogleAdManagerSlotProps> = ({
       const pubads = gt.pubads();
       slot.addService(pubads);
 
-      renderListener = (event: { slot: GptSlot; isEmpty: boolean }) => {
+      renderListener = (event: { slot: GptSlot; isEmpty: boolean; size?: [number, number] | number[] | null }) => {
         if (event.slot !== slot) return;
         settled = true;
         window.clearTimeout(fallbackTimer);
-        if (event.isEmpty && !cancelled) {
-          onUnfilledRef.current?.();
+        if (event.isEmpty) {
+          if (!cancelled) {
+            onDiagnosticRef.current?.({
+              phase: 'unfilled',
+              detail:
+                'Terhubung ke Google Ad Manager, tetapi server GAM membalas KOSONG (isEmpty: true). Pastikan di GAM sudah ada Pesanan + Item Baris + Materi Iklan aktif atau fitur AdSense Backfill sudah aktif & disetujui.',
+            });
+            onUnfilledRef.current?.();
+          }
+        } else if (!cancelled) {
+          const sz =
+            Array.isArray(event.size) && event.size.length >= 2
+              ? ([Number(event.size[0]), Number(event.size[1])] as [number, number])
+              : null;
+          onDiagnosticRef.current?.({
+            phase: 'filled',
+            detail: sz
+              ? `Iklan Google Ad Manager berhasil dimuat (${sz[0]}×${sz[1]}).`
+              : 'Iklan Google Ad Manager berhasil dimuat.',
+            size: sz,
+          });
         }
       };
       pubads.addEventListener('slotRenderEnded', renderListener);
 
       if (!window.__purrGptInitialized) {
         window.__purrGptInitialized = true;
-        pubads.collapseEmptyDivs();
         gt.enableServices();
       }
 

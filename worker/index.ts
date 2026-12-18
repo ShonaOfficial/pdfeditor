@@ -1755,9 +1755,7 @@ function injectSeoAndAdsIntoHtml(
 
   // Google Ad Manager / GPT (skip when Premium FreeAds applies)
   if (seoAds.gamEnabled && (seoAds.gamBannerAdUnitPath || seoAds.gamModalAdUnitPath) && !suppressAds) {
-    headTags.push(
-      '<script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js" crossorigin="anonymous"></script>',
-    );
+    headTags.push('<script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js"></script>');
   }
 
   // Google Analytics 4 (validated G-... / AW-... only)
