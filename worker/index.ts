@@ -1047,7 +1047,17 @@ function cleanMultiLineText(raw: unknown, maxLen: number): string {
 }
 
 function cleanVerificationToken(raw: unknown, maxLen = 160): string {
-  const s = cleanPlainLine(raw, maxLen);
+  let s = cleanPlainLine(raw, maxLen + 80);
+  if (!s) return '';
+  const contentMatch = s.match(/content\s*=\s*["']([^"']+)["']/i);
+  if (contentMatch?.[1]) {
+    s = contentMatch[1].trim();
+  }
+  s = s.replace(
+    /^(?:google-site-verification|msvalidate\.01|brave-site-verification|yandex-verification|baidu-site-verification|naver-site-verification|p:domain_verify|facebook-domain-verification)\s*=\s*/i,
+    '',
+  );
+  s = s.slice(0, maxLen).trim();
   if (!s) return '';
   return /^[a-zA-Z0-9._:=+/-]{2,160}$/.test(s) ? s : '__INVALID__';
 }
@@ -3230,8 +3240,11 @@ export default {
 
     if (env.ASSETS) {
       let targetResp = await env.ASSETS.fetch(request);
-      if (targetResp.status === 404) {
-        // SPA fallback for /dashboard, /admin, /share/:token
+      if (
+        targetResp.status === 404 ||
+        (targetResp.status >= 300 && targetResp.status < 400 && url.pathname === '/index.html')
+      ) {
+        // SPA fallback for /dashboard, /admin, /share/:token & /index.html
         // Fetch '/' (not '/index.html') because Cloudflare Static Assets redirects
         // '/index.html' -> '/' with HTTP 307, which overwrote /share/:token in the browser!
         const spaUrl = new URL('/', request.url);
@@ -3270,6 +3283,11 @@ export default {
           const enrichedHtml = injectSeoAndAdsIntoHtml(rawHtml, branding, seoAds, url, suppressAds);
           const headers = new Headers(targetResp.headers);
           headers.delete('content-length');
+          headers.delete('etag');
+          headers.set(
+            'Cache-Control',
+            auth.user ? 'private, no-cache, must-revalidate' : 'public, max-age=0, must-revalidate',
+          );
           return new Response(enrichedHtml, {
             status: targetResp.status,
             headers,

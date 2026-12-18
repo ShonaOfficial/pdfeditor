@@ -44,14 +44,17 @@ interface AdminSeoAdsSectionProps {
 
 type SectionFilter = 'all' | 'seo' | 'search' | 'adsense' | 'monetization' | 'meta' | 'analytics';
 
-/** Extracts the `content="..."` value if an admin pastes a full <meta ...> HTML tag. */
+/** Extracts the token value if an admin pastes a full <meta ...> HTML tag or `key=token` string. */
 function extractVerificationToken(input: string): string {
-  const trimmed = input.trim();
+  let trimmed = input.trim();
   const contentMatch = trimmed.match(/content\s*=\s*["']([^"']+)["']/i);
   if (contentMatch?.[1]) {
-    return contentMatch[1].trim();
+    trimmed = contentMatch[1].trim();
   }
-  return trimmed;
+  return trimmed.replace(
+    /^(?:google-site-verification|msvalidate\.01|brave-site-verification|yandex-verification|baidu-site-verification|naver-site-verification|p:domain_verify|facebook-domain-verification)\s*=\s*/i,
+    '',
+  );
 }
 
 /** Extracts `ca-pub-XXXXXXXXXXXXXXXX` if an admin pastes an AdSense script or meta tag. */
