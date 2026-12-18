@@ -122,7 +122,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
           <div className="flex items-center gap-1.5 sm:gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
-            <div className="w-14 sm:w-20 h-3.5 rounded-full skeleton-shimmer" />
+            <div className="inline-flex items-start gap-0.5">
+              <div className="w-14 sm:w-18 h-3.5 rounded-full skeleton-shimmer" />
+              <div className="-mt-1 w-8 sm:w-10 h-3 rounded-full skeleton-shimmer shrink-0" />
+            </div>
           </div>
 
           <div className="flex items-center gap-1 min-w-0">
@@ -137,7 +140,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="w-16 h-7 rounded-full skeleton-shimmer shrink-0" />
         </div>
 
-        {/* Right Skeleton: Cloud, Profile Avatar Pill, Theme & Plan Label */}
+        {/* Right Skeleton: Cloud, Profile Avatar Pill & Theme */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <div className="hidden sm:block w-9 xl:w-28 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
@@ -146,7 +149,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <div className="w-3 h-3 rounded-full skeleton-shimmer shrink-0" />
           </div>
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
-          <div className="w-11 sm:w-14 h-5 rounded-full skeleton-shimmer shrink-0" />
         </div>
       </div>
     );
@@ -178,9 +180,34 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               <FileText className="w-4 h-4" />
             </div>
           )}
-          <span className="font-extrabold text-[13px] sm:text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap max-w-[82px] sm:max-w-none truncate">
-            {branding.siteName || 'PurrPDF'}
-          </span>
+          <div className="inline-flex items-start min-w-0 pt-0.5">
+            <span className="font-extrabold text-[13px] sm:text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap max-w-[78px] sm:max-w-none truncate leading-none">
+              {branding.siteName || 'PurrPDF'}
+            </span>
+            {isPremium ? (
+              <button
+                type="button"
+                onClick={onOpenPremium}
+                title="Akun Premium Aktif — Klik untuk info paket & voucher"
+                className="-mt-1.5 ml-0.5 relative overflow-hidden inline-flex items-center gap-0.5 px-1.5 py-[2.5px] rounded-full bg-gradient-to-r from-slate-950 via-amber-950 to-stone-950 border border-amber-400/70 ring-1 ring-inset ring-amber-200/25 shadow-[0_2px_8px_-1px_rgba(245,158,11,0.5)] hover:shadow-[0_2px_12px_0_rgba(245,158,11,0.7)] text-[8px] sm:text-[8.5px] font-extrabold uppercase tracking-[0.1em] leading-none transition-all whitespace-nowrap shrink-0"
+              >
+                <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/75 to-transparent" />
+                <Gem className="w-2 h-2 text-amber-300 shrink-0" />
+                <span className="bg-gradient-to-r from-amber-100 via-yellow-300 to-amber-200 bg-clip-text text-transparent">
+                  PREMIUM
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenPremium}
+                title="Akun Free — Klik untuk upgrade Premium atau tukar voucher"
+                className="-mt-1.5 ml-0.5 inline-flex items-center px-1.5 py-[2px] rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 text-[8px] sm:text-[8.5px] font-bold uppercase tracking-wider leading-none transition-colors whitespace-nowrap shrink-0"
+              >
+                FREE
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
@@ -453,31 +480,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
-
-        {/* Top-Right Corner Account Plan Label (FREE / PREMIUM) */}
-        {isPremium ? (
-          <button
-            type="button"
-            onClick={onOpenPremium}
-            title="Akun Premium Aktif — Klik untuk info paket & voucher"
-            className="relative overflow-hidden inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-gradient-to-r from-slate-950 via-amber-950 to-stone-950 border border-amber-400/65 ring-1 ring-inset ring-amber-200/20 shadow-[0_2px_10px_-2px_rgba(245,158,11,0.45)] hover:shadow-[0_2px_14px_-1px_rgba(245,158,11,0.65)] text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] leading-none transition-all whitespace-nowrap shrink-0"
-          >
-            <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/70 to-transparent" />
-            <Gem className="w-2.5 h-2.5 text-amber-300 shrink-0" />
-            <span className="bg-gradient-to-r from-amber-100 via-yellow-300 to-amber-200 bg-clip-text text-transparent">
-              PREMIUM
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenPremium}
-            title="Akun Free — Klik untuk upgrade Premium atau tukar voucher"
-            className="inline-flex items-center px-2 py-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider leading-none transition-colors whitespace-nowrap shrink-0"
-          >
-            FREE
-          </button>
-        )}
       </div>
     </div>
   );
