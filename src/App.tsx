@@ -46,6 +46,7 @@ import type {
   AppUser,
   AppViewRoute,
   CloudPdfFile,
+  CloudSessionItem,
   FeatureFlag,
   InfoPageKey,
   PlanPackage,
@@ -54,6 +55,17 @@ import type {
   SiteBranding,
   SiteSeoAdsSettings,
 } from './types/account';
+import {
+  buildDocumentThumbnail,
+  loadWorkspaceFromLocalIdb,
+  rehydrateDocumentPayload,
+  rehydrateWorkspaceSession,
+  saveWorkspaceToLocalIdb,
+  serializeDocumentPayload,
+  serializeWorkspaceSession,
+  type SerializedDocumentPayload,
+  type SerializedWorkspaceSession,
+} from './utils/sessionSerializer';
 import {
   apiClient,
   ApiError,
@@ -94,6 +106,7 @@ import { CameraScannerModal } from './components/CameraScannerModal';
 import { AuthModal } from './components/AuthModal';
 import { PremiumVoucherModal } from './components/PremiumVoucherModal';
 import { CloudSaveModal } from './components/CloudSaveModal';
+import { CloudSessionModal } from './components/CloudSessionModal';
 import { UserDashboard } from './components/UserDashboard';
 import { AdminPanel } from './components/AdminPanel';
 import { ShareViewer } from './components/ShareViewer';
@@ -332,6 +345,14 @@ export default function App() {
   const [cloudSaving, setCloudSaving] = useState<boolean>(false);
   const [cloudSavedFile, setCloudSavedFile] = useState<CloudPdfFile | null>(null);
   const [cloudSaveError, setCloudSaveError] = useState<string | null>(null);
+
+  const [cloudSessionModalOpen, setCloudSessionModalOpen] = useState<boolean>(false);
+  const [cloudSessions, setCloudSessions] = useState<CloudSessionItem[]>([]);
+  const [cloudSessionsLoading, setCloudSessionsLoading] = useState<boolean>(false);
+  const [cloudSessionSaving, setCloudSessionSaving] = useState<boolean>(false);
+  const [cloudSessionRestoringId, setCloudSessionRestoringId] = useState<string | null>(null);
+  const [cloudSessionError, setCloudSessionError] = useState<string | null>(null);
+  const [activeCloudSessionId, setActiveCloudSessionId] = useState<string | null>(null);
   const [pendingAdDownload, setPendingAdDownload] = useState<{
     fileName: string;
     proceed: () => void;
@@ -444,6 +465,30 @@ export default function App() {
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
+  }, []);
+
+  // Auto-restore locally saved workspace session once on mount if user previously saved it
+  const localRestoreAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (localRestoreAttemptedRef.current) return;
+    localRestoreAttemptedRef.current = true;
+    void (async () => {
+      const saved = await loadWorkspaceFromLocalIdb();
+      if (!saved) return;
+      try {
+        const restored = await rehydrateWorkspaceSession(saved);
+        if (restored.docs.length > 0) {
+          setDocuments(restored.docs);
+          setActiveDocId(restored.activeDocId);
+          setCurrentPage(restored.currentPage);
+          setZoom(restored.zoom);
+          setViewMode(restored.viewMode);
+          setSaveStatusText(`Sesi dipulihkan (${new Date(saved.savedAt).toLocaleTimeString('id-ID')})`);
+        }
+      } catch {
+        // Keep default document if local session payload is incompatible
+      }
+    })();
   }, []);
 
   // Sync dark mode class & storage
@@ -2333,25 +2378,31 @@ export default function App() {
   }, [activeDoc, currentUser, checkFeatureAccess, handleOpenAuthModal, addToast]);
 
   const handleExecuteCloudSave = useCallback(
-    async (opts: { title: string; isPublic: boolean; allowDownload: boolean }) => {
+    async (opts: { title: string; isPublic: boolean; allowDownload: boolean; overwriteExisting?: boolean }) => {
       if (!activeDoc) return;
       if (opts.isPublic && !checkFeatureAccess('share_pdf')) return;
       setCloudSaving(true);
       setCloudSaveError(null);
       try {
         const exported = await exportDocumentToBase64(activeDoc);
+        const sessionJson = JSON.stringify(serializeDocumentPayload(activeDoc));
         const res = await apiClient.saveCloudFile({
           title: opts.title,
           fileName: exported.fileName,
           pageCount: exported.pageCount,
           pdfDataBase64: exported.pdfDataBase64,
+          sessionJson,
           thumbnailDataUrl: exported.thumbnailDataUrl,
           isPublic: opts.isPublic,
           allowDownload: opts.allowDownload,
+          fileId: opts.overwriteExisting && activeDoc.cloudFileId ? activeDoc.cloudFileId : undefined,
         });
+        setDocuments((prev) =>
+          prev.map((d) => (d.id === activeDoc.id ? { ...d, cloudFileId: res.file.id } : d))
+        );
         setCloudSavedFile(res.file);
         setSaveStatusText(`Tersimpan ke Cloud (${new Date().toLocaleTimeString('id-ID')})`);
-        addToast(`"${res.file.title}" berhasil disimpan ke Cloud Dashboard!`, 'success');
+        addToast(`"${res.file.title}" berhasil disimpan ke Cloud Dashboard (siap diedit kembali)!`, 'success');
       } catch (err) {
         if (err instanceof ApiError && err.requiresPremium) {
           setCloudSaveModalOpen(false);
@@ -2370,6 +2421,29 @@ export default function App() {
     async (file: CloudPdfFile) => {
       try {
         const res = await apiClient.getFileWithData(file.id);
+        if (res.file.sessionJson) {
+          try {
+            const parsed = JSON.parse(res.file.sessionJson) as SerializedDocumentPayload;
+            if (parsed && parsed.doc && Array.isArray(parsed.doc.pages) && parsed.doc.pages.length > 0) {
+              const restoredDoc = await rehydrateDocumentPayload(parsed, {
+                assignFreshIds: true,
+                cloudFileId: res.file.id,
+              });
+              setDocuments((prev) => [...prev, restoredDoc]);
+              setActiveDocId(restoredDoc.id);
+              setCurrentPage(1);
+              setActiveTool('edit');
+              setCompareMode(false);
+              setSelectedQrRef(null);
+              navigateTo('/');
+              setSaveStatusText(`Dimuat dari Cloud (${res.file.title})`);
+              addToast(`"${res.file.title}" dibuka dalam mode edit penuh!`, 'success');
+              return;
+            }
+          } catch {
+            // Fall through to PDF import fallback
+          }
+        }
         if (!res.file.pdfDataBase64) {
           addToast('Data PDF Cloud kosong atau rusak.', 'error');
           return;
@@ -2383,6 +2457,151 @@ export default function App() {
     },
     [navigateTo, handleImportPdfFile, addToast]
   );
+
+  const handleRefreshCloudSessions = useCallback(async () => {
+    if (!currentUser) return;
+    setCloudSessionsLoading(true);
+    setCloudSessionError(null);
+    try {
+      const res = await apiClient.listCloudSessions();
+      setCloudSessions(res.sessions || []);
+    } catch (err) {
+      setCloudSessionError(err instanceof ApiError ? err.message : 'Gagal memuat daftar Sesi Cloud.');
+    } finally {
+      setCloudSessionsLoading(false);
+    }
+  }, [currentUser]);
+
+  const handleOpenCloudSessionModal = useCallback(() => {
+    if (!activeDoc) return;
+    if (!currentUser) {
+      addToast('Silakan masuk atau daftar akun untuk menyimpan Sesi Kerja ke Cloud.', 'info');
+      handleOpenAuthModal('login');
+      return;
+    }
+    if (!checkFeatureAccess('cloud_save')) return;
+    setCloudSessionError(null);
+    setCloudSessionModalOpen(true);
+    void handleRefreshCloudSessions();
+  }, [activeDoc, currentUser, checkFeatureAccess, handleOpenAuthModal, handleRefreshCloudSessions, addToast]);
+
+  const handleSaveCloudSession = useCallback(
+    async (opts: { title: string; updateExisting: boolean }) => {
+      if (!activeDoc) return;
+      if (!checkFeatureAccess('cloud_save')) return;
+      setCloudSessionSaving(true);
+      setCloudSessionError(null);
+      try {
+        const payload = serializeWorkspaceSession({
+          docs: documents,
+          activeDocId,
+          currentPage,
+          zoom,
+          viewMode,
+        });
+        const sessionJson = JSON.stringify(payload);
+        const totalPages = documents.reduce((s, d) => s + d.pages.length, 0);
+        const thumbnailDataUrl = buildDocumentThumbnail(activeDoc);
+        const res = await apiClient.saveCloudSession({
+          sessionId: opts.updateExisting && activeCloudSessionId ? activeCloudSessionId : undefined,
+          title: opts.title,
+          tabCount: documents.length,
+          totalPages,
+          thumbnailDataUrl,
+          sessionJson,
+        });
+        setActiveCloudSessionId(res.session.id);
+        setCloudSessions((prev) => {
+          const without = prev.filter((x) => x.id !== res.session.id);
+          return [res.session, ...without];
+        });
+        setSaveStatusText(`Sesi Cloud tersimpan (${new Date().toLocaleTimeString('id-ID')})`);
+        addToast(`Sesi "${res.session.title}" berhasil disimpan ke Cloud!`, 'success');
+      } catch (err) {
+        if (err instanceof ApiError && err.requiresPremium) {
+          setCloudSessionModalOpen(false);
+          setBlockedFeatureKey(err.featureKey || 'cloud_save');
+          setPremiumModalOpen(true);
+        }
+        setCloudSessionError(err instanceof ApiError ? err.message : 'Gagal menyimpan Sesi Cloud.');
+      } finally {
+        setCloudSessionSaving(false);
+      }
+    },
+    [activeDoc, documents, activeDocId, currentPage, zoom, viewMode, activeCloudSessionId, checkFeatureAccess, addToast]
+  );
+
+  const handleRestoreCloudSession = useCallback(
+    async (sessionItem: CloudSessionItem) => {
+      setCloudSessionRestoringId(sessionItem.id);
+      setCloudSessionError(null);
+      try {
+        const res = await apiClient.getCloudSessionWithData(sessionItem.id);
+        if (!res.session.sessionJson) {
+          throw new Error('Data sesi Cloud kosong.');
+        }
+        const parsed = JSON.parse(res.session.sessionJson) as SerializedWorkspaceSession;
+        const restored = await rehydrateWorkspaceSession(parsed);
+        if (restored.docs.length === 0) {
+          throw new Error('Tidak ada dokumen di dalam sesi ini.');
+        }
+        setDocuments(restored.docs);
+        setActiveDocId(restored.activeDocId);
+        setCurrentPage(restored.currentPage);
+        setZoom(restored.zoom);
+        setViewMode(restored.viewMode);
+        setActiveTool('edit');
+        setCompareMode(false);
+        setSelectedQrRef(null);
+        setUndoStack([]);
+        setRedoStack([]);
+        setActiveCloudSessionId(res.session.id);
+        setCloudSessionModalOpen(false);
+        navigateTo('/');
+        setSaveStatusText(`Sesi "${res.session.title}" dipulihkan`);
+        addToast(`Sesi "${res.session.title}" dipulihkan (${restored.docs.length} tab, siap diedit)!`, 'success');
+      } catch (err) {
+        const msg = err instanceof ApiError || err instanceof Error ? err.message : 'Gagal memulihkan Sesi Cloud.';
+        setCloudSessionError(msg);
+        addToast(msg, 'error');
+      } finally {
+        setCloudSessionRestoringId(null);
+      }
+    },
+    [navigateTo, addToast]
+  );
+
+  const handleDeleteCloudSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        await apiClient.deleteCloudSession(sessionId);
+        setCloudSessions((prev) => prev.filter((x) => x.id !== sessionId));
+        if (activeCloudSessionId === sessionId) setActiveCloudSessionId(null);
+        addToast('Sesi Cloud dihapus.', 'success');
+      } catch (err) {
+        addToast(err instanceof ApiError ? err.message : 'Gagal menghapus Sesi Cloud.', 'error');
+      }
+    },
+    [activeCloudSessionId, addToast]
+  );
+
+  const handleSaveLocalSession = useCallback(async () => {
+    try {
+      const payload = serializeWorkspaceSession({
+        docs: documents,
+        activeDocId,
+        currentPage,
+        zoom,
+        viewMode,
+      });
+      await saveWorkspaceToLocalIdb(payload);
+      setSaveStatusText(`Tersimpan (${new Date().toLocaleTimeString('id-ID')})`);
+      addToast('Sesi kerja tersimpan di browser & siap dipulihkan.', 'success');
+    } catch {
+      setSaveStatusText(`Tersimpan ${new Date().toLocaleTimeString('id-ID')}`);
+      addToast('Dokumen tersimpan pada sesi kerja saat ini.', 'success');
+    }
+  }, [documents, activeDocId, currentPage, zoom, viewMode, addToast]);
 
   const handleEditSharedFile = useCallback(
     async (file: SharedPdfFile) => {
@@ -3041,6 +3260,7 @@ export default function App() {
         open={cloudSaveModalOpen}
         defaultTitle={activeDoc?.name || 'Dokumen PDF'}
         defaultPublic={cloudSaveDefaultPublic}
+        existingCloudFileId={activeDoc?.cloudFileId || null}
         pageCount={activeDoc?.pages.length || 1}
         saving={cloudSaving}
         savedFile={cloudSavedFile}
@@ -3052,6 +3272,28 @@ export default function App() {
           navigateTo('/dashboard');
         }}
         onToast={addToast}
+      />
+
+      <CloudSessionModal
+        open={cloudSessionModalOpen}
+        defaultTitle={activeDoc?.name || 'Sesi Kerja PDF'}
+        tabCount={documents.length}
+        totalPages={documents.reduce((s, d) => s + d.pages.length, 0)}
+        activeCloudSessionId={activeCloudSessionId}
+        saving={cloudSessionSaving}
+        loadingList={cloudSessionsLoading}
+        restoringId={cloudSessionRestoringId}
+        sessions={cloudSessions}
+        error={cloudSessionError}
+        onClose={() => setCloudSessionModalOpen(false)}
+        onRefresh={() => void handleRefreshCloudSessions()}
+        onSaveSession={(opts) => void handleSaveCloudSession(opts)}
+        onRestoreSession={(ses) => void handleRestoreCloudSession(ses)}
+        onDeleteSession={(id) => void handleDeleteCloudSession(id)}
+        onOpenDashboardSessions={() => {
+          setCloudSessionModalOpen(false);
+          navigateTo('/dashboard');
+        }}
       />
 
       <RewardedAdDownloadModal
@@ -3151,7 +3393,9 @@ export default function App() {
             setPremiumModalOpen(true);
           }}
           onOpenCloudSave={handleOpenCloudSave}
+          onOpenCloudSessionModal={handleOpenCloudSessionModal}
           onOpenCloudFileInEditor={handleOpenCloudFileInEditor}
+          onRestoreCloudSession={handleRestoreCloudSession}
           onUserUpdated={(u, msg) => {
             setCurrentUser(u);
             addToast(msg, 'success');
@@ -3411,10 +3655,8 @@ export default function App() {
             addToast('Klik pada halaman untuk menambahkan bentuk', 'info');
           }}
           onImportPdf={() => pdfFileInputRef.current?.click()}
-          onSave={() => {
-            setSaveStatusText(`Tersimpan ${new Date().toLocaleTimeString('id-ID')}`);
-            addToast('Dokumen tersimpan pada sesi kerja', 'success');
-          }}
+          onSave={() => void handleSaveLocalSession()}
+          onOpenCloudSession={handleOpenCloudSessionModal}
           onOpenCloudSave={handleOpenCloudSave}
           onOpenScannerModal={() => {
             if (!checkFeatureAccess('camera_scanner')) return;

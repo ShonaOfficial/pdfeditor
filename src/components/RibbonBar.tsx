@@ -91,6 +91,7 @@ interface RibbonBarProps {
   onSelectShape: (shape: ShapeKind) => void;
   onImportPdf: () => void;
   onSave: () => void;
+  onOpenCloudSession: () => void;
   onOpenCloudSave: () => void;
   onOpenScannerModal: () => void;
   onOpenExportModal: () => void;
@@ -295,6 +296,12 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               icon={<Save className="w-4 h-4" />}
               label="Simpan Sesi"
               onClick={props.onSave}
+            />
+            <RibbonBtn
+              icon={<FileClock className="w-4 h-4" />}
+              label="Sesi Cloud"
+              onClick={props.onOpenCloudSession}
+              emerald
             />
             <RibbonBtn
               icon={<CloudUpload className="w-4 h-4" />}

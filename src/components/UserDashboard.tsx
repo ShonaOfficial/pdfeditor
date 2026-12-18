@@ -9,6 +9,7 @@ import {
   Crown,
   Download,
   ExternalLink,
+  FileClock,
   FileText,
   FolderOpen,
   Globe,
@@ -28,6 +29,7 @@ import { ShareQrModal } from './ShareQrModal';
 import type {
   AppUser,
   CloudPdfFile,
+  CloudSessionItem,
   FeatureFlag,
   PlanPackage,
   PlanSettings,
@@ -45,7 +47,7 @@ import {
   getBaseReferencePackage,
 } from '../utils/apiClient';
 
-type DashboardTab = 'files' | 'plan' | 'vouchers';
+type DashboardTab = 'files' | 'sessions' | 'plan' | 'vouchers';
 
 interface UserDashboardProps {
   user: AppUser | null;
@@ -61,7 +63,9 @@ interface UserDashboardProps {
   onOpenLogin: () => void;
   onOpenPremiumModal: () => void;
   onOpenCloudSave: () => void;
+  onOpenCloudSessionModal: () => void;
   onOpenCloudFileInEditor: (file: CloudPdfFile) => Promise<void>;
+  onRestoreCloudSession: (session: CloudSessionItem) => Promise<void>;
   onUserUpdated: (user: AppUser, message: string) => void;
   onLogout: () => Promise<void>;
   onToast: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -81,21 +85,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   onOpenLogin,
   onOpenPremiumModal,
   onOpenCloudSave,
+  onOpenCloudSessionModal,
   onOpenCloudFileInEditor,
+  onRestoreCloudSession,
   onUserUpdated,
   onLogout,
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<DashboardTab>('files');
   const [files, setFiles] = useState<CloudPdfFile[]>([]);
+  const [sessions, setSessions] = useState<CloudSessionItem[]>([]);
   const [redemptions, setRedemptions] = useState<VoucherRedemption[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const [loadingSessions, setLoadingSessions] = useState(false);
   const [loadingRedemptions, setLoadingRedemptions] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'public' | 'private'>('all');
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
+  const [busySessionId, setBusySessionId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<string | null>(null);
   const [shareQrFile, setShareQrFile] = useState<CloudPdfFile | null>(null);
 
   // Voucher redeem form inside dashboard
@@ -118,6 +128,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     }
   }, [user]);
 
+  const loadSessions = useCallback(async () => {
+    if (!user) return;
+    setLoadingSessions(true);
+    try {
+      const res = await apiClient.listCloudSessions();
+      setSessions(res.sessions || []);
+    } catch {
+      // Keep quiet if unavailable
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, [user]);
+
   const loadRedemptions = useCallback(async () => {
     if (!user) return;
     setLoadingRedemptions(true);
@@ -134,12 +157,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   useEffect(() => {
     if (user) {
       void loadFiles();
+      void loadSessions();
       void loadRedemptions();
     } else {
       setFiles([]);
+      setSessions([]);
       setRedemptions([]);
     }
-  }, [user, loadFiles, loadRedemptions]);
+  }, [user, loadFiles, loadSessions, loadRedemptions]);
 
   const isPremium = user?.plan === 'premium' || user?.role === 'admin';
   const maxFiles = isPremium ? planSettings.premiumMaxFiles : planSettings.freeMaxFiles;
@@ -244,6 +269,29 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       await onOpenCloudFileInEditor(file);
     } finally {
       setBusyFileId(null);
+    }
+  };
+
+  const handleRestoreSessionItem = async (session: CloudSessionItem) => {
+    setBusySessionId(session.id);
+    try {
+      await onRestoreCloudSession(session);
+    } finally {
+      setBusySessionId(null);
+    }
+  };
+
+  const handleDeleteSessionItem = async (sessionId: string) => {
+    setBusySessionId(sessionId);
+    try {
+      await apiClient.deleteCloudSession(sessionId);
+      setSessions((prev) => prev.filter((x) => x.id !== sessionId));
+      setConfirmDeleteSessionId(null);
+      onToast('Sesi Cloud dihapus.', 'success');
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Gagal menghapus sesi Cloud.', 'error');
+    } finally {
+      setBusySessionId(null);
     }
   };
 
@@ -378,6 +426,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
   const navItems: Array<{ id: DashboardTab; label: string; icon: React.ReactNode }> = [
     { id: 'files', label: 'Dokumen Cloud', icon: <FolderOpen className="w-4 h-4" /> },
+    { id: 'sessions', label: 'Sesi Cloud', icon: <FileClock className="w-4 h-4" /> },
     { id: 'plan', label: 'Paket & Fitur', icon: <Crown className="w-4 h-4" /> },
     { id: 'vouchers', label: 'Voucher & Riwayat', icon: <Ticket className="w-4 h-4" /> },
   ];
@@ -694,9 +743,19 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                   </div>
                                 )}
                                 <div className="min-w-0">
-                                  <p className="font-semibold text-slate-900 dark:text-white truncate max-w-[240px]">
-                                    {file.title}
-                                  </p>
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="font-semibold text-slate-900 dark:text-white truncate max-w-[220px]">
+                                      {file.title}
+                                    </p>
+                                    {file.hasEditableSession && (
+                                      <span
+                                        title="Menyimpan struktur teks & anotasi sehingga bisa diedit kembali"
+                                        className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0"
+                                      >
+                                        Siap Edit
+                                      </span>
+                                    )}
+                                  </div>
                                   <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
                                     {file.fileName} · Diperbarui {formatDateId(file.updatedAt)}
                                   </p>
@@ -806,6 +865,158 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                     disabled={busy}
                                     onClick={() => setConfirmDeleteId(file.id)}
                                     title="Hapus dokumen"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* TAB 1b: CLOUD SESSIONS */}
+          {activeTab === 'sessions' && (
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Sesi Kerja Cloud ({sessions.length})
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Simpan seluruh tab editor, teks, stempel, tanda tangan &amp; anotasi agar bisa dilanjutkan kapan saja.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenCloudSessionModal}
+                    className="px-3.5 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    <span>Simpan Sesi Aktif</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadSessions()}
+                    title="Muat ulang"
+                    className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${loadingSessions ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              {loadingSessions && sessions.length === 0 ? (
+                <div className="p-6 space-y-3">
+                  {[1, 2].map((n) => (
+                    <div key={n} className="h-12 rounded-xl bg-slate-100 dark:bg-slate-800/70 animate-pulse" />
+                  ))}
+                </div>
+              ) : sessions.length === 0 ? (
+                <div className="p-12 text-center space-y-3">
+                  <FileClock className="w-8 h-8 text-slate-400 mx-auto" />
+                  <div>
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      Belum ada Sesi Kerja Cloud
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Gunakan tombol Simpan Sesi Cloud di editor untuk mencadangkan seluruh tab &amp; progres edit Anda ke Cloud.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenCloudSessionModal}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    <span>Simpan Sesi Sekarang</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-950/40">
+                        <th className="py-3 px-4">Nama Sesi</th>
+                        <th className="py-3 px-3 text-right">Tab</th>
+                        <th className="py-3 px-3 text-right">Total Hal</th>
+                        <th className="py-3 px-3 text-right">Ukuran</th>
+                        <th className="py-3 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                      {sessions.map((ses) => {
+                        const busy = busySessionId === ses.id;
+                        return (
+                          <tr
+                            key={ses.id}
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                          >
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3 min-w-0">
+                                {ses.thumbnailDataUrl ? (
+                                  <img
+                                    src={ses.thumbnailDataUrl}
+                                    alt={ses.title}
+                                    className="w-9 h-11 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0 bg-white"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-11 rounded bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+                                    <FileClock className="w-4 h-4" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-900 dark:text-white truncate max-w-[240px]">
+                                    {ses.title}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px]">
+                                    Disimpan {formatDateId(ses.updatedAt)}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {ses.tabCount}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {ses.totalPages}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                              {formatBytes(ses.sizeBytes)}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleRestoreSessionItem(ses)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-foxit-50 dark:bg-foxit-500/15 text-foxit-700 dark:text-foxit-300 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 font-semibold transition-colors disabled:opacity-50"
+                                >
+                                  {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Lanjutkan Edit'}
+                                </button>
+                                {confirmDeleteSessionId === ses.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteSessionItem(ses.id)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white font-semibold"
+                                  >
+                                    Hapus?
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setConfirmDeleteSessionId(ses.id)}
+                                    title="Hapus sesi"
                                     className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />

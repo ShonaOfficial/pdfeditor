@@ -12,114 +12,327 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function applyCssTextTransform(text: string, transform: string): string {
+  if (transform === 'uppercase') return text.toUpperCase();
+  if (transform === 'lowercase') return text.toLowerCase();
+  if (transform === 'capitalize') {
+    return text.replace(/(^|\s)(\S)/g, (_, sp: string, ch: string) => sp + ch.toUpperCase());
+  }
+  return text;
+}
+
+function getBorderRadii(cs: CSSStyleDeclaration, ratioX: number, w: number, h: number): [number, number, number, number] {
+  const cap = (v: number) => Math.max(0, Math.min(v, w / 2, h / 2));
+  return [
+    cap((parseFloat(cs.borderTopLeftRadius) || 0) * ratioX),
+    cap((parseFloat(cs.borderTopRightRadius) || 0) * ratioX),
+    cap((parseFloat(cs.borderBottomRightRadius) || 0) * ratioX),
+    cap((parseFloat(cs.borderBottomLeftRadius) || 0) * ratioX),
+  ];
+}
+
+function findFirstLineRect(el: HTMLElement): DOMRect | null {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n: Node | null = walker.nextNode();
+  while (n) {
+    const val = n.textContent || '';
+    const idx = val.search(/\S/);
+    if (idx >= 0) {
+      const range = document.createRange();
+      range.setStart(n, idx);
+      range.setEnd(n, idx + 1);
+      const rects = range.getClientRects();
+      if (rects.length > 0) return rects[0];
+    }
+    n = walker.nextNode();
+  }
+  return null;
+}
+
 /**
  * Render an HTML template page (non-imported) cleanly to a high-DPI 2D canvas
- * by walking its live DOM bounding rects — immune to html2canvas oklch() bugs.
+ * inside an isolated, unscaled, unrotated offscreen container so viewport zoom,
+ * page rotation, and Single Page view never distort font sizes or skip hidden pages.
  */
-function renderHtmlDomPageToCanvas(
-  pageEl: HTMLElement,
+async function renderHtmlDomPageToCanvas(
+  page: PdfPage,
   ctx: CanvasRenderingContext2D,
-  scaleX: number,
-  scaleY: number
-): void {
-  const pageRect = pageEl.getBoundingClientRect();
-  if (pageRect.width <= 0 || pageRect.height <= 0) return;
+  logicalW: number,
+  logicalH: number
+): Promise<void> {
+  try {
+    if (document.fonts?.ready) {
+      await document.fonts.ready;
+    }
+  } catch {
+    // Continue if FontFaceSet check fails
+  }
 
-  const domToLogicalX = (v: number) => ((v - pageRect.left) / pageRect.width) * (ctx.canvas.width / scaleX);
-  const domToLogicalY = (v: number) => ((v - pageRect.top) / pageRect.height) * (ctx.canvas.height / scaleY);
-  const ratioX = ctx.canvas.width / pageRect.width;
-  const ratioY = ctx.canvas.height / pageRect.height;
+  const liveEl = document.getElementById(`page-content-${page.id}`);
+  const htmlSource = liveEl ? liveEl.innerHTML : page.html || '';
 
-  // Draw white sheet background
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const host = document.createElement('div');
+  host.style.position = 'fixed';
+  host.style.left = '-100000px';
+  host.style.top = '0px';
+  host.style.width = `${logicalW}px`;
+  host.style.height = `${logicalH}px`;
+  host.style.background = '#ffffff';
+  host.style.color = '#1e293b';
+  host.style.margin = '0';
+  host.style.padding = '0';
+  host.style.overflow = 'hidden';
+  host.style.pointerEvents = 'none';
+  host.style.zIndex = '-9999';
+  host.style.transform = 'none';
 
-  // 1. Draw container backgrounds & borders
-  const elements = pageEl.querySelectorAll<HTMLElement>('*');
-  elements.forEach((el) => {
-    const cs = window.getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden') return;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
+  const layer = document.createElement('div');
+  layer.className = 'pdf-content-layer w-full h-full relative';
+  layer.innerHTML = htmlSource;
+  layer.querySelectorAll('.search-match-highlight, .search-match-active').forEach((node) => {
+    node.classList.remove('search-match-highlight', 'search-match-active');
+  });
+  host.appendChild(layer);
+  document.body.appendChild(host);
 
-    const x = domToLogicalX(r.left) * scaleX;
-    const y = domToLogicalY(r.top) * scaleY;
-    const w = r.width * ratioX;
-    const h = r.height * ratioY;
-
-    // Background fill
-    if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') {
-      ctx.save();
-      ctx.fillStyle = cs.backgroundColor;
-      const radius = parseFloat(cs.borderTopLeftRadius) * ratioX || 0;
-      if (radius > 0.5) {
-        ctx.beginPath();
-        ctx.roundRect(x, y, w, h, Math.min(radius, w / 2, h / 2));
-        ctx.fill();
-      } else {
-        ctx.fillRect(x, y, w, h);
-      }
-      ctx.restore();
+  try {
+    const pageRect = layer.getBoundingClientRect();
+    if (pageRect.width <= 0 || pageRect.height <= 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      return;
     }
 
-    // Borders
-    const drawSide = (bwStr: string, bc: string, x1: number, y1: number, x2: number, y2: number) => {
-      const bw = parseFloat(bwStr);
-      if (bw > 0 && bc && bc !== 'rgba(0, 0, 0, 0)' && bc !== 'transparent') {
+    const domToCanvasX = (v: number) => ((v - pageRect.left) / pageRect.width) * ctx.canvas.width;
+    const domToCanvasY = (v: number) => ((v - pageRect.top) / pageRect.height) * ctx.canvas.height;
+    const ratioX = ctx.canvas.width / pageRect.width;
+    const ratioY = ctx.canvas.height / pageRect.height;
+
+    // Draw white sheet background
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+
+    // 1. Draw container backgrounds, rounded borders, embedded images, and list markers
+    const elements = layer.querySelectorAll<HTMLElement>('*');
+    elements.forEach((el) => {
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.01) return;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+
+      const x = domToCanvasX(r.left);
+      const y = domToCanvasY(r.top);
+      const w = r.width * ratioX;
+      const h = r.height * ratioY;
+      const radii = getBorderRadii(cs, ratioX, w, h);
+      const hasRadius = radii.some((rv) => rv > 0.5);
+
+      // Background fill
+      if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') {
         ctx.save();
-        ctx.strokeStyle = bc;
-        ctx.lineWidth = bw * ratioX;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        ctx.restore();
-      }
-    };
-    drawSide(cs.borderTopWidth, cs.borderTopColor, x, y, x + w, y);
-    drawSide(cs.borderBottomWidth, cs.borderBottomColor, x, y + h, x + w, y + h);
-    drawSide(cs.borderLeftWidth, cs.borderLeftColor, x, y, x, y + h);
-    drawSide(cs.borderRightWidth, cs.borderRightColor, x + w, y, x + w, y + h);
-  });
-
-  // 2. Draw all visible text nodes at their exact browser-laid-out line positions
-  const walker = document.createTreeWalker(pageEl, NodeFilter.SHOW_TEXT);
-  let node: Node | null = walker.nextNode();
-  while (node) {
-    const textVal = node.textContent || '';
-    if (textVal.trim().length > 0 && node.parentElement) {
-      const parent = node.parentElement;
-      const cs = window.getComputedStyle(parent);
-      if (cs.display !== 'none' && cs.visibility !== 'hidden') {
-        const range = document.createRange();
-        const words = textVal.split(/(\s+)/);
-        let offset = 0;
-
-        ctx.save();
-        const fs = parseFloat(cs.fontSize) * ratioY;
-        ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${fs.toFixed(2)}px ${cs.fontFamily}`;
-        ctx.fillStyle = cs.color || '#1e293b';
-        ctx.textBaseline = 'top';
-
-        for (const token of words) {
-          const len = token.length;
-          if (token.trim().length > 0) {
-            range.setStart(node, offset);
-            range.setEnd(node, offset + len);
-            const rects = range.getClientRects();
-            if (rects.length > 0) {
-              const r = rects[0];
-              const tx = domToLogicalX(r.left) * scaleX;
-              const ty = domToLogicalY(r.top) * scaleY;
-              ctx.fillText(token, tx, ty);
-            }
-          }
-          offset += len;
+        ctx.fillStyle = cs.backgroundColor;
+        if (hasRadius) {
+          ctx.beginPath();
+          ctx.roundRect(x, y, w, h, radii);
+          ctx.fill();
+        } else {
+          ctx.fillRect(x, y, w, h);
         }
         ctx.restore();
       }
+
+      // Embedded <img> inside HTML page
+      if (el.tagName === 'IMG') {
+        const imgEl = el as HTMLImageElement;
+        if (imgEl.complete && imgEl.naturalWidth > 0) {
+          try {
+            ctx.save();
+            if (hasRadius) {
+              ctx.beginPath();
+              ctx.roundRect(x, y, w, h, radii);
+              ctx.clip();
+            }
+            ctx.drawImage(imgEl, x, y, w, h);
+            ctx.restore();
+          } catch {
+            // Skip tainted/unreadable images cleanly
+          }
+        }
+      }
+
+      // Borders (smooth rounded stroke when uniform, per-side otherwise)
+      const bwT = parseFloat(cs.borderTopWidth) || 0;
+      const bwB = parseFloat(cs.borderBottomWidth) || 0;
+      const bwL = parseFloat(cs.borderLeftWidth) || 0;
+      const bwR = parseFloat(cs.borderRightWidth) || 0;
+      const uniformWidth =
+        bwT > 0 && Math.abs(bwT - bwB) < 0.25 && Math.abs(bwT - bwL) < 0.25 && Math.abs(bwT - bwR) < 0.25;
+      const uniformColor =
+        cs.borderTopColor === cs.borderBottomColor &&
+        cs.borderTopColor === cs.borderLeftColor &&
+        cs.borderTopColor === cs.borderRightColor;
+
+      if (
+        uniformWidth &&
+        uniformColor &&
+        hasRadius &&
+        cs.borderTopColor !== 'rgba(0, 0, 0, 0)' &&
+        cs.borderTopColor !== 'transparent'
+      ) {
+        const bw = bwT * ratioX;
+        ctx.save();
+        ctx.strokeStyle = cs.borderTopColor;
+        ctx.lineWidth = bw;
+        ctx.beginPath();
+        ctx.roundRect(x + bw / 2, y + bw / 2, Math.max(0, w - bw), Math.max(0, h - bw), radii);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        const drawSide = (bw: number, bc: string, x1: number, y1: number, x2: number, y2: number) => {
+          if (bw > 0 && bc && bc !== 'rgba(0, 0, 0, 0)' && bc !== 'transparent') {
+            ctx.save();
+            ctx.strokeStyle = bc;
+            ctx.lineWidth = bw * ratioX;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        };
+        drawSide(bwT, cs.borderTopColor, x, y, x + w, y);
+        drawSide(bwB, cs.borderBottomColor, x, y + h, x + w, y + h);
+        drawSide(bwL, cs.borderLeftColor, x, y, x, y + h);
+        drawSide(bwR, cs.borderRightColor, x + w, y, x + w, y + h);
+      }
+
+      // List item markers (<ul> disc/circle/square & <ol> decimal)
+      if (el.tagName === 'LI' && cs.display === 'list-item' && cs.listStyleType !== 'none') {
+        const firstRect = findFirstLineRect(el);
+        const fsPx = parseFloat(cs.fontSize) * ratioY;
+        const markerY = firstRect
+          ? domToCanvasY(firstRect.top + firstRect.height * 0.5)
+          : y + fsPx * 0.65;
+        const markerX = (firstRect ? domToCanvasX(firstRect.left) : x) - fsPx * 0.72;
+
+        ctx.save();
+        ctx.fillStyle = cs.color || '#1e293b';
+        ctx.strokeStyle = cs.color || '#1e293b';
+        if (cs.listStyleType === 'decimal' && el.parentElement) {
+          const items = Array.from(el.parentElement.children).filter((c) => c.tagName === 'LI');
+          const idx = Math.max(1, items.indexOf(el) + 1);
+          ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${fsPx.toFixed(2)}px ${cs.fontFamily}`;
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${idx}.`, markerX + fsPx * 0.35, markerY);
+        } else if (cs.listStyleType === 'square') {
+          const sz = Math.max(3, fsPx * 0.3);
+          ctx.fillRect(markerX - sz / 2, markerY - sz / 2, sz, sz);
+        } else if (cs.listStyleType === 'circle') {
+          ctx.lineWidth = Math.max(1, ratioX);
+          ctx.beginPath();
+          ctx.arc(markerX, markerY, Math.max(2, fsPx * 0.16), 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(markerX, markerY, Math.max(2, fsPx * 0.17), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    });
+
+    // 2. Draw all visible text nodes at their exact 1:1 browser-laid-out line positions
+    const hasLetterSpacingProp = 'letterSpacing' in ctx;
+    const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    let node: Node | null = walker.nextNode();
+    while (node) {
+      const textVal = node.textContent || '';
+      if (textVal.trim().length > 0 && node.parentElement) {
+        const parent = node.parentElement;
+        const cs = window.getComputedStyle(parent);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) >= 0.01) {
+          const range = document.createRange();
+          const words = textVal.split(/(\s+)/);
+          let offset = 0;
+
+          ctx.save();
+          const fs = parseFloat(cs.fontSize) * ratioY;
+          ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${fs.toFixed(2)}px ${cs.fontFamily}`;
+          ctx.fillStyle = cs.color || '#1e293b';
+          ctx.textBaseline = 'top';
+          ctx.textAlign = 'left';
+
+          const lsPx = parseFloat(cs.letterSpacing);
+          if (hasLetterSpacingProp) {
+            (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = Number.isFinite(lsPx)
+              ? `${(lsPx * ratioX).toFixed(2)}px`
+              : '0px';
+          }
+
+          const hasUnderline = cs.textDecorationLine.includes('underline');
+          const hasStrike = cs.textDecorationLine.includes('line-through');
+
+          const paintSegment = (segText: string, rect: DOMRect) => {
+            if (!segText || rect.width <= 0 || rect.height <= 0) return;
+            const tx = domToCanvasX(rect.left);
+            const ty = domToCanvasY(rect.top);
+            const targetW = rect.width * ratioX;
+            const measuredW = ctx.measureText(segText).width;
+
+            if (targetW > 1 && measuredW > targetW * 1.01) {
+              ctx.save();
+              ctx.translate(tx, ty);
+              ctx.scale(targetW / measuredW, 1);
+              ctx.fillText(segText, 0, 0);
+              ctx.restore();
+            } else {
+              ctx.fillText(segText, tx, ty);
+            }
+
+            if (hasUnderline || hasStrike) {
+              ctx.save();
+              ctx.strokeStyle = cs.textDecorationColor || cs.color || '#1e293b';
+              ctx.lineWidth = Math.max(1, fs * 0.075);
+              const lineY = hasStrike ? ty + fs * 0.55 : ty + fs * 1.06;
+              ctx.beginPath();
+              ctx.moveTo(tx, lineY);
+              ctx.lineTo(tx + targetW, lineY);
+              ctx.stroke();
+              ctx.restore();
+            }
+          };
+
+          for (const token of words) {
+            const len = token.length;
+            if (token.trim().length > 0) {
+              range.setStart(node, offset);
+              range.setEnd(node, offset + len);
+              const rects = range.getClientRects();
+              if (rects.length === 1) {
+                paintSegment(applyCssTextTransform(token, cs.textTransform), rects[0]);
+              } else if (rects.length > 1) {
+                for (let ci = 0; ci < len; ci++) {
+                  const ch = token[ci];
+                  if (!ch.trim()) continue;
+                  range.setStart(node, offset + ci);
+                  range.setEnd(node, offset + ci + 1);
+                  const charRects = range.getClientRects();
+                  if (charRects.length > 0) {
+                    paintSegment(applyCssTextTransform(ch, cs.textTransform), charRects[0]);
+                  }
+                }
+              }
+            }
+            offset += len;
+          }
+          ctx.restore();
+        }
+      }
+      node = walker.nextNode();
     }
-    node = walker.nextNode();
+  } finally {
+    host.remove();
   }
 }
 
@@ -420,13 +633,7 @@ export async function renderPageToExportCanvas(
     scaleX = dpiScale;
     scaleY = dpiScale;
 
-    const contentEl = document.getElementById(`page-content-${page.id}`);
-    if (contentEl) {
-      renderHtmlDomPageToCanvas(contentEl, ctx, scaleX, scaleY);
-    } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-    }
+    await renderHtmlDomPageToCanvas(page, ctx, logicalW, logicalH);
 
     await drawOverlaysAndDecorations(ctx, page, pageIndex, totalPages, watermark, headerFooter, scaleX, scaleY);
   }
@@ -732,7 +939,7 @@ export async function exportDocumentToBase64(
       doc.pages.length,
       doc.watermark,
       doc.headerFooter,
-      0.85
+      0.92
     );
 
     if (pageIndex === 0) {
@@ -746,11 +953,11 @@ export async function exportDocumentToBase64(
         tCtx.fillStyle = '#ffffff';
         tCtx.fillRect(0, 0, thumbW, thumbH);
         tCtx.drawImage(finalCanvas, 0, 0, thumbW, thumbH);
-        thumbnailDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.72);
+        thumbnailDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.78);
       }
     }
 
-    const imgData = finalCanvas.toDataURL('image/jpeg', 0.88);
+    const imgData = finalCanvas.toDataURL('image/jpeg', 0.93);
     const orient = outW > outH ? 'l' : 'p';
 
     if (pageIndex === 0) {

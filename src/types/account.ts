@@ -91,9 +91,24 @@ export interface CloudPdfFile {
   isPublic: boolean;
   allowDownload: boolean;
   shareViews: number;
+  hasEditableSession?: boolean;
   createdAt: string;
   updatedAt: string;
   pdfDataBase64?: string;
+  sessionJson?: string;
+}
+
+export interface CloudSessionItem {
+  id: string;
+  userId: string;
+  title: string;
+  tabCount: number;
+  totalPages: number;
+  sizeBytes: number;
+  thumbnailDataUrl: string;
+  createdAt: string;
+  updatedAt: string;
+  sessionJson?: string;
 }
 
 export interface SharedPdfFile {

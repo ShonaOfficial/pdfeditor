@@ -97,11 +97,26 @@ interface PdfFileRow {
   page_count: number;
   size_bytes: number;
   pdf_data_base64?: string;
+  session_json?: string;
+  has_editable_session?: number;
   thumbnail_data_url: string | null;
   share_token: string;
   is_public: number;
   allow_download: number;
   share_views: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CloudSessionRow {
+  id: string;
+  user_id: string;
+  title: string;
+  tab_count: number;
+  total_pages: number;
+  size_bytes: number;
+  thumbnail_data_url: string | null;
+  session_json?: string;
   created_at: string;
   updated_at: string;
 }
@@ -163,6 +178,7 @@ const SCHEMA_STATEMENTS: string[] = [
     page_count INTEGER NOT NULL DEFAULT 1,
     size_bytes INTEGER NOT NULL DEFAULT 0,
     pdf_data_base64 TEXT NOT NULL,
+    session_json TEXT DEFAULT '',
     thumbnail_data_url TEXT DEFAULT '',
     share_token TEXT NOT NULL UNIQUE,
     is_public INTEGER NOT NULL DEFAULT 0,
@@ -174,6 +190,20 @@ const SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_pdf_files_user_id ON pdf_files(user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_pdf_files_share_token ON pdf_files(share_token)`,
+  `CREATE TABLE IF NOT EXISTS cloud_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    tab_count INTEGER NOT NULL DEFAULT 1,
+    total_pages INTEGER NOT NULL DEFAULT 1,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    thumbnail_data_url TEXT DEFAULT '',
+    session_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_cloud_sessions_user_id ON cloud_sessions(user_id)`,
   `CREATE TABLE IF NOT EXISTS feature_flags (
     feature_key TEXT PRIMARY KEY,
     label TEXT NOT NULL,
@@ -458,6 +488,11 @@ async function ensureSchema(env: WorkerEnv): Promise<void> {
   }
   if (!featureColNames.has('ad_unlock_minutes')) {
     await rawQuery(env, `ALTER TABLE feature_flags ADD COLUMN ad_unlock_minutes INTEGER NOT NULL DEFAULT 60`);
+  }
+  const pdfColsRes = await rawQuery<{ name: string }>(env, `PRAGMA table_info(pdf_files)`);
+  const pdfColNames = new Set((pdfColsRes.rows || []).map((c) => c.name));
+  if (!pdfColNames.has('session_json')) {
+    await rawQuery(env, `ALTER TABLE pdf_files ADD COLUMN session_json TEXT DEFAULT ''`);
   }
   await rawQuery(
     env,
@@ -791,6 +826,21 @@ function mapPdfMeta(r: PdfFileRow) {
     isPublic: Boolean(r.is_public),
     allowDownload: Boolean(r.allow_download),
     shareViews: Number(r.share_views),
+    hasEditableSession: Boolean(r.has_editable_session ?? (r.session_json && r.session_json.length > 2)),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function mapCloudSessionMeta(r: CloudSessionRow) {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    title: r.title,
+    tabCount: Number(r.tab_count),
+    totalPages: Number(r.total_pages),
+    sizeBytes: Number(r.size_bytes),
+    thumbnailDataUrl: r.thumbnail_data_url || '',
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -2549,7 +2599,9 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       const rows = await sqlQuery<PdfFileRow>(
         env,
         `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
-                share_token, is_public, allow_download, share_views, created_at, updated_at
+                share_token, is_public, allow_download, share_views,
+                CASE WHEN LENGTH(COALESCE(session_json, '')) > 2 THEN 1 ELSE 0 END AS has_editable_session,
+                created_at, updated_at
          FROM pdf_files WHERE user_id = ? ORDER BY updated_at DESC`,
         [auth.user!.id],
       );
@@ -2568,6 +2620,8 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       const fileName = sanitizeFilenameForHeader(typeof body.fileName === 'string' ? body.fileName : `${title}.pdf`);
       const pageCount = Math.max(1, Math.min(500, Number(body.pageCount || 1)));
       const pdfDataBase64 = typeof body.pdfDataBase64 === 'string' ? body.pdfDataBase64.trim() : '';
+      const rawSessionJson = typeof body.sessionJson === 'string' ? body.sessionJson.trim() : '';
+      const sessionJson = rawSessionJson.length <= 8_000_000 ? rawSessionJson : '';
       const thumbnailDataUrl =
         typeof body.thumbnailDataUrl === 'string' && body.thumbnailDataUrl.startsWith('data:image/')
           ? body.thumbnailDataUrl.slice(0, 250_000)
@@ -2604,14 +2658,16 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
             env,
             `UPDATE pdf_files
              SET title = ?, file_name = ?, page_count = ?, size_bytes = ?, pdf_data_base64 = ?,
-                 thumbnail_data_url = ?, is_public = ?, allow_download = ?, updated_at = datetime('now')
+                 session_json = ?, thumbnail_data_url = ?, is_public = ?, allow_download = ?, updated_at = datetime('now')
              WHERE id = ?`,
-            [title, fileName, pageCount, sizeBytes, pdfDataBase64, thumbnailDataUrl, isPublic ? 1 : 0, allowDownload ? 1 : 0, owned.id],
+            [title, fileName, pageCount, sizeBytes, pdfDataBase64, sessionJson, thumbnailDataUrl, isPublic ? 1 : 0, allowDownload ? 1 : 0, owned.id],
           );
           const updated = await sqlQueryOne<PdfFileRow>(
             env,
             `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
-                    share_token, is_public, allow_download, share_views, created_at, updated_at
+                    share_token, is_public, allow_download, share_views,
+                    CASE WHEN LENGTH(COALESCE(session_json, '')) > 2 THEN 1 ELSE 0 END AS has_editable_session,
+                    created_at, updated_at
              FROM pdf_files WHERE id = ?`,
             [owned.id],
           );
@@ -2634,14 +2690,16 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       const shareToken = randomBase64Url(12);
       await sqlExecute(
         env,
-        `INSERT INTO pdf_files (id, user_id, title, file_name, page_count, size_bytes, pdf_data_base64, thumbnail_data_url, share_token, is_public, allow_download)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [fileId, user.id, title || 'Dokumen PDF', fileName, pageCount, sizeBytes, pdfDataBase64, thumbnailDataUrl, shareToken, isPublic ? 1 : 0, allowDownload ? 1 : 0],
+        `INSERT INTO pdf_files (id, user_id, title, file_name, page_count, size_bytes, pdf_data_base64, session_json, thumbnail_data_url, share_token, is_public, allow_download)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [fileId, user.id, title || 'Dokumen PDF', fileName, pageCount, sizeBytes, pdfDataBase64, sessionJson, thumbnailDataUrl, shareToken, isPublic ? 1 : 0, allowDownload ? 1 : 0],
       );
       const created = await sqlQueryOne<PdfFileRow>(
         env,
         `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
-                share_token, is_public, allow_download, share_views, created_at, updated_at
+                share_token, is_public, allow_download, share_views,
+                CASE WHEN LENGTH(COALESCE(session_json, '')) > 2 THEN 1 ELSE 0 END AS has_editable_session,
+                created_at, updated_at
          FROM pdf_files WHERE id = ?`,
         [fileId],
       );
@@ -2659,7 +2717,13 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       if (row.user_id !== user.id && user.role !== 'admin') return jsonResponse({ error: 'Anda tidak memiliki akses ke file ini.' }, 403);
 
       if (method === 'GET') {
-        return jsonResponse({ file: { ...mapPdfMeta(row), pdfDataBase64: row.pdf_data_base64 || '' } });
+        return jsonResponse({
+          file: {
+            ...mapPdfMeta(row),
+            pdfDataBase64: row.pdf_data_base64 || '',
+            sessionJson: row.session_json || '',
+          },
+        });
       }
       if (method === 'PATCH') {
         const body = await readJsonBody(request);
@@ -2679,7 +2743,9 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         const updated = await sqlQueryOne<PdfFileRow>(
           env,
           `SELECT id, user_id, title, file_name, page_count, size_bytes, thumbnail_data_url,
-                  share_token, is_public, allow_download, share_views, created_at, updated_at
+                  share_token, is_public, allow_download, share_views,
+                  CASE WHEN LENGTH(COALESCE(session_json, '')) > 2 THEN 1 ELSE 0 END AS has_editable_session,
+                  created_at, updated_at
            FROM pdf_files WHERE id = ?`,
           [fileId],
         );
@@ -2687,6 +2753,127 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       }
       if (method === 'DELETE') {
         await sqlExecute(env, `DELETE FROM pdf_files WHERE id = ?`, [fileId]);
+        return jsonResponse({ ok: true });
+      }
+    }
+
+    // 6b. User Cloud Workspace Sessions (/api/sessions)
+    if (path === '/api/sessions' && method === 'GET') {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const rows = await sqlQuery<CloudSessionRow>(
+        env,
+        `SELECT id, user_id, title, tab_count, total_pages, size_bytes, thumbnail_data_url, created_at, updated_at
+         FROM cloud_sessions WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100`,
+        [auth.user!.id],
+      );
+      return jsonResponse({ sessions: rows.map(mapCloudSessionMeta) });
+    }
+
+    if (path === '/api/sessions' && method === 'POST') {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const user = auth.user!;
+      const access = await checkFeatureAllowed(env, user, 'cloud_save');
+      if (!access.allowed) return jsonResponse({ error: access.reason, requiresPremium: true, featureKey: 'cloud_save' }, 403);
+
+      const body = await readJsonBody(request);
+      const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 180) : 'Sesi Kerja PDF';
+      const tabCount = Math.max(1, Math.min(50, Number(body.tabCount || 1)));
+      const totalPages = Math.max(1, Math.min(500, Number(body.totalPages || 1)));
+      const sessionJson = typeof body.sessionJson === 'string' ? body.sessionJson.trim() : '';
+      const thumbnailDataUrl =
+        typeof body.thumbnailDataUrl === 'string' && body.thumbnailDataUrl.startsWith('data:image/')
+          ? body.thumbnailDataUrl.slice(0, 250_000)
+          : '';
+      const existingId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+
+      if (!sessionJson || sessionJson.length < 16) {
+        return jsonResponse({ error: 'Data sesi kerja tidak valid.' }, 400);
+      }
+
+      const sizeBytes = new TextEncoder().encode(sessionJson).length;
+      const settings = mapPlanSettings(await sqlQueryOne<PlanSettingsRow>(env, `SELECT * FROM plan_settings WHERE id = 1`));
+      const effectivePlan = normalizeEffectivePlan(user);
+      const maxFileMb = effectivePlan === 'premium' ? settings.premiumMaxFileMb : settings.freeMaxFileMb;
+      const maxSessions = effectivePlan === 'premium' ? Math.max(30, settings.premiumMaxFiles) : Math.max(5, settings.freeMaxFiles);
+      if (sizeBytes > maxFileMb * 1024 * 1024) {
+        return jsonResponse(
+          {
+            error: `Ukuran sesi melebihi batas paket ${effectivePlan === 'premium' ? 'Premium' : 'Free'} (${maxFileMb} MB).`,
+            requiresPremium: effectivePlan === 'free',
+          },
+          413,
+        );
+      }
+
+      if (existingId) {
+        const owned = await sqlQueryOne<CloudSessionRow>(env, `SELECT id, user_id FROM cloud_sessions WHERE id = ?`, [existingId]);
+        if (owned && (owned.user_id === user.id || user.role === 'admin')) {
+          await sqlExecute(
+            env,
+            `UPDATE cloud_sessions
+             SET title = ?, tab_count = ?, total_pages = ?, size_bytes = ?, thumbnail_data_url = ?, session_json = ?, updated_at = datetime('now')
+             WHERE id = ?`,
+            [title, tabCount, totalPages, sizeBytes, thumbnailDataUrl, sessionJson, owned.id],
+          );
+          const updated = await sqlQueryOne<CloudSessionRow>(
+            env,
+            `SELECT id, user_id, title, tab_count, total_pages, size_bytes, thumbnail_data_url, created_at, updated_at
+             FROM cloud_sessions WHERE id = ?`,
+            [owned.id],
+          );
+          return jsonResponse({ session: updated ? mapCloudSessionMeta(updated) : null });
+        }
+      }
+
+      const countRow = await sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM cloud_sessions WHERE user_id = ?`, [user.id]);
+      if (Number(countRow?.total || 0) >= maxSessions && user.role !== 'admin') {
+        return jsonResponse(
+          {
+            error: `Kuota Sesi Cloud penuh (${maxSessions} sesi). Hapus sesi lama atau perbarui sesi yang sudah ada.`,
+            requiresPremium: effectivePlan === 'free',
+          },
+          403,
+        );
+      }
+
+      const sessionId = `ses_${crypto.randomUUID()}`;
+      await sqlExecute(
+        env,
+        `INSERT INTO cloud_sessions (id, user_id, title, tab_count, total_pages, size_bytes, thumbnail_data_url, session_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [sessionId, user.id, title, tabCount, totalPages, sizeBytes, thumbnailDataUrl, sessionJson],
+      );
+      const created = await sqlQueryOne<CloudSessionRow>(
+        env,
+        `SELECT id, user_id, title, tab_count, total_pages, size_bytes, thumbnail_data_url, created_at, updated_at
+         FROM cloud_sessions WHERE id = ?`,
+        [sessionId],
+      );
+      return jsonResponse({ session: created ? mapCloudSessionMeta(created) : null }, 201);
+    }
+
+    const sessionIdMatch = path.match(/^\/api\/sessions\/([^/]+)$/);
+    if (sessionIdMatch) {
+      const err = checkAuthAndOrigin(request, env, auth);
+      if (err) return err;
+      const user = auth.user!;
+      const sessionId = decodeURIComponent(sessionIdMatch[1]);
+      const row = await sqlQueryOne<CloudSessionRow>(env, `SELECT * FROM cloud_sessions WHERE id = ?`, [sessionId]);
+      if (!row) return jsonResponse({ error: 'Sesi Cloud tidak ditemukan.' }, 404);
+      if (row.user_id !== user.id && user.role !== 'admin') return jsonResponse({ error: 'Anda tidak memiliki akses ke sesi ini.' }, 403);
+
+      if (method === 'GET') {
+        return jsonResponse({
+          session: {
+            ...mapCloudSessionMeta(row),
+            sessionJson: row.session_json || '',
+          },
+        });
+      }
+      if (method === 'DELETE') {
+        await sqlExecute(env, `DELETE FROM cloud_sessions WHERE id = ?`, [sessionId]);
         return jsonResponse({ ok: true });
       }
     }
@@ -3290,7 +3477,7 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
       }
 
       if (method === 'GET' && path === '/api/admin/database') {
-        const tableNames = ['users', 'sessions', 'pdf_files', 'feature_flags', 'vouchers', 'voucher_redemptions', 'plan_settings', 'plan_packages'];
+        const tableNames = ['users', 'sessions', 'pdf_files', 'cloud_sessions', 'feature_flags', 'vouchers', 'voucher_redemptions', 'plan_settings', 'plan_packages', 'contact_messages'];
         const tables: Array<{ name: string; count: number }> = [];
         for (const name of tableNames) {
           const row = await sqlQueryOne<{ total: number }>(env, `SELECT COUNT(*) AS total FROM ${name}`);

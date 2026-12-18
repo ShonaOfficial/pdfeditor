@@ -5,6 +5,7 @@ import type {
   BaseReferencePackageInfo,
   BootstrapResponse,
   CloudPdfFile,
+  CloudSessionItem,
   FeatureFlag,
   PackageSavingsInfo,
   PlanPackage,
@@ -650,6 +651,7 @@ export const apiClient = {
     fileName: string;
     pageCount: number;
     pdfDataBase64: string;
+    sessionJson?: string;
     thumbnailDataUrl?: string;
     isPublic: boolean;
     allowDownload: boolean;
@@ -673,6 +675,35 @@ export const apiClient = {
 
   deleteCloudFile(fileId: string): Promise<{ ok: boolean }> {
     return apiRequest<{ ok: boolean }>(`/api/files/${encodeURIComponent(fileId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // User Cloud Workspace Sessions
+  listCloudSessions(): Promise<{ sessions: CloudSessionItem[] }> {
+    return apiRequest<{ sessions: CloudSessionItem[] }>('/api/sessions');
+  },
+
+  getCloudSessionWithData(sessionId: string): Promise<{ session: CloudSessionItem }> {
+    return apiRequest<{ session: CloudSessionItem }>(`/api/sessions/${encodeURIComponent(sessionId)}`);
+  },
+
+  saveCloudSession(payload: {
+    sessionId?: string;
+    title: string;
+    tabCount: number;
+    totalPages: number;
+    thumbnailDataUrl?: string;
+    sessionJson: string;
+  }): Promise<{ session: CloudSessionItem }> {
+    return apiRequest<{ session: CloudSessionItem }>('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteCloudSession(sessionId: string): Promise<{ ok: boolean }> {
+    return apiRequest<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'DELETE',
     });
   },

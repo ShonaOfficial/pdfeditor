@@ -7,12 +7,13 @@ interface CloudSaveModalProps {
   open: boolean;
   defaultTitle: string;
   defaultPublic?: boolean;
+  existingCloudFileId?: string | null;
   pageCount: number;
   saving: boolean;
   savedFile: CloudPdfFile | null;
   error: string | null;
   onClose: () => void;
-  onSave: (opts: { title: string; isPublic: boolean; allowDownload: boolean }) => void;
+  onSave: (opts: { title: string; isPublic: boolean; allowDownload: boolean; overwriteExisting?: boolean }) => void;
   onOpenDashboard: () => void;
   onToast?: (message: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -21,6 +22,7 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
   open,
   defaultTitle,
   defaultPublic = false,
+  existingCloudFileId = null,
   pageCount,
   saving,
   savedFile,
@@ -33,14 +35,16 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
   const [title, setTitle] = useState(defaultTitle);
   const [isPublic, setIsPublic] = useState(defaultPublic);
   const [allowDownload, setAllowDownload] = useState(true);
+  const [overwriteExisting, setOverwriteExisting] = useState(Boolean(existingCloudFileId));
 
   useEffect(() => {
     if (open) {
       setTitle(defaultTitle.replace(/\.pdf$/i, ''));
       setIsPublic(Boolean(defaultPublic));
       setAllowDownload(true);
+      setOverwriteExisting(Boolean(existingCloudFileId));
     }
-  }, [open, defaultTitle, defaultPublic]);
+  }, [open, defaultTitle, defaultPublic, existingCloudFileId]);
 
   if (!open) return null;
 
@@ -126,7 +130,12 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                onSave({ title: title.trim() || 'Dokumen PDF', isPublic, allowDownload });
+                onSave({
+                  title: title.trim() || 'Dokumen PDF',
+                  isPublic,
+                  allowDownload,
+                  overwriteExisting: Boolean(existingCloudFileId && overwriteExisting),
+                });
               }}
               className="space-y-4"
             >
@@ -145,6 +154,25 @@ export const CloudSaveModal: React.FC<CloudSaveModalProps> = ({
               </div>
 
               <div className="space-y-2.5 pt-1">
+                {existingCloudFileId && (
+                  <label className="flex items-start gap-3 p-3 rounded-xl border border-foxit-200 dark:border-foxit-500/30 bg-foxit-50/40 dark:bg-foxit-500/10 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={overwriteExisting}
+                      onChange={(e) => setOverwriteExisting(e.target.checked)}
+                      className="mt-0.5 accent-foxit-500"
+                    />
+                    <div className="text-xs">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        Perbarui File Cloud yang Sedang Diedit
+                      </span>
+                      <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                        Matikan centang jika ingin menyimpan sebagai file PDF baru di Cloud Dashboard.
+                      </p>
+                    </div>
+                  </label>
+                )}
+
                 <label className="flex items-start gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
                   <input
                     type="checkbox"

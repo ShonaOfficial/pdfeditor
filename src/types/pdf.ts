@@ -260,6 +260,7 @@ export interface HeaderFooterConfig {
 export interface PdfDocument {
   id: string;
   name: string;
+  cloudFileId?: string;
   watermark: WatermarkConfig;
   headerFooter: HeaderFooterConfig;
   metadata: PdfMetadataConfig;
