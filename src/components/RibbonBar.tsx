@@ -34,6 +34,7 @@ import {
   PenTool,
   Pencil,
   Percent,
+  Printer,
   QrCode,
   Redo2,
   RefreshCw,
@@ -87,6 +88,7 @@ interface RibbonBarProps {
   onImportPdf: () => void;
   onOpenScannerModal: () => void;
   onOpenExportModal: () => void;
+  onPrint: () => void;
   onOpenShareModal: () => void;
   onOpenCompressModal: () => void;
   onToggleCompareMode: () => void;
@@ -292,6 +294,11 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               icon={<Download className="w-4 h-4" />}
               label="Ekspor"
               onClick={props.onOpenExportModal}
+            />
+            <RibbonBtn
+              icon={<Printer className="w-4 h-4" />}
+              label="Cetak"
+              onClick={props.onPrint}
             />
             <RibbonBtn
               icon={<Share2 className="w-4 h-4" />}

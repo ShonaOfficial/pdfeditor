@@ -4,13 +4,13 @@ import {
   Clock,
   CloudUpload,
   FileText,
+  Gem,
   LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
   Moon,
   Plus,
-  Printer,
   Save,
   Search,
   Shield,
@@ -40,7 +40,6 @@ interface HeaderBarProps {
   onToggleLeftSidebar: () => void;
   onSave: () => void;
   onToggleFind: () => void;
-  onPrint: () => void;
   onSwitchDoc: (id: string) => void;
   onCloseDoc: (id: string) => void;
   onCreateNewDoc: () => void;
@@ -65,7 +64,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onToggleLeftSidebar,
   onSave,
   onToggleFind,
-  onPrint,
   onSwitchDoc,
   onCloseDoc,
   onCreateNewDoc,
@@ -122,15 +120,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
           <div className="lg:hidden w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
 
-          <div className="flex items-center gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
-            <div className="hidden sm:block w-24 h-3.5 rounded-full skeleton-shimmer" />
+            <div className="w-14 sm:w-20 h-3.5 rounded-full skeleton-shimmer" />
           </div>
 
           <div className="flex items-center gap-1 min-w-0">
-            <div className="hidden sm:block w-8 h-8 rounded-xl skeleton-shimmer shrink-0" />
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
-            <div className="hidden xl:block w-8 h-8 rounded-xl skeleton-shimmer shrink-0" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
           </div>
         </div>
 
@@ -140,7 +137,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="w-16 h-7 rounded-full skeleton-shimmer shrink-0" />
         </div>
 
-        {/* Right Skeleton: Cloud, Profile Avatar Pill & Theme */}
+        {/* Right Skeleton: Cloud, Profile Avatar Pill, Theme & Plan Label */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <div className="hidden sm:block w-9 xl:w-28 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
@@ -149,6 +146,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <div className="w-3 h-3 rounded-full skeleton-shimmer shrink-0" />
           </div>
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
+          <div className="w-11 sm:w-14 h-5 rounded-full skeleton-shimmer shrink-0" />
         </div>
       </div>
     );
@@ -167,7 +165,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <Menu className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 min-w-0 shrink-0">
           {branding.logoUrl && !logoFailed ? (
             <img
               src={branding.logoUrl}
@@ -180,17 +178,18 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               <FileText className="w-4 h-4" />
             </div>
           )}
-          <span className="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap hidden sm:inline">
-            {branding.siteName}
+          <span className="font-extrabold text-[13px] sm:text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap max-w-[82px] sm:max-w-none truncate">
+            {branding.siteName || 'PurrPDF'}
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
             type="button"
             onClick={onSave}
             title="Simpan Sesi (Ctrl+S)"
-            className="hidden sm:inline-flex p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
+            aria-label="Simpan Sesi"
+            className="inline-flex p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
           >
             <Save className="w-4 h-4" />
           </button>
@@ -198,17 +197,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             type="button"
             onClick={onToggleFind}
             title="Cari & Ganti (Ctrl+F)"
+            aria-label="Cari dan Ganti"
             className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
           >
             <Search className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onPrint}
-            title="Cetak (Ctrl+P)"
-            className="hidden xl:inline-flex p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-          >
-            <Printer className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -461,6 +453,31 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
+
+        {/* Top-Right Corner Account Plan Label (FREE / PREMIUM) */}
+        {isPremium ? (
+          <button
+            type="button"
+            onClick={onOpenPremium}
+            title="Akun Premium Aktif — Klik untuk info paket & voucher"
+            className="relative overflow-hidden inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-gradient-to-r from-slate-950 via-amber-950 to-stone-950 border border-amber-400/65 ring-1 ring-inset ring-amber-200/20 shadow-[0_2px_10px_-2px_rgba(245,158,11,0.45)] hover:shadow-[0_2px_14px_-1px_rgba(245,158,11,0.65)] text-[9px] sm:text-[10px] font-extrabold uppercase tracking-[0.12em] leading-none transition-all whitespace-nowrap shrink-0"
+          >
+            <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber-200/70 to-transparent" />
+            <Gem className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+            <span className="bg-gradient-to-r from-amber-100 via-yellow-300 to-amber-200 bg-clip-text text-transparent">
+              PREMIUM
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenPremium}
+            title="Akun Free — Klik untuk upgrade Premium atau tukar voucher"
+            className="inline-flex items-center px-2 py-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider leading-none transition-colors whitespace-nowrap shrink-0"
+          >
+            FREE
+          </button>
+        )}
       </div>
     </div>
   );

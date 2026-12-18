@@ -3219,7 +3219,6 @@ export default function App() {
               return !prev;
             });
           }}
-          onPrint={() => window.print()}
           onSwitchDoc={(id) => {
             setActiveDocId(id);
             setCurrentPage(1);
@@ -3373,6 +3372,7 @@ export default function App() {
             setScannerModalOpen(true);
           }}
           onOpenExportModal={() => setExportModalOpen(true)}
+          onPrint={() => window.print()}
           onOpenShareModal={handleOpenShareModal}
           onOpenCompressModal={() => {
             if (!checkFeatureAccess('compress_pdf')) return;
