@@ -5,20 +5,20 @@ import {
   CloudUpload,
   FileText,
   Gem,
+  HelpCircle,
   LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
   Moon,
   Plus,
-  Save,
   Search,
   Shield,
   Sun,
   Ticket,
   X,
 } from 'lucide-react';
-import type { AppUser, SiteBranding } from '../types/account';
+import type { AppUser, InfoPageKey, SiteBranding } from '../types/account';
 import type { PdfDocument } from '../types/pdf';
 import { formatRemainingCountdown } from '../utils/apiClient';
 
@@ -38,13 +38,13 @@ interface HeaderBarProps {
   nowMs?: number;
   isLoading?: boolean;
   onToggleLeftSidebar: () => void;
-  onSave: () => void;
   onToggleFind: () => void;
   onSwitchDoc: (id: string) => void;
   onCloseDoc: (id: string) => void;
   onCreateNewDoc: () => void;
   onOpenCloudSave: () => void;
   onOpenPremium: () => void;
+  onOpenInfoPage: (page: InfoPageKey) => void;
   onOpenLogin: (tab?: 'login' | 'register') => void;
   onOpenDashboard: () => void;
   onOpenAdmin: () => void;
@@ -62,13 +62,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   nowMs = Date.now(),
   isLoading = false,
   onToggleLeftSidebar,
-  onSave,
   onToggleFind,
   onSwitchDoc,
   onCloseDoc,
   onCreateNewDoc,
   onOpenCloudSave,
   onOpenPremium,
+  onOpenInfoPage,
   onOpenLogin,
   onOpenDashboard,
   onOpenAdmin,
@@ -120,17 +120,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
           <div className="lg:hidden w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
 
-          <div className="flex items-center gap-1.5 sm:gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 pr-1 shrink-0">
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
             <div className="inline-flex items-start gap-0.5">
               <div className="w-14 sm:w-18 h-3.5 rounded-full skeleton-shimmer" />
               <div className="-mt-1 w-8 sm:w-10 h-3 rounded-full skeleton-shimmer shrink-0" />
             </div>
-          </div>
-
-          <div className="flex items-center gap-1 min-w-0">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
           </div>
         </div>
 
@@ -140,8 +135,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="w-16 h-7 rounded-full skeleton-shimmer shrink-0" />
         </div>
 
-        {/* Right Skeleton: Cloud, Profile Avatar Pill & Theme */}
+        {/* Right Skeleton: Search, Cloud, Profile Avatar Pill & Theme */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="hidden sm:block w-9 xl:w-28 h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
             <div className="w-6 h-6 rounded-lg skeleton-shimmer shrink-0" />
@@ -167,7 +163,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <Menu className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 pr-1 sm:pr-3 sm:border-r border-slate-200 dark:border-slate-800 min-w-0 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 pr-1 min-w-0 shrink-0">
           {branding.logoUrl && !logoFailed ? (
             <img
               src={branding.logoUrl}
@@ -181,7 +177,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </div>
           )}
           <div className="inline-flex items-start min-w-0 pt-0.5">
-            <span className="font-extrabold text-[13px] sm:text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap max-w-[78px] sm:max-w-none truncate leading-none">
+            <span className="font-extrabold text-[13px] sm:text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap max-w-[82px] sm:max-w-none truncate leading-none">
               {branding.siteName || 'PurrPDF'}
             </span>
             {isPremium ? (
@@ -208,27 +204,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               </button>
             )}
           </div>
-        </div>
-
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={onSave}
-            title="Simpan Sesi (Ctrl+S)"
-            aria-label="Simpan Sesi"
-            className="inline-flex p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
-          >
-            <Save className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleFind}
-            title="Cari & Ganti (Ctrl+F)"
-            aria-label="Cari dan Ganti"
-            className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
-          >
-            <Search className="w-4 h-4" />
-          </button>
         </div>
       </div>
 
@@ -349,6 +324,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         <button
           type="button"
+          onClick={onToggleFind}
+          title="Cari & Ganti (Ctrl+F)"
+          aria-label="Cari dan Ganti"
+          className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
+        >
+          <Search className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenCloudSave}
           title="Simpan PDF ke Cloud Dashboard"
           className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
@@ -427,6 +412,18 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   >
                     <Ticket className="w-4 h-4 text-amber-500" />
                     <span>Paket Premium &amp; Voucher</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onOpenInfoPage('faq');
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium text-left"
+                  >
+                    <HelpCircle className="w-4 h-4 text-slate-500" />
+                    <span>FAQ, TOS &amp; Kontak</span>
                   </button>
 
                   {user.role === 'admin' && (

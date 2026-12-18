@@ -47,6 +47,7 @@ import type {
   AppViewRoute,
   CloudPdfFile,
   FeatureFlag,
+  InfoPageKey,
   PlanPackage,
   PlanSettings,
   SharedPdfFile,
@@ -98,12 +99,32 @@ import { AdminPanel } from './components/AdminPanel';
 import { ShareViewer } from './components/ShareViewer';
 import { FreeAdBanner } from './components/FreeAdBanner';
 import { RewardedAdDownloadModal } from './components/RewardedAdDownloadModal';
+import { INFO_PAGE_META, InfoPagesView } from './components/InfoPagesView';
 
 function parseRouteFromPath(pathname: string): AppViewRoute {
-  const clean = pathname.replace(/\/+$/, '') || '/';
+  const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
   if (clean === '/dashboard') return { view: 'dashboard' };
   if (clean === '/admin') return { view: 'admin' };
-  const shareMatch = clean.match(/^\/share\/([^/]+)$/);
+  if (clean === '/tos' || clean === '/terms' || clean === '/syarat-ketentuan') {
+    return { view: 'info', page: 'tos' };
+  }
+  if (clean === '/privacy' || clean === '/privacy-policy' || clean === '/kebijakan-privasi') {
+    return { view: 'info', page: 'privacy' };
+  }
+  if (clean === '/faq' || clean === '/bantuan') {
+    return { view: 'info', page: 'faq' };
+  }
+  if (clean === '/contact' || clean === '/kontak' || clean === '/hubungi-kami') {
+    return { view: 'info', page: 'contact' };
+  }
+  if (clean === '/about' || clean === '/tentang') {
+    return { view: 'info', page: 'about' };
+  }
+  if (clean === '/disclaimer') {
+    return { view: 'info', page: 'disclaimer' };
+  }
+  const rawClean = pathname.replace(/\/+$/, '') || '/';
+  const shareMatch = rawClean.match(/^\/share\/([^/]+)$/);
   if (shareMatch) {
     let token = shareMatch[1];
     try {
@@ -627,7 +648,11 @@ export default function App() {
   // Sync browser tab title, favicon, SEO, Search Verifications, AdSense (FreeAds-aware), Meta/OG & Analytics
   useEffect(() => {
     syncHeadWithBrandingAndSeo(branding, seoAds, isPremiumAdFree);
-  }, [branding, seoAds, isPremiumAdFree]);
+    if (route.view === 'info') {
+      const brandName = branding.siteName?.trim() || 'PurrPDF';
+      document.title = `${INFO_PAGE_META[route.page].title} — ${brandName}`;
+    }
+  }, [branding, seoAds, isPremiumAdFree, route]);
 
   useEffect(() => {
     let active = true;
@@ -3168,6 +3193,28 @@ export default function App() {
     );
   }
 
+  if (route.view === 'info') {
+    return (
+      <>
+        <InfoPagesView
+          activePage={route.page}
+          branding={branding}
+          user={currentUser}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onSelectPage={(page: InfoPageKey) => navigateTo(`/${page}`)}
+          onBackToEditor={() => navigateTo('/')}
+          onOpenPremium={() => {
+            setBlockedFeatureKey(null);
+            setPremiumModalOpen(true);
+          }}
+          onToast={addToast}
+        />
+        {sharedModalsAndToasts}
+      </>
+    );
+  }
+
   return (
     <div className="h-[100dvh] w-screen overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
       {/* Hidden File Inputs */}
@@ -3209,10 +3256,6 @@ export default function App() {
             setLeftSidebarOpen((o) => !o);
             if (window.innerWidth < 1024) setRightSidebarOpen(false);
           }}
-          onSave={() => {
-            setSaveStatusText(`Tersimpan ${new Date().toLocaleTimeString('id-ID')}`);
-            addToast('Dokumen tersimpan pada sesi kerja', 'success');
-          }}
           onToggleFind={() => {
             setFindOpen((prev) => {
               if (prev) clearFindHighlights();
@@ -3235,6 +3278,7 @@ export default function App() {
             setBlockedFeatureKey(null);
             setPremiumModalOpen(true);
           }}
+          onOpenInfoPage={(page: InfoPageKey) => navigateTo(`/${page}`)}
           onOpenLogin={handleOpenAuthModal}
           onOpenDashboard={() => navigateTo('/dashboard')}
           onOpenAdmin={() => navigateTo('/admin')}
@@ -3367,6 +3411,10 @@ export default function App() {
             addToast('Klik pada halaman untuk menambahkan bentuk', 'info');
           }}
           onImportPdf={() => pdfFileInputRef.current?.click()}
+          onSave={() => {
+            setSaveStatusText(`Tersimpan ${new Date().toLocaleTimeString('id-ID')}`);
+            addToast('Dokumen tersimpan pada sesi kerja', 'success');
+          }}
           onOpenScannerModal={() => {
             if (!checkFeatureAccess('camera_scanner')) return;
             setScannerModalOpen(true);
@@ -3434,6 +3482,7 @@ export default function App() {
             if (window.innerWidth < 1024) setLeftSidebarOpen(false);
           }}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onOpenInfoPage={(page: InfoPageKey) => navigateTo(`/${page}`)}
         />
       </header>
 
@@ -3471,6 +3520,7 @@ export default function App() {
             onSelectQrCode={handleSelectQrCode}
             onCopyQrData={(data) => void handleCopyQrData(data)}
             onRescanQr={handleScanQrCodes}
+            onOpenInfoPage={(page: InfoPageKey) => navigateTo(`/${page}`)}
           />
         )}
 
@@ -3787,6 +3837,7 @@ export default function App() {
           onFitPage={handleFitPage}
           onSetZoom={(z) => setZoom(Math.max(30, Math.min(350, z)))}
           onChangeZoom={(d) => setZoom((z) => Math.max(30, Math.min(350, z + d)))}
+          onOpenInfoPage={(page: InfoPageKey) => navigateTo(`/${page}`)}
         />
       )}
 

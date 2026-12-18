@@ -19,6 +19,7 @@ import {
   FolderOpen,
   Hand,
   Hash,
+  HelpCircle,
   Highlighter,
   ImagePlus,
   Layers,
@@ -41,6 +42,7 @@ import {
   RotateCcw,
   RotateCw,
   Rows3,
+  Save,
   ScanLine,
   Scissors,
   Search,
@@ -56,6 +58,7 @@ import {
   Undo2,
   Unlock,
 } from 'lucide-react';
+import type { InfoPageKey } from '../types/account';
 import type { RibbonTab, ShapeKind, StampLabel, ToolType } from '../types/pdf';
 
 interface RibbonBarProps {
@@ -86,6 +89,7 @@ interface RibbonBarProps {
   onSelectStamp: (stamp: StampLabel) => void;
   onSelectShape: (shape: ShapeKind) => void;
   onImportPdf: () => void;
+  onSave: () => void;
   onOpenScannerModal: () => void;
   onOpenExportModal: () => void;
   onPrint: () => void;
@@ -118,6 +122,7 @@ interface RibbonBarProps {
   onToggleLeftSidebar: () => void;
   onToggleRightSidebar: () => void;
   onToggleDarkMode: () => void;
+  onOpenInfoPage: (page: InfoPageKey) => void;
 }
 
 const TABS: Array<{ id: RibbonTab; label: string }> = [
@@ -283,6 +288,11 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               label="Import PDF"
               onClick={props.onImportPdf}
               accent
+            />
+            <RibbonBtn
+              icon={<Save className="w-4 h-4" />}
+              label="Simpan Sesi"
+              onClick={props.onSave}
             />
             <RibbonBtn
               icon={<Camera className="w-4 h-4" />}
@@ -645,6 +655,12 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               label={props.darkMode ? 'Light' : 'Dark'}
               onClick={props.onToggleDarkMode}
               active={props.darkMode}
+            />
+            <Divider />
+            <RibbonBtn
+              icon={<HelpCircle className="w-4 h-4" />}
+              label="FAQ & Info"
+              onClick={() => props.onOpenInfoPage('faq')}
             />
           </>
         )}

@@ -298,8 +298,11 @@ export interface BootstrapResponse {
   callbackUrl: string;
 }
 
+export type InfoPageKey = 'tos' | 'privacy' | 'faq' | 'contact' | 'about' | 'disclaimer';
+
 export type AppViewRoute =
   | { view: 'editor' }
   | { view: 'dashboard' }
   | { view: 'admin' }
-  | { view: 'share'; token: string };
+  | { view: 'share'; token: string }
+  | { view: 'info'; page: InfoPageKey };

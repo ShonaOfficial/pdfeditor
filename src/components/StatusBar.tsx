@@ -13,6 +13,7 @@ import {
   QrCode,
   SlidersHorizontal,
 } from 'lucide-react';
+import type { InfoPageKey } from '../types/account';
 import type { ToolType } from '../types/pdf';
 
 interface StatusBarProps {
@@ -34,6 +35,7 @@ interface StatusBarProps {
   onFitPage: () => void;
   onSetZoom: (z: number) => void;
   onChangeZoom: (delta: number) => void;
+  onOpenInfoPage: (page: InfoPageKey) => void;
 }
 
 interface MobileZoomBarProps {
@@ -177,6 +179,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   onFitPage,
   onSetZoom,
   onChangeZoom,
+  onOpenInfoPage,
 }) => {
   if (isLoading) {
     return (
@@ -261,6 +264,28 @@ export const StatusBar: React.FC<StatusBarProps> = ({
               </button>
             </>
           )}
+          <span className="hidden xl:inline text-slate-300 dark:text-slate-700">|</span>
+          <nav aria-label="Tautan informasi" className="hidden xl:inline-flex items-center gap-2 text-[10.5px] text-slate-400 dark:text-slate-500">
+            {(
+              [
+                ['about', 'Tentang'],
+                ['faq', 'FAQ'],
+                ['tos', 'TOS'],
+                ['privacy', 'Privasi'],
+                ['contact', 'Kontak'],
+                ['disclaimer', 'Disclaimer'],
+              ] as Array<[InfoPageKey, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onOpenInfoPage(key)}
+                className="hover:text-foxit-600 dark:hover:text-foxit-400 hover:underline transition-colors whitespace-nowrap"
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
         </div>
 
         {/* Center: Page Navigator */}

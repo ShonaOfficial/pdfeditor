@@ -14,6 +14,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
+import type { InfoPageKey } from '../types/account';
 import type { DetectedQrCode, LeftSidebarTab, PdfDocument } from '../types/pdf';
 import { formatQrKindLabel } from '../utils/qrScanner';
 
@@ -33,6 +34,7 @@ interface LeftSidebarProps {
   onSelectQrCode: (pageIndex: number, qr: DetectedQrCode) => void;
   onCopyQrData: (data: string) => void;
   onRescanQr: () => void;
+  onOpenInfoPage: (page: InfoPageKey) => void;
 }
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
@@ -51,6 +53,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onSelectQrCode,
   onCopyQrData,
   onRescanQr,
+  onOpenInfoPage,
 }) => {
   const allAnnotations = doc.pages.flatMap((p, pIdx) =>
     p.overlays.map((ov) => ({ ...ov, pageNum: pIdx + 1, pageIndex: pIdx }))
@@ -351,6 +354,35 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     </div>
   );
 
+  const infoFooterLinks = (
+    <div className="px-3 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 shrink-0">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+        {(
+          [
+            ['about', 'Tentang'],
+            ['faq', 'FAQ'],
+            ['contact', 'Kontak'],
+            ['tos', 'TOS'],
+            ['privacy', 'Privasi'],
+            ['disclaimer', 'Disclaimer'],
+          ] as Array<[InfoPageKey, string]>
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenInfoPage(key);
+            }}
+            className="hover:text-foxit-600 dark:hover:text-foxit-400 hover:underline transition-colors"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
   return (
     <>
       {/* Desktop Rail + Collapsible Panel */}
@@ -437,6 +469,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </button>
             </div>
             {panelContent}
+            {infoFooterLinks}
           </div>
         )}
       </aside>
@@ -481,6 +514,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               ))}
             </div>
             {panelContent}
+            {infoFooterLinks}
           </div>
         </div>
       )}

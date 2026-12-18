@@ -846,4 +846,16 @@ export const apiClient = {
       body: JSON.stringify(seoAds),
     });
   },
+
+  submitContactMessage(payload: {
+    name: string;
+    email: string;
+    topic: string;
+    message: string;
+  }): Promise<{ ok: boolean; id?: string; message?: string }> {
+    return apiRequest<{ ok: boolean; id?: string; message?: string }>('/api/contact', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
