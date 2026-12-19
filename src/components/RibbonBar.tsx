@@ -5,6 +5,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Camera,
+  CheckCircle2,
   Circle,
   CloudUpload,
   Columns2,
@@ -82,6 +83,9 @@ interface RibbonBarProps {
   canUndo: boolean;
   canRedo: boolean;
   saveStatusText: string;
+  cloudSessionStatus?: 'idle' | 'saving' | 'saved' | 'error';
+  cloudSaveStatus?: 'idle' | 'saving' | 'saved' | 'error';
+  cloudAutoSaveActive?: boolean;
   isLoading?: boolean;
   onUndo: () => void;
   onRedo: () => void;
@@ -154,13 +158,26 @@ interface RBtnProps {
   accent?: boolean;
   emerald?: boolean;
   danger?: boolean;
+  extraClassName?: string;
+  title?: string;
 }
 
-const RibbonBtn: React.FC<RBtnProps> = ({ icon, label, onClick, active, accent, emerald, danger }) => (
+const RibbonBtn: React.FC<RBtnProps> = ({
+  icon,
+  label,
+  onClick,
+  active,
+  accent,
+  emerald,
+  danger,
+  extraClassName = '',
+  title,
+}) => (
   <button
     type="button"
     onClick={onClick}
-    className={`flex items-center sm:flex-col justify-center gap-1.5 sm:gap-1 min-h-[36px] sm:min-w-[62px] px-3 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap ${
+    title={title}
+    className={`flex items-center sm:flex-col justify-center gap-1.5 sm:gap-1 min-h-[36px] sm:min-w-[62px] px-3 sm:px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-all duration-200 shrink-0 whitespace-nowrap ${
       active && emerald
         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 ring-1 ring-emerald-500/45'
         : active
@@ -172,7 +189,7 @@ const RibbonBtn: React.FC<RBtnProps> = ({ icon, label, onClick, active, accent, 
               : danger
                 ? 'text-slate-700 dark:text-slate-300 bg-slate-100/70 sm:bg-transparent dark:bg-slate-900/80 sm:dark:bg-transparent hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 dark:hover:text-red-400'
                 : 'text-slate-700 dark:text-slate-300 bg-slate-100/70 sm:bg-transparent dark:bg-slate-900/80 sm:dark:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800/90'
-    }`}
+    } ${extraClassName}`}
   >
     <span className="shrink-0">{icon}</span>
     <span className="leading-none">{label}</span>
@@ -276,8 +293,18 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
             <Redo2 className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Redo</span>
           </button>
-          <span className="hidden xl:inline text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap pl-2 border-l border-slate-200/80 dark:border-slate-800">
-            {props.saveStatusText}
+          <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap pl-2 border-l border-slate-200/80 dark:border-slate-800">
+            {props.cloudSessionStatus === 'saving' || props.cloudSaveStatus === 'saving' ? (
+              <span className="w-2 h-2 rounded-full bg-emerald-500 cloud-radar-dot text-emerald-500 shrink-0" />
+            ) : props.cloudSessionStatus === 'saved' || props.cloudSaveStatus === 'saved' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 cloud-saved-pop shrink-0" />
+            ) : props.cloudAutoSaveActive ? (
+              <span
+                title="Auto-simpan Sesi Cloud aktif (setiap 2 menit)"
+                className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+              />
+            ) : null}
+            <span>{props.saveStatusText}</span>
           </span>
         </div>
       </div>
@@ -298,16 +325,74 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               onClick={props.onSave}
             />
             <RibbonBtn
-              icon={<FileClock className="w-4 h-4" />}
-              label="Sesi Cloud"
+              icon={
+                props.cloudSessionStatus === 'saving' ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : props.cloudSessionStatus === 'saved' ? (
+                  <CheckCircle2 className="w-4 h-4 cloud-saved-pop" />
+                ) : (
+                  <span className="relative inline-flex">
+                    <FileClock className="w-4 h-4 cloud-icon-target" />
+                    {props.cloudAutoSaveActive && (
+                      <span
+                        className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-500 text-emerald-500 ring-2 ring-white dark:ring-slate-950 cloud-radar-dot"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
+                )
+              }
+              label={
+                props.cloudSessionStatus === 'saving'
+                  ? 'Sinkron...'
+                  : props.cloudSessionStatus === 'saved'
+                    ? 'Tersimpan'
+                    : 'Sesi Cloud'
+              }
               onClick={props.onOpenCloudSession}
               emerald
+              active={props.cloudSessionStatus === 'saving' || props.cloudSessionStatus === 'saved'}
+              title={
+                props.cloudAutoSaveActive
+                  ? 'Sesi Cloud — Auto-simpan aktif setiap 2 menit'
+                  : 'Simpan & Lanjutkan Sesi Cloud'
+              }
+              extraClassName={
+                props.cloudSessionStatus === 'saving'
+                  ? 'cloud-session-pulse cloud-shimmer-track'
+                  : props.cloudSessionStatus === 'saved'
+                    ? 'cloud-saved-pop'
+                    : 'cloud-hover-lift'
+              }
             />
             <RibbonBtn
-              icon={<CloudUpload className="w-4 h-4" />}
-              label="Simpan Cloud"
+              icon={
+                props.cloudSaveStatus === 'saving' ? (
+                  <CloudUpload className="w-4 h-4 cloud-upload-anim" />
+                ) : props.cloudSaveStatus === 'saved' ? (
+                  <CheckCircle2 className="w-4 h-4 cloud-saved-pop" />
+                ) : (
+                  <CloudUpload className="w-4 h-4 cloud-icon-target" />
+                )
+              }
+              label={
+                props.cloudSaveStatus === 'saving'
+                  ? 'Mengunggah...'
+                  : props.cloudSaveStatus === 'saved'
+                    ? 'Tersimpan'
+                    : 'Simpan Cloud'
+              }
               onClick={props.onOpenCloudSave}
               accent
+              active={props.cloudSaveStatus === 'saving' || props.cloudSaveStatus === 'saved'}
+              title="Simpan dokumen PDF ke Cloud Dashboard"
+              extraClassName={
+                props.cloudSaveStatus === 'saving'
+                  ? 'cloud-save-pulse cloud-shimmer-track'
+                  : props.cloudSaveStatus === 'saved'
+                    ? 'cloud-saved-pop'
+                    : 'cloud-hover-lift'
+              }
             />
             <RibbonBtn
               icon={<Camera className="w-4 h-4" />}

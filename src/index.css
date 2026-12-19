@@ -355,6 +355,185 @@
   will-change: transform, opacity;
 }
 
+/* Cloud Session & Cloud Save Animations */
+@keyframes cloud-modal-fade-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes cloud-modal-panel-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cloud-upload-lift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes cloud-session-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.38);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0.08);
+  }
+}
+
+@keyframes cloud-save-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(243, 111, 33, 0.38);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(243, 111, 33, 0.08);
+  }
+}
+
+@keyframes cloud-saved-pop {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.84);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes cloud-success-banner {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes cloud-shimmer-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes cloud-radar-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes cloud-list-item-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.cloud-modal-backdrop {
+  animation: cloud-modal-fade-in 0.2s ease-out both;
+}
+
+.cloud-modal-panel {
+  animation: cloud-modal-panel-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.cloud-upload-anim {
+  animation: cloud-upload-lift 0.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cloud-hover-lift:hover .cloud-icon-target {
+  animation: cloud-upload-lift 0.7s ease-in-out;
+}
+
+.cloud-session-pulse {
+  animation: cloud-session-ring 1.35s ease-in-out infinite;
+}
+
+.cloud-save-pulse {
+  animation: cloud-save-ring 1.35s ease-in-out infinite;
+}
+
+.cloud-saved-pop {
+  animation: cloud-saved-pop 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  will-change: transform, opacity;
+}
+
+.cloud-success-pop {
+  animation: cloud-success-banner 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.cloud-shimmer-track {
+  position: relative;
+  overflow: hidden;
+}
+
+.cloud-shimmer-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: cloud-shimmer-slide 1.15s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.cloud-radar-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cloud-radar-dot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: currentColor;
+  animation: cloud-radar-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.cloud-list-item-in {
+  animation: cloud-list-item-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton-shimmer,
   .ad-card-enter,
@@ -372,7 +551,18 @@
   .ad-badge-pulse,
   .pdf-page-slide-next,
   .pdf-page-slide-prev,
-  .pdf-page-fade-in {
+  .pdf-page-fade-in,
+  .cloud-modal-backdrop,
+  .cloud-modal-panel,
+  .cloud-upload-anim,
+  .cloud-hover-lift:hover .cloud-icon-target,
+  .cloud-session-pulse,
+  .cloud-save-pulse,
+  .cloud-saved-pop,
+  .cloud-success-pop,
+  .cloud-shimmer-track::after,
+  .cloud-radar-dot::before,
+  .cloud-list-item-in {
     animation: none !important;
   }
 }

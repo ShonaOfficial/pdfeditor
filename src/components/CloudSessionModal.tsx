@@ -24,12 +24,28 @@ interface CloudSessionModalProps {
   restoringId: string | null;
   sessions: CloudSessionItem[];
   error: string | null;
+  autoSaveEnabled: boolean;
+  autoSaveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  nextAutoSaveAt: number | null;
+  lastAutoSavedAt: number | null;
+  hasUnsavedChanges: boolean;
+  lastActionMessage?: string | null;
+  onToggleAutoSave: (enabled: boolean) => void;
   onClose: () => void;
   onRefresh: () => void;
   onSaveSession: (opts: { title: string; updateExisting: boolean }) => void;
   onRestoreSession: (session: CloudSessionItem) => void;
   onDeleteSession: (sessionId: string) => void;
   onOpenDashboardSessions: () => void;
+}
+
+const AUTOSAVE_INTERVAL_MS = 120_000;
+
+function formatCountdownMmSs(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
@@ -43,6 +59,13 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
   restoringId,
   sessions,
   error,
+  autoSaveEnabled,
+  autoSaveStatus,
+  nextAutoSaveAt,
+  lastAutoSavedAt,
+  hasUnsavedChanges,
+  lastActionMessage,
+  onToggleAutoSave,
   onClose,
   onRefresh,
   onSaveSession,
@@ -52,13 +75,23 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
 }) => {
   const [title, setTitle] = useState(defaultTitle);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   useEffect(() => {
     if (open) {
       setTitle(defaultTitle.replace(/\.pdf$/i, '') || 'Sesi Kerja PDF');
       setConfirmDeleteId(null);
+      setNowTick(Date.now());
     }
   }, [open, defaultTitle]);
+
+  useEffect(() => {
+    if (!open || !autoSaveEnabled) return;
+    const id = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [open, autoSaveEnabled]);
 
   if (!open) return null;
 
@@ -66,9 +99,13 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
     ? sessions.find((s) => s.id === activeCloudSessionId)
     : undefined;
 
+  const remainingMs = nextAutoSaveAt ? Math.max(0, nextAutoSaveAt - nowTick) : AUTOSAVE_INTERVAL_MS;
+  const progressPct = Math.max(0, Math.min(100, ((AUTOSAVE_INTERVAL_MS - remainingMs) / AUTOSAVE_INTERVAL_MS) * 100));
+  const isBusySaving = saving || autoSaveStatus === 'saving';
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 cloud-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="cloud-session-modal-title"
@@ -76,25 +113,122 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
         if (e.target === e.currentTarget && !saving && !restoringId) onClose();
       }}
     >
-      <div className="w-full max-w-xl max-h-[92dvh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[92dvh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden cloud-modal-panel">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="flex items-center gap-2">
-            <FileClock className="w-4 h-4 text-foxit-500" />
-            <h2 id="cloud-session-modal-title" className="text-sm font-bold text-slate-900 dark:text-white">
-              Simpan &amp; Lanjutkan Sesi Cloud
-            </h2>
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${
+                isBusySaving
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 cloud-session-pulse'
+                  : autoSaveStatus === 'saved'
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 cloud-saved-pop'
+                    : 'bg-foxit-500/12 text-foxit-500'
+              }`}
+            >
+              {isBusySaving ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : autoSaveStatus === 'saved' ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <FileClock className="w-4 h-4" />
+              )}
+            </span>
+            <div>
+              <h2 id="cloud-session-modal-title" className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                Simpan &amp; Lanjutkan Sesi Cloud
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                {isBusySaving
+                  ? 'Menyinkronkan sesi kerja ke Cloud...'
+                  : autoSaveEnabled
+                    ? 'Auto-simpan aktif setiap 2 menit'
+                    : 'Auto-simpan sedang dijeda'}
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup modal"
-            className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
+        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
+          {/* Auto-Save Every 2 Minutes Status Card */}
+          <div
+            className={`p-3.5 rounded-xl border transition-all duration-300 space-y-2.5 ${
+              autoSaveEnabled
+                ? 'bg-emerald-50/60 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-800/60'
+                : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800'
+            } ${isBusySaving ? 'cloud-shimmer-track' : ''}`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    isBusySaving
+                      ? 'bg-emerald-500 text-emerald-500 cloud-radar-dot'
+                      : autoSaveEnabled
+                        ? 'bg-emerald-500 text-emerald-500 cloud-radar-dot'
+                        : 'bg-slate-400'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    Auto-Simpan Sesi Cloud (Setiap 2 Menit)
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums truncate">
+                    {isBusySaving
+                      ? 'Sedang menyimpan perubahan ke Cloud...'
+                      : autoSaveEnabled
+                        ? hasUnsavedChanges
+                          ? `Menyimpan otomatis dalam ${formatCountdownMmSs(remainingMs)}`
+                          : lastAutoSavedAt
+                            ? `Sudah sinkron · terakhir ${new Date(lastAutoSavedAt).toLocaleTimeString('id-ID')}`
+                            : `Siap · cek otomatis dalam ${formatCountdownMmSs(remainingMs)}`
+                        : 'Aktifkan agar pekerjaan tidak hilang saat koneksi terputus'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSaveEnabled}
+                aria-label="Aktifkan auto-simpan sesi Cloud setiap 2 menit"
+                onClick={() => onToggleAutoSave(!autoSaveEnabled)}
+                className={`relative w-10 h-5.5 rounded-full transition-colors duration-200 shrink-0 ${
+                  autoSaveEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                    autoSaveEnabled ? 'translate-x-4.5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+            {autoSaveEnabled && (
+              <div className="h-1.5 w-full rounded-full bg-emerald-200/70 dark:bg-emerald-900/50 overflow-hidden">
+                <div
+                  className={`h-full rounded-full bg-emerald-500 transition-all duration-700 ${
+                    isBusySaving ? 'w-full animate-pulse' : ''
+                  }`}
+                  style={isBusySaving ? undefined : { width: `${progressPct}%` }}
+                />
+              </div>
+            )}
+          </div>
+
+          {lastActionMessage && autoSaveStatus === 'saved' && !error && (
+            <div className="cloud-success-pop p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-200">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 cloud-saved-pop" />
+              <span className="font-semibold">{lastActionMessage}</span>
+            </div>
+          )}
+
           {/* Save Current Session Box */}
           <form
             onSubmit={(e) => {
@@ -136,7 +270,7 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
                     onClick={() =>
                       onSaveSession({ title: title.trim() || activeMatch.title, updateExisting: false })
                     }
-                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap transition-colors"
                   >
                     Simpan Baru
                   </button>
@@ -144,9 +278,15 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                  className={`px-4 py-2 rounded-xl bg-foxit-500 hover:bg-foxit-600 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-80 whitespace-nowrap transition-all ${
+                    saving ? 'cloud-save-pulse cloud-shimmer-track' : 'cloud-hover-lift'
+                  }`}
                 >
-                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
+                  {saving ? (
+                    <CloudUpload className="w-3.5 h-3.5 cloud-upload-anim" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5 cloud-icon-target" />
+                  )}
                   <span>
                     {saving
                       ? 'Menyimpan...'
@@ -160,7 +300,7 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
           </form>
 
           {error && (
-            <p className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50 p-3 rounded-xl border border-red-200 dark:border-red-900/60">
+            <p className="cloud-success-pop text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50 p-3 rounded-xl border border-red-200 dark:border-red-900/60">
               {error}
             </p>
           )}
@@ -210,16 +350,17 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
               </div>
             ) : (
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                {sessions.map((item) => {
+                {sessions.map((item, idx) => {
                   const isRestoring = restoringId === item.id;
                   const isCurrent = activeCloudSessionId === item.id;
                   return (
                     <div
                       key={item.id}
-                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition-colors ${
+                      style={{ animationDelay: `${Math.min(idx, 6) * 45}ms` }}
+                      className={`cloud-list-item-in p-3 rounded-xl border flex items-center justify-between gap-3 transition-all duration-200 ${
                         isCurrent
                           ? 'border-foxit-400/70 bg-foxit-50/40 dark:bg-foxit-500/10'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 hover:border-slate-300 dark:hover:border-slate-700'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">

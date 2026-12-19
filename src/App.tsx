@@ -161,6 +161,18 @@ function base64ToPdfFile(base64: string, fileName: string): File {
 const STORAGE_SIGS_KEY = 'pdf-studio-pro-signatures';
 const STORAGE_THEME_KEY = 'pdf-studio-pro-theme';
 const STORAGE_AD_UNLOCKS_KEY = 'purrpdf_ad_feature_unlocks_v1';
+const STORAGE_CLOUD_AUTOSAVE_KEY = 'purrpdf_cloud_autosave_v1';
+const CLOUD_AUTOSAVE_INTERVAL_MS = 120_000;
+
+function loadStoredCloudAutoSave(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_CLOUD_AUTOSAVE_KEY);
+    if (raw === null) return true;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
 
 function loadStoredAdUnlocks(): Record<string, number> {
   try {
@@ -353,6 +365,13 @@ export default function App() {
   const [cloudSessionRestoringId, setCloudSessionRestoringId] = useState<string | null>(null);
   const [cloudSessionError, setCloudSessionError] = useState<string | null>(null);
   const [activeCloudSessionId, setActiveCloudSessionId] = useState<string | null>(null);
+  const [cloudAutoSaveEnabled, setCloudAutoSaveEnabled] = useState<boolean>(loadStoredCloudAutoSave);
+  const [cloudSessionStatus, setCloudSessionStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [cloudSaveStatus, setCloudSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [cloudNextAutoSaveAt, setCloudNextAutoSaveAt] = useState<number | null>(null);
+  const [cloudLastAutoSavedAt, setCloudLastAutoSavedAt] = useState<number | null>(null);
+  const [cloudLastSessionMsg, setCloudLastSessionMsg] = useState<string | null>(null);
+  const [hasUnsavedCloudChanges, setHasUnsavedCloudChanges] = useState<boolean>(false);
   const [pendingAdDownload, setPendingAdDownload] = useState<{
     fileName: string;
     proceed: () => void;
@@ -407,6 +426,13 @@ export default function App() {
   const imgFileInputRef = useRef<HTMLInputElement | null>(null);
   const panStateRef = useRef({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
   const dragDepthRef = useRef<number>(0);
+  const hasMountedDocsRef = useRef<boolean>(false);
+  const skipNextDirtyRef = useRef<boolean>(false);
+  const autoSaveBusyRef = useRef<boolean>(false);
+  const changeVersionRef = useRef<number>(0);
+  const lastSavedVersionRef = useRef<number>(0);
+  const cloudSaveStatusTimerRef = useRef<number | null>(null);
+  const cloudSessionStatusTimerRef = useRef<number | null>(null);
 
   zoomRef.current = zoom;
 
@@ -478,6 +504,7 @@ export default function App() {
       try {
         const restored = await rehydrateWorkspaceSession(saved);
         if (restored.docs.length > 0) {
+          skipNextDirtyRef.current = true;
           setDocuments(restored.docs);
           setActiveDocId(restored.activeDocId);
           setCurrentPage(restored.currentPage);
@@ -750,6 +777,15 @@ export default function App() {
       // Ignore network error on logout
     }
     setCurrentUser(null);
+    setActiveCloudSessionId(null);
+    setCloudSessions([]);
+    setCloudSessionStatus('idle');
+    setCloudSaveStatus('idle');
+    setCloudNextAutoSaveAt(null);
+    setCloudLastAutoSavedAt(null);
+    setCloudLastSessionMsg(null);
+    setHasUnsavedCloudChanges(false);
+    lastSavedVersionRef.current = changeVersionRef.current;
     if (route.view === 'admin') {
       navigateTo('/');
     }
@@ -2377,11 +2413,197 @@ export default function App() {
     setCloudSaveModalOpen(true);
   }, [activeDoc, currentUser, checkFeatureAccess, handleOpenAuthModal, addToast]);
 
+  const flashCloudSaveStatus = useCallback((status: 'saved' | 'error') => {
+    setCloudSaveStatus(status);
+    if (cloudSaveStatusTimerRef.current) {
+      window.clearTimeout(cloudSaveStatusTimerRef.current);
+    }
+    cloudSaveStatusTimerRef.current = window.setTimeout(() => {
+      setCloudSaveStatus('idle');
+      cloudSaveStatusTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  const flashCloudSessionStatus = useCallback((status: 'saved' | 'error') => {
+    setCloudSessionStatus(status);
+    if (cloudSessionStatusTimerRef.current) {
+      window.clearTimeout(cloudSessionStatusTimerRef.current);
+    }
+    cloudSessionStatusTimerRef.current = window.setTimeout(() => {
+      setCloudSessionStatus('idle');
+      cloudSessionStatusTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (cloudSaveStatusTimerRef.current) window.clearTimeout(cloudSaveStatusTimerRef.current);
+      if (cloudSessionStatusTimerRef.current) window.clearTimeout(cloudSessionStatusTimerRef.current);
+    };
+  }, []);
+
+  const handleToggleCloudAutoSave = useCallback(
+    (enabled: boolean) => {
+      setCloudAutoSaveEnabled(enabled);
+      try {
+        localStorage.setItem(STORAGE_CLOUD_AUTOSAVE_KEY, String(enabled));
+      } catch {
+        // Ignore storage errors
+      }
+      if (enabled && currentUser) {
+        setCloudNextAutoSaveAt(Date.now() + CLOUD_AUTOSAVE_INTERVAL_MS);
+        addToast('Penyimpanan sesi otomatis ke Cloud aktif (setiap 2 menit).', 'success');
+      } else {
+        setCloudNextAutoSaveAt(null);
+        addToast('Penyimpanan sesi otomatis ke Cloud dinonaktifkan.', 'info');
+      }
+    },
+    [currentUser, addToast]
+  );
+
+  // Track unsaved edits from document state changes (skip initial mount & restores)
+  useEffect(() => {
+    if (!hasMountedDocsRef.current) {
+      hasMountedDocsRef.current = true;
+      return;
+    }
+    if (skipNextDirtyRef.current) {
+      skipNextDirtyRef.current = false;
+      return;
+    }
+    changeVersionRef.current += 1;
+    setHasUnsavedCloudChanges(true);
+  }, [documents]);
+
+  // Also mark dirty during active contenteditable typing before blur
+  useEffect(() => {
+    const container = pagesContainerRef.current;
+    if (!container) return;
+    const onInput = () => {
+      changeVersionRef.current += 1;
+      setHasUnsavedCloudChanges(true);
+    };
+    container.addEventListener('input', onInput);
+    return () => container.removeEventListener('input', onInput);
+  }, [route.view, activeDocId]);
+
+  const canAutoSaveToCloudSilently = useCallback((): boolean => {
+    if (!currentUser) return false;
+    if (currentUser.role === 'admin') return true;
+    const flag = features.find((f) => f.featureKey === 'cloud_save');
+    if (!flag) return true;
+    if (!flag.enabled) return false;
+    if (flag.tier === 'premium' && currentUser.plan !== 'premium') {
+      const exp = featureUnlocks['cloud_save'] || 0;
+      return exp > Date.now();
+    }
+    return true;
+  }, [currentUser, features, featureUnlocks]);
+
+  const latestAutoSaveStateRef = useRef({
+    activeDoc,
+    documents,
+    activeDocId,
+    currentPage,
+    zoom,
+    viewMode,
+    cloudSessions,
+    activeCloudSessionId,
+    cloudSessionSaving,
+    canAutoSaveToCloudSilently,
+    flashCloudSessionStatus,
+    addToast,
+  });
+  latestAutoSaveStateRef.current = {
+    activeDoc,
+    documents,
+    activeDocId,
+    currentPage,
+    zoom,
+    viewMode,
+    cloudSessions,
+    activeCloudSessionId,
+    cloudSessionSaving,
+    canAutoSaveToCloudSilently,
+    flashCloudSessionStatus,
+    addToast,
+  };
+
+  // Automatic Cloud Session Save every 2 minutes when logged in and dirty
+  useEffect(() => {
+    if (!cloudAutoSaveEnabled || !currentUser) {
+      setCloudNextAutoSaveAt(null);
+      return;
+    }
+    setCloudNextAutoSaveAt(Date.now() + CLOUD_AUTOSAVE_INTERVAL_MS);
+    const intervalId = window.setInterval(() => {
+      setCloudNextAutoSaveAt(Date.now() + CLOUD_AUTOSAVE_INTERVAL_MS);
+      const snap = latestAutoSaveStateRef.current;
+      if (!snap.activeDoc) return;
+      if (!snap.canAutoSaveToCloudSilently()) return;
+      if (snap.cloudSessionSaving || autoSaveBusyRef.current) return;
+      if (changeVersionRef.current === lastSavedVersionRef.current) return;
+
+      const versionBeingSaved = changeVersionRef.current;
+      autoSaveBusyRef.current = true;
+      setCloudSessionSaving(true);
+      setCloudSessionStatus('saving');
+      void (async () => {
+        try {
+          const payload = serializeWorkspaceSession({
+            docs: snap.documents,
+            activeDocId: snap.activeDocId,
+            currentPage: snap.currentPage,
+            zoom: snap.zoom,
+            viewMode: snap.viewMode,
+          });
+          const sessionJson = JSON.stringify(payload);
+          const totalPages = snap.documents.reduce((s, d) => s + d.pages.length, 0);
+          const thumbnailDataUrl = buildDocumentThumbnail(snap.activeDoc);
+          const cleanName = snap.activeDoc.name.replace(/\.pdf$/i, '').trim() || 'Sesi Kerja';
+          const existingSession = snap.activeCloudSessionId
+            ? snap.cloudSessions.find((s) => s.id === snap.activeCloudSessionId)
+            : undefined;
+          const res = await apiClient.saveCloudSession({
+            sessionId: snap.activeCloudSessionId || undefined,
+            title: existingSession?.title || `Sesi Otomatis — ${cleanName}`,
+            tabCount: snap.documents.length,
+            totalPages,
+            thumbnailDataUrl,
+            sessionJson,
+          });
+          lastSavedVersionRef.current = Math.max(lastSavedVersionRef.current, versionBeingSaved);
+          setHasUnsavedCloudChanges(changeVersionRef.current !== lastSavedVersionRef.current);
+          setActiveCloudSessionId(res.session.id);
+          setCloudSessions((prev) => {
+            const without = prev.filter((x) => x.id !== res.session.id);
+            return [res.session, ...without];
+          });
+          const nowTs = Date.now();
+          const timeLabel = new Date(nowTs).toLocaleTimeString('id-ID');
+          setCloudLastAutoSavedAt(nowTs);
+          setCloudLastSessionMsg(`Sesi otomatis tersimpan (${timeLabel})`);
+          setSaveStatusText(`Sesi Cloud otomatis tersimpan (${timeLabel})`);
+          snap.flashCloudSessionStatus('saved');
+          snap.addToast('Sesi otomatis tersimpan ke Cloud', 'success');
+        } catch {
+          snap.flashCloudSessionStatus('error');
+        } finally {
+          autoSaveBusyRef.current = false;
+          setCloudSessionSaving(false);
+        }
+      })();
+    }, CLOUD_AUTOSAVE_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [cloudAutoSaveEnabled, currentUser]);
+
   const handleExecuteCloudSave = useCallback(
     async (opts: { title: string; isPublic: boolean; allowDownload: boolean; overwriteExisting?: boolean }) => {
       if (!activeDoc) return;
       if (opts.isPublic && !checkFeatureAccess('share_pdf')) return;
       setCloudSaving(true);
+      setCloudSaveStatus('saving');
       setCloudSaveError(null);
       try {
         const exported = await exportDocumentToBase64(activeDoc);
@@ -2397,10 +2619,12 @@ export default function App() {
           allowDownload: opts.allowDownload,
           fileId: opts.overwriteExisting && activeDoc.cloudFileId ? activeDoc.cloudFileId : undefined,
         });
+        skipNextDirtyRef.current = true;
         setDocuments((prev) =>
           prev.map((d) => (d.id === activeDoc.id ? { ...d, cloudFileId: res.file.id } : d))
         );
         setCloudSavedFile(res.file);
+        flashCloudSaveStatus('saved');
         setSaveStatusText(`Tersimpan ke Cloud (${new Date().toLocaleTimeString('id-ID')})`);
         addToast(`"${res.file.title}" berhasil disimpan ke Cloud Dashboard (siap diedit kembali)!`, 'success');
       } catch (err) {
@@ -2409,12 +2633,13 @@ export default function App() {
           setBlockedFeatureKey(err.featureKey || 'cloud_save');
           setPremiumModalOpen(true);
         }
+        flashCloudSaveStatus('error');
         setCloudSaveError(err instanceof ApiError ? err.message : 'Gagal menyimpan PDF ke Cloud.');
       } finally {
         setCloudSaving(false);
       }
     },
-    [activeDoc, checkFeatureAccess, addToast]
+    [activeDoc, checkFeatureAccess, flashCloudSaveStatus, addToast]
   );
 
   const handleOpenCloudFileInEditor = useCallback(
@@ -2429,6 +2654,7 @@ export default function App() {
                 assignFreshIds: true,
                 cloudFileId: res.file.id,
               });
+              skipNextDirtyRef.current = true;
               setDocuments((prev) => [...prev, restoredDoc]);
               setActiveDocId(restoredDoc.id);
               setCurrentPage(1);
@@ -2489,7 +2715,9 @@ export default function App() {
     async (opts: { title: string; updateExisting: boolean }) => {
       if (!activeDoc) return;
       if (!checkFeatureAccess('cloud_save')) return;
+      const versionBeingSaved = changeVersionRef.current;
       setCloudSessionSaving(true);
+      setCloudSessionStatus('saving');
       setCloudSessionError(null);
       try {
         const payload = serializeWorkspaceSession({
@@ -2510,12 +2738,22 @@ export default function App() {
           thumbnailDataUrl,
           sessionJson,
         });
+        const nowTs = Date.now();
+        const timeLabel = new Date(nowTs).toLocaleTimeString('id-ID');
+        lastSavedVersionRef.current = Math.max(lastSavedVersionRef.current, versionBeingSaved);
+        setHasUnsavedCloudChanges(changeVersionRef.current !== lastSavedVersionRef.current);
         setActiveCloudSessionId(res.session.id);
+        setCloudLastAutoSavedAt(nowTs);
+        setCloudLastSessionMsg(`Sesi "${res.session.title}" tersimpan (${timeLabel})`);
+        if (cloudAutoSaveEnabled && currentUser) {
+          setCloudNextAutoSaveAt(nowTs + CLOUD_AUTOSAVE_INTERVAL_MS);
+        }
         setCloudSessions((prev) => {
           const without = prev.filter((x) => x.id !== res.session.id);
           return [res.session, ...without];
         });
-        setSaveStatusText(`Sesi Cloud tersimpan (${new Date().toLocaleTimeString('id-ID')})`);
+        flashCloudSessionStatus('saved');
+        setSaveStatusText(`Sesi Cloud tersimpan (${timeLabel})`);
         addToast(`Sesi "${res.session.title}" berhasil disimpan ke Cloud!`, 'success');
       } catch (err) {
         if (err instanceof ApiError && err.requiresPremium) {
@@ -2523,12 +2761,26 @@ export default function App() {
           setBlockedFeatureKey(err.featureKey || 'cloud_save');
           setPremiumModalOpen(true);
         }
+        flashCloudSessionStatus('error');
         setCloudSessionError(err instanceof ApiError ? err.message : 'Gagal menyimpan Sesi Cloud.');
       } finally {
         setCloudSessionSaving(false);
       }
     },
-    [activeDoc, documents, activeDocId, currentPage, zoom, viewMode, activeCloudSessionId, checkFeatureAccess, addToast]
+    [
+      activeDoc,
+      documents,
+      activeDocId,
+      currentPage,
+      zoom,
+      viewMode,
+      activeCloudSessionId,
+      cloudAutoSaveEnabled,
+      currentUser,
+      checkFeatureAccess,
+      flashCloudSessionStatus,
+      addToast,
+    ]
   );
 
   const handleRestoreCloudSession = useCallback(
@@ -2545,6 +2797,9 @@ export default function App() {
         if (restored.docs.length === 0) {
           throw new Error('Tidak ada dokumen di dalam sesi ini.');
         }
+        skipNextDirtyRef.current = true;
+        lastSavedVersionRef.current = changeVersionRef.current;
+        setHasUnsavedCloudChanges(false);
         setDocuments(restored.docs);
         setActiveDocId(restored.activeDocId);
         setCurrentPage(restored.currentPage);
@@ -2556,6 +2811,7 @@ export default function App() {
         setUndoStack([]);
         setRedoStack([]);
         setActiveCloudSessionId(res.session.id);
+        setCloudLastSessionMsg(`Sesi "${res.session.title}" dipulihkan`);
         setCloudSessionModalOpen(false);
         navigateTo('/');
         setSaveStatusText(`Sesi "${res.session.title}" dipulihkan`);
@@ -3285,6 +3541,13 @@ export default function App() {
         restoringId={cloudSessionRestoringId}
         sessions={cloudSessions}
         error={cloudSessionError}
+        autoSaveEnabled={cloudAutoSaveEnabled}
+        autoSaveStatus={cloudSessionStatus}
+        nextAutoSaveAt={cloudNextAutoSaveAt}
+        lastAutoSavedAt={cloudLastAutoSavedAt}
+        hasUnsavedChanges={hasUnsavedCloudChanges}
+        lastActionMessage={cloudLastSessionMsg}
+        onToggleAutoSave={handleToggleCloudAutoSave}
         onClose={() => setCloudSessionModalOpen(false)}
         onRefresh={() => void handleRefreshCloudSessions()}
         onSaveSession={(opts) => void handleSaveCloudSession(opts)}
@@ -3632,6 +3895,9 @@ export default function App() {
           canRedo={redoStack.length > 0}
           saveStatusText={saveStatusText}
           isLoading={bootstrapLoading}
+          cloudSessionStatus={cloudSessionStatus}
+          cloudSaveStatus={cloudSaveStatus}
+          cloudAutoSaveActive={cloudAutoSaveEnabled && Boolean(currentUser)}
           onUndo={handleUndo}
           onRedo={handleRedo}
           onSwitchRibbon={setActiveRibbon}
