@@ -637,6 +637,67 @@ export const apiClient = {
     }
   },
 
+  requestForgotPassword(email: string): Promise<{ ok: boolean; message: string }> {
+    return apiRequest<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  verifyResetCode(email: string, code: string): Promise<{ ok: boolean; resetToken: string }> {
+    return apiRequest<{ ok: boolean; resetToken: string }>('/api/auth/verify-reset-code', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+  },
+
+  resetPassword(payload: {
+    email: string;
+    resetToken: string;
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    return apiRequest<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  setupGooglePassword(payload: {
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ ok: boolean; user: AppUser | null; message: string }> {
+    return apiRequest<{ ok: boolean; user: AppUser | null; message: string }>('/api/auth/password/google-setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  requestChangePasswordCode(oldEmail: string): Promise<{ ok: boolean; message: string }> {
+    return apiRequest<{ ok: boolean; message: string }>('/api/auth/password/request-change-code', {
+      method: 'POST',
+      body: JSON.stringify({ oldEmail }),
+    });
+  },
+
+  verifyChangePasswordCode(code: string): Promise<{ ok: boolean; changeToken: string }> {
+    return apiRequest<{ ok: boolean; changeToken: string }>('/api/auth/password/verify-change-code', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  changePassword(payload: {
+    changeToken: string;
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ ok: boolean; user: AppUser | null; message: string }> {
+    return apiRequest<{ ok: boolean; user: AppUser | null; message: string }>('/api/auth/password/change', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   // User Cloud Files
   listMyFiles(): Promise<{ files: CloudPdfFile[] }> {
     return apiRequest<{ files: CloudPdfFile[] }>('/api/files');

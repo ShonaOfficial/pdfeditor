@@ -383,6 +383,7 @@ export default function App() {
   const [branding, setBranding] = useState<SiteBranding>(DEFAULT_SITE_BRANDING);
   const [seoAds, setSeoAds] = useState<SiteSeoAdsSettings>(DEFAULT_SITE_SEO_ADS);
   const [googleOAuthConfigured, setGoogleOAuthConfigured] = useState<boolean>(false);
+  const [emailDeliveryConfigured, setEmailDeliveryConfigured] = useState<boolean>(true);
 
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [authInitialTab, setAuthInitialTab] = useState<'login' | 'register'>('login');
@@ -624,6 +625,7 @@ export default function App() {
         });
       }
       setGoogleOAuthConfigured(Boolean(data.googleOAuthConfigured));
+      setEmailDeliveryConfigured(Boolean(data.emailDeliveryConfigured));
       return data.user || null;
     } catch {
       // Offline / local Vite preview fallback keeps defaults active
@@ -3614,6 +3616,7 @@ export default function App() {
         open={authModalOpen}
         initialTab={authInitialTab}
         googleOAuthConfigured={googleOAuthConfigured}
+        emailDeliveryConfigured={emailDeliveryConfigured}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={(user, msg) => {
           setCurrentUser(user);
@@ -3786,6 +3789,7 @@ export default function App() {
           planSettings={planSettings}
           planPackages={planPackages}
           branding={branding}
+          emailDeliveryConfigured={emailDeliveryConfigured}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onNavigateEditor={() => navigateTo('/')}

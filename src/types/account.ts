@@ -11,6 +11,7 @@ export interface AppUser {
   plan: PlanTier;
   planExpiresAt: string | null;
   googleLinked: boolean;
+  hasPassword?: boolean;
   createdAt: string;
   fileCount?: number;
 }
@@ -308,6 +309,8 @@ export interface BootstrapResponse {
   branding?: SiteBranding;
   seoAds?: SiteSeoAdsSettings;
   googleOAuthConfigured: boolean;
+  emailDeliveryConfigured?: boolean;
+  serverVerifyEmailConfigured?: boolean;
   hasAdmin: boolean;
   adminPasscodeConfigured: boolean;
   callbackUrl: string;

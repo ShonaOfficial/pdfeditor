@@ -30,6 +30,9 @@ interface WorkerEnv {
   CLOUDFLARE_D1_DATABASE_ID?: string;
   CLOUDFLARE_API_TOKEN?: string;
   GARISKODE_API_KEY?: string;
+  RESEND_API_KEY?: string;
+  MAIL_FROM?: string;
+  SERVER_VERIFY_EMAIL?: string;
 }
 
 interface DbUserRow {
@@ -291,6 +294,22 @@ const SCHEMA_STATEMENTS: string[] = [
     message TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS password_verification_codes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    purpose TEXT NOT NULL CHECK (purpose IN ('forgot_password', 'change_password')),
+    code_hash TEXT NOT NULL,
+    reset_token_hash TEXT DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    verified_at INTEGER,
+    used_at INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pwd_verif_email_purpose ON password_verification_codes(email, purpose)`,
+  `CREATE INDEX IF NOT EXISTS idx_pwd_verif_expires ON password_verification_codes(expires_at)`,
 ];
 
 const DEFAULT_FEATURES: Array<[string, string, string, string, 'free' | 'premium', number]> = [
@@ -716,8 +735,157 @@ function serializeUser(user: DbUserRow) {
     plan: normalizeEffectivePlan(user),
     planExpiresAt: user.plan_expires_at || null,
     googleLinked: Boolean(user.google_id),
+    hasPassword: Boolean(user.password_hash),
     createdAt: user.created_at,
   };
+}
+
+const PASSWORD_OTP_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_TOKEN_TTL_MS = 10 * 60 * 1000;
+const PASSWORD_OTP_COOLDOWN_MS = 60 * 1000;
+const PASSWORD_OTP_MAX_ATTEMPTS = 5;
+const EMAIL_ADDRESS_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+interface PasswordVerificationRow {
+  id: string;
+  user_id: string;
+  email: string;
+  purpose: 'forgot_password' | 'change_password';
+  code_hash: string;
+  reset_token_hash: string | null;
+  attempts: number;
+  expires_at: number;
+  verified_at: number | null;
+  used_at: number | null;
+  created_at: string;
+}
+
+function generateOtp6(): string {
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return String(bytes[0] % 1000000).padStart(6, '0');
+}
+
+function isEmailDeliveryConfigured(env: WorkerEnv): boolean {
+  return Boolean(cleanEnv(env.RESEND_API_KEY) && cleanEnv(env.MAIL_FROM));
+}
+
+function getServerVerifyEmail(env: WorkerEnv): string {
+  const candidate = cleanEnv(env.SERVER_VERIFY_EMAIL) || cleanEnv(env.ADMIN_EMAIL);
+  return EMAIL_ADDRESS_REGEX.test(candidate) ? candidate : '';
+}
+
+async function sendEmailViaResend(
+  env: WorkerEnv,
+  payload: { to: string; subject: string; html: string; text: string; replyTo?: string },
+): Promise<{ sent: boolean; error?: string }> {
+  const apiKey = cleanEnv(env.RESEND_API_KEY);
+  const from = cleanEnv(env.MAIL_FROM);
+  if (!apiKey || !from) {
+    return { sent: false, error: 'RESEND_API_KEY atau MAIL_FROM belum diatur di server.' };
+  }
+  const body: Record<string, unknown> = {
+    from,
+    to: [payload.to],
+    subject: payload.subject,
+    html: payload.html,
+    text: payload.text,
+  };
+  if (payload.replyTo && EMAIL_ADDRESS_REGEX.test(payload.replyTo)) {
+    body.reply_to = payload.replyTo;
+  }
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      return { sent: false, error: `Layanan email mengembalikan status ${res.status}.` };
+    }
+    return { sent: true };
+  } catch {
+    return { sent: false, error: 'Gagal menghubungi server email.' };
+  }
+}
+
+async function sendPasswordVerificationEmails(
+  env: WorkerEnv,
+  opts: {
+    userEmail: string;
+    userName: string;
+    code: string;
+    purpose: 'forgot_password' | 'change_password';
+    requestId: string;
+    siteName: string;
+  },
+): Promise<{ sent: boolean; error?: string }> {
+  const serverEmail = getServerVerifyEmail(env);
+  const purposeLabel =
+    opts.purpose === 'forgot_password' ? 'Reset Kata Sandi (Lupa Password)' : 'Verifikasi Email Lama untuk Ganti Password';
+  const safeName = escapeHtmlAttr(opts.userName || 'Pengguna');
+  const safeEmail = escapeHtmlAttr(opts.userEmail);
+  const safeSite = escapeHtmlAttr(opts.siteName || 'PurrPDF');
+  const safePurpose = escapeHtmlAttr(purposeLabel);
+  const safeCode = escapeHtmlAttr(opts.code);
+  const safeReqId = escapeHtmlAttr(opts.requestId);
+  const timestamp = new Date().toISOString();
+
+  // 1) Send verification OTP to the user's email (reply-to server verify email when configured)
+  const userMailResult = await sendEmailViaResend(env, {
+    to: opts.userEmail,
+    replyTo: serverEmail || undefined,
+    subject: `[${opts.siteName || 'PurrPDF'}] Kode Verifikasi: ${purposeLabel}`,
+    text:
+      `Halo ${opts.userName || 'Pengguna'},\n\n` +
+      `Kode verifikasi Anda untuk ${purposeLabel} adalah: ${opts.code}\n` +
+      `Kode berlaku selama 15 menit dan hanya dapat digunakan satu kali.\n\n` +
+      `Jika Anda tidak meminta perubahan ini, abaikan email ini.\n` +
+      `ID Permintaan: ${opts.requestId}\n`,
+    html:
+      `<div style="font-family:Inter,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;color:#0f172a;">` +
+      `<h2 style="margin:0 0 8px;font-size:18px;">${safeSite}</h2>` +
+      `<p style="margin:0 0 16px;font-size:13px;color:#475569;">Halo <strong>${safeName}</strong>, gunakan kode berikut untuk <strong>${safePurpose}</strong>:</p>` +
+      `<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:16px;text-align:center;font-size:28px;font-weight:800;letter-spacing:6px;font-family:monospace;color:#0f172a;">${safeCode}</div>` +
+      `<p style="margin:16px 0 6px;font-size:12px;color:#64748b;">Kode ini berlaku selama <strong>15 menit</strong> dan hanya bisa digunakan sekali. Jangan bagikan kode ini kepada siapa pun.</p>` +
+      `<p style="margin:0;font-size:11px;color:#94a3b8;">Jika Anda tidak meminta proses ini, Anda dapat membalas email ini atau mengabaikannya. ID: ${safeReqId}</p>` +
+      `</div>`,
+  });
+
+  if (!userMailResult.sent) {
+    return userMailResult;
+  }
+
+  // 2) Send audit notice to server verification email (without OTP code or passwords), reply-to user email
+  if (serverEmail && serverEmail.toLowerCase() !== opts.userEmail.toLowerCase()) {
+    await sendEmailViaResend(env, {
+      to: serverEmail,
+      replyTo: opts.userEmail,
+      subject: `[Verifikasi Server - ${opts.siteName || 'PurrPDF'}] ${purposeLabel} (${opts.userEmail})`,
+      text:
+        `Notifikasi permintaan verifikasi kata sandi.\n\n` +
+        `Email Pengguna: ${opts.userEmail}\n` +
+        `Nama: ${opts.userName || '-'}\n` +
+        `Keperluan: ${purposeLabel}\n` +
+        `ID Permintaan: ${opts.requestId}\n` +
+        `Waktu (UTC): ${timestamp}\n\n` +
+        `Balas email ini untuk menghubungi pengguna secara langsung.`,
+      html:
+        `<div style="font-family:Inter,Arial,sans-serif;max-width:480px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px;color:#0f172a;">` +
+        `<h3 style="margin:0 0 10px;font-size:15px;">Notifikasi Verifikasi Password</h3>` +
+        `<p style="margin:0 0 8px;font-size:13px;color:#334155;"><strong>Keperluan:</strong> ${safePurpose}</p>` +
+        `<p style="margin:0 0 8px;font-size:13px;color:#334155;"><strong>Email Pengguna:</strong> ${safeEmail}</p>` +
+        `<p style="margin:0 0 8px;font-size:13px;color:#334155;"><strong>Nama:</strong> ${safeName}</p>` +
+        `<p style="margin:0 0 8px;font-size:12px;color:#64748b;"><strong>ID Permintaan:</strong> ${safeReqId}</p>` +
+        `<p style="margin:0;font-size:12px;color:#64748b;"><strong>Waktu (UTC):</strong> ${escapeHtmlAttr(timestamp)}</p>` +
+        `</div>`,
+    }).catch(() => undefined);
+  }
+
+  return { sent: true };
 }
 
 function mapFeatureRow(r: FeatureFlagRow) {
@@ -2227,6 +2395,8 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         branding,
         seoAds,
         googleOAuthConfigured: googleConfigured,
+        emailDeliveryConfigured: isEmailDeliveryConfigured(env),
+        serverVerifyEmailConfigured: Boolean(getServerVerifyEmail(env)),
         hasAdmin: Number(adminCountRow?.total || 0) > 0,
         adminPasscodeConfigured: Boolean(cleanEnv(env.ADMIN_PASSCODE)),
         callbackUrl: getRedirectUri(request, env),
@@ -2538,6 +2708,363 @@ async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Respo
         await sqlExecute(env, `DELETE FROM sessions WHERE token_hash = ?`, [await sha256Hex(auth.rawToken)]);
       }
       return jsonResponse({ ok: true }, 200, { 'Set-Cookie': buildCookie(SESSION_COOKIE_NAME, '', { maxAge: 0 }) });
+    }
+
+    // 4b. Forgot password (send 6-digit OTP to user email + notice to server verification email)
+    if (method === 'POST' && path === '/api/auth/forgot-password') {
+      if (request.headers.get('origin') && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      if (!isEmailDeliveryConfigured(env)) {
+        return jsonResponse(
+          {
+            error:
+              'Layanan pengiriman email verifikasi belum aktif di server. Admin perlu mengatur RESEND_API_KEY, MAIL_FROM, dan SERVER_VERIFY_EMAIL di environment secrets.',
+          },
+          503,
+        );
+      }
+      const body = await readJsonBody(request);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!EMAIL_ADDRESS_REGEX.test(email)) {
+        return jsonResponse({ error: 'Masukkan alamat email yang valid.' }, 400);
+      }
+
+      const nowMs = Date.now();
+      await sqlExecute(env, `DELETE FROM password_verification_codes WHERE expires_at < ?`, [nowMs - 24 * 60 * 60 * 1000]);
+
+      const recent = await sqlQueryOne<{ expires_at: number }>(
+        env,
+        `SELECT expires_at FROM password_verification_codes
+         WHERE email = ? AND purpose = 'forgot_password' AND used_at IS NULL
+         ORDER BY created_at DESC LIMIT 1`,
+        [email],
+      );
+      if (recent && recent.expires_at - PASSWORD_OTP_TTL_MS > nowMs - PASSWORD_OTP_COOLDOWN_MS) {
+        return jsonResponse({ error: 'Mohon tunggu sekitar 1 menit sebelum meminta kode verifikasi baru.' }, 429);
+      }
+
+      const user = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE email = ?`, [email]);
+      if (user) {
+        const code = generateOtp6();
+        const codeHash = await sha256Hex(code);
+        const reqId = `pwd_${crypto.randomUUID()}`;
+        const branding = await getSiteBranding(env);
+        await sqlExecute(
+          env,
+          `UPDATE password_verification_codes SET used_at = ? WHERE user_id = ? AND purpose = 'forgot_password' AND used_at IS NULL`,
+          [nowMs, user.id],
+        );
+        await sqlExecute(
+          env,
+          `INSERT INTO password_verification_codes (id, user_id, email, purpose, code_hash, expires_at)
+           VALUES (?, ?, ?, 'forgot_password', ?, ?)`,
+          [reqId, user.id, user.email.toLowerCase(), codeHash, nowMs + PASSWORD_OTP_TTL_MS],
+        );
+        const mailRes = await sendPasswordVerificationEmails(env, {
+          userEmail: user.email,
+          userName: user.name,
+          code,
+          purpose: 'forgot_password',
+          requestId: reqId,
+          siteName: branding.siteName,
+        });
+        if (!mailRes.sent) {
+          return jsonResponse({ error: mailRes.error || 'Gagal mengirim email verifikasi.' }, 502);
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        message:
+          'Jika email terdaftar, kode verifikasi 6 digit telah dikirim ke email Anda dan pemberitahuan telah diteruskan ke email server verifikasi.',
+      });
+    }
+
+    if (method === 'POST' && path === '/api/auth/verify-reset-code') {
+      if (request.headers.get('origin') && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      const body = await readJsonBody(request);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const code = typeof body.code === 'string' ? body.code.replace(/\D/g, '') : '';
+      if (!EMAIL_ADDRESS_REGEX.test(email) || code.length !== 6) {
+        return jsonResponse({ error: 'Email dan kode verifikasi 6 digit wajib diisi.' }, 400);
+      }
+
+      const nowMs = Date.now();
+      const row = await sqlQueryOne<PasswordVerificationRow>(
+        env,
+        `SELECT * FROM password_verification_codes
+         WHERE email = ? AND purpose = 'forgot_password' AND used_at IS NULL
+         ORDER BY created_at DESC LIMIT 1`,
+        [email],
+      );
+      if (!row || Number(row.expires_at) < nowMs) {
+        return jsonResponse({ error: 'Kode verifikasi tidak valid atau sudah kedaluwarsa.' }, 400);
+      }
+      if (Number(row.attempts) >= PASSWORD_OTP_MAX_ATTEMPTS) {
+        return jsonResponse({ error: 'Terlalu banyak percobaan salah. Silakan minta kode verifikasi baru.' }, 429);
+      }
+      const providedHash = await sha256Hex(code);
+      if (!timingSafeEqual(providedHash, row.code_hash)) {
+        await sqlExecute(env, `UPDATE password_verification_codes SET attempts = attempts + 1 WHERE id = ?`, [row.id]);
+        return jsonResponse({ error: 'Kode verifikasi tidak sesuai.' }, 400);
+      }
+
+      const resetToken = randomHex(24);
+      const resetTokenHash = await sha256Hex(resetToken);
+      await sqlExecute(
+        env,
+        `UPDATE password_verification_codes SET verified_at = ?, reset_token_hash = ?, expires_at = ? WHERE id = ?`,
+        [nowMs, resetTokenHash, nowMs + PASSWORD_TOKEN_TTL_MS, row.id],
+      );
+      return jsonResponse({ ok: true, resetToken });
+    }
+
+    if (method === 'POST' && path === '/api/auth/reset-password') {
+      if (request.headers.get('origin') && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      const body = await readJsonBody(request);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const resetToken = typeof body.resetToken === 'string' ? body.resetToken.trim() : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
+      if (!EMAIL_ADDRESS_REGEX.test(email) || !resetToken) {
+        return jsonResponse({ error: 'Sesi verifikasi reset password tidak valid.' }, 400);
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return jsonResponse({ error: 'Kata sandi baru harus antara 6 hingga 128 karakter.' }, 400);
+      }
+      if (newPassword !== confirmPassword) {
+        return jsonResponse({ error: 'Konfirmasi kata sandi baru tidak cocok.' }, 400);
+      }
+
+      const nowMs = Date.now();
+      const tokenHash = await sha256Hex(resetToken);
+      const row = await sqlQueryOne<PasswordVerificationRow>(
+        env,
+        `SELECT * FROM password_verification_codes
+         WHERE email = ? AND purpose = 'forgot_password' AND used_at IS NULL AND verified_at IS NOT NULL
+         ORDER BY created_at DESC LIMIT 1`,
+        [email],
+      );
+      if (!row || Number(row.expires_at) < nowMs || !row.reset_token_hash || !timingSafeEqual(tokenHash, row.reset_token_hash)) {
+        return jsonResponse({ error: 'Token reset password tidak valid atau sudah kedaluwarsa.' }, 400);
+      }
+
+      const pwdHash = await hashPassword(newPassword);
+      await sqlExecute(
+        env,
+        `UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`,
+        [pwdHash, row.user_id],
+      );
+      await sqlExecute(env, `UPDATE password_verification_codes SET used_at = ? WHERE id = ?`, [nowMs, row.id]);
+      await sqlExecute(env, `DELETE FROM sessions WHERE user_id = ?`, [row.user_id]);
+      return jsonResponse({ ok: true, message: 'Kata sandi berhasil diatur ulang. Silakan masuk dengan kata sandi baru Anda.' });
+    }
+
+    // 4c. Authenticated password setup right after Google sign-in (ONLY when account is Google-linked and has no password yet)
+    if (method === 'POST' && path === '/api/auth/password/google-setup') {
+      const auth = await resolveAuth(request, env);
+      if (!auth.user) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (auth.viaCookieOnly && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      if (!auth.user.google_id) {
+        return jsonResponse({ error: 'Fitur ini hanya untuk akun yang terhubung dengan Google.' }, 403);
+      }
+      if (auth.user.password_hash) {
+        return jsonResponse({ error: 'Akun Anda sudah memiliki kata sandi. Gunakan verifikasi email lama untuk menggantinya.' }, 409);
+      }
+      const body = await readJsonBody(request);
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return jsonResponse({ error: 'Kata sandi baru harus antara 6 hingga 128 karakter.' }, 400);
+      }
+      if (newPassword !== confirmPassword) {
+        return jsonResponse({ error: 'Konfirmasi kata sandi baru tidak cocok.' }, 400);
+      }
+
+      const pwdHash = await hashPassword(newPassword);
+      await sqlExecute(
+        env,
+        `UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`,
+        [pwdHash, auth.user.id],
+      );
+      const updated = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [auth.user.id]);
+      return jsonResponse({
+        ok: true,
+        user: updated ? serializeUser(updated) : null,
+        message: 'Kata sandi berhasil dibuat. Sekarang Anda dapat masuk dengan email dan kata sandi.',
+      });
+    }
+
+    // 4d. Authenticated change password (must verify OLD email first via 6-digit OTP)
+    if (method === 'POST' && path === '/api/auth/password/request-change-code') {
+      const auth = await resolveAuth(request, env);
+      if (!auth.user) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (auth.viaCookieOnly && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      if (!isEmailDeliveryConfigured(env)) {
+        return jsonResponse(
+          {
+            error:
+              'Layanan pengiriman email verifikasi belum aktif di server. Admin perlu mengatur RESEND_API_KEY, MAIL_FROM, dan SERVER_VERIFY_EMAIL di environment secrets.',
+          },
+          503,
+        );
+      }
+      const body = await readJsonBody(request);
+      const oldEmail = typeof body.oldEmail === 'string' ? body.oldEmail.trim().toLowerCase() : '';
+      if (!EMAIL_ADDRESS_REGEX.test(oldEmail)) {
+        return jsonResponse({ error: 'Masukkan alamat email lama akun Anda dengan format yang valid.' }, 400);
+      }
+      if (oldEmail !== auth.user.email.trim().toLowerCase()) {
+        return jsonResponse({ error: 'Email lama tidak cocok dengan email akun yang sedang aktif.' }, 400);
+      }
+
+      const nowMs = Date.now();
+      const recent = await sqlQueryOne<{ expires_at: number }>(
+        env,
+        `SELECT expires_at FROM password_verification_codes
+         WHERE user_id = ? AND purpose = 'change_password' AND used_at IS NULL
+         ORDER BY created_at DESC LIMIT 1`,
+        [auth.user.id],
+      );
+      if (recent && recent.expires_at - PASSWORD_OTP_TTL_MS > nowMs - PASSWORD_OTP_COOLDOWN_MS) {
+        return jsonResponse({ error: 'Mohon tunggu sekitar 1 menit sebelum meminta kode verifikasi baru.' }, 429);
+      }
+
+      const code = generateOtp6();
+      const codeHash = await sha256Hex(code);
+      const reqId = `chg_${crypto.randomUUID()}`;
+      const branding = await getSiteBranding(env);
+      await sqlExecute(
+        env,
+        `UPDATE password_verification_codes SET used_at = ? WHERE user_id = ? AND purpose = 'change_password' AND used_at IS NULL`,
+        [nowMs, auth.user.id],
+      );
+      await sqlExecute(
+        env,
+        `INSERT INTO password_verification_codes (id, user_id, email, purpose, code_hash, expires_at)
+         VALUES (?, ?, ?, 'change_password', ?, ?)`,
+        [reqId, auth.user.id, auth.user.email.toLowerCase(), codeHash, nowMs + PASSWORD_OTP_TTL_MS],
+      );
+
+      const mailRes = await sendPasswordVerificationEmails(env, {
+        userEmail: auth.user.email,
+        userName: auth.user.name,
+        code,
+        purpose: 'change_password',
+        requestId: reqId,
+        siteName: branding.siteName,
+      });
+      if (!mailRes.sent) {
+        return jsonResponse({ error: mailRes.error || 'Gagal mengirim email verifikasi.' }, 502);
+      }
+
+      return jsonResponse({
+        ok: true,
+        message: 'Kode verifikasi 6 digit telah dikirim ke email lama Anda dan pemberitahuan telah dikirim ke server verifikasi.',
+      });
+    }
+
+    if (method === 'POST' && path === '/api/auth/password/verify-change-code') {
+      const auth = await resolveAuth(request, env);
+      if (!auth.user) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (auth.viaCookieOnly && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      const body = await readJsonBody(request);
+      const code = typeof body.code === 'string' ? body.code.replace(/\D/g, '') : '';
+      if (code.length !== 6) {
+        return jsonResponse({ error: 'Masukkan kode verifikasi 6 digit.' }, 400);
+      }
+
+      const nowMs = Date.now();
+      const row = await sqlQueryOne<PasswordVerificationRow>(
+        env,
+        `SELECT * FROM password_verification_codes
+         WHERE user_id = ? AND purpose = 'change_password' AND used_at IS NULL
+         ORDER BY created_at DESC LIMIT 1`,
+        [auth.user.id],
+      );
+      if (!row || Number(row.expires_at) < nowMs) {
+        return jsonResponse({ error: 'Kode verifikasi tidak valid atau sudah kedaluwarsa.' }, 400);
+      }
+      if (Number(row.attempts) >= PASSWORD_OTP_MAX_ATTEMPTS) {
+        return jsonResponse({ error: 'Terlalu banyak percobaan salah. Silakan kirim ulang kode verifikasi baru.' }, 429);
+      }
+      const providedHash = await sha256Hex(code);
+      if (!timingSafeEqual(providedHash, row.code_hash)) {
+        await sqlExecute(env, `UPDATE password_verification_codes SET attempts = attempts + 1 WHERE id = ?`, [row.id]);
+        return jsonResponse({ error: 'Kode verifikasi tidak sesuai.' }, 400);
+      }
+
+      const changeToken = randomHex(24);
+      const changeTokenHash = await sha256Hex(changeToken);
+      await sqlExecute(
+        env,
+        `UPDATE password_verification_codes SET verified_at = ?, reset_token_hash = ?, expires_at = ? WHERE id = ?`,
+        [nowMs, changeTokenHash, nowMs + PASSWORD_TOKEN_TTL_MS, row.id],
+      );
+      return jsonResponse({ ok: true, changeToken });
+    }
+
+    if (method === 'POST' && path === '/api/auth/password/change') {
+      const auth = await resolveAuth(request, env);
+      if (!auth.user) return jsonResponse({ error: 'Silakan masuk terlebih dahulu.' }, 401);
+      if (auth.viaCookieOnly && !isAllowedOrigin(request, env)) {
+        return jsonResponse({ error: 'Origin tidak diizinkan.' }, 403);
+      }
+      const body = await readJsonBody(request);
+      const changeToken = typeof body.changeToken === 'string' ? body.changeToken.trim() : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
+      if (!changeToken) {
+        return jsonResponse({ error: 'Verifikasi email lama wajib diselesaikan terlebih dahulu.' }, 400);
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return jsonResponse({ error: 'Kata sandi baru harus antara 6 hingga 128 karakter.' }, 400);
+      }
+      if (newPassword !== confirmPassword) {
+        return jsonResponse({ error: 'Konfirmasi kata sandi baru tidak cocok.' }, 400);
+      }
+
+      const nowMs = Date.now();
+      const tokenHash = await sha256Hex(changeToken);
+      const row = await sqlQueryOne<PasswordVerificationRow>(
+        env,
+        `SELECT * FROM password_verification_codes
+         WHERE user_id = ? AND purpose = 'change_password' AND used_at IS NULL AND verified_at IS NOT NULL
+         ORDER BY created_at DESC LIMIT 1`,
+        [auth.user.id],
+      );
+      if (!row || Number(row.expires_at) < nowMs || !row.reset_token_hash || !timingSafeEqual(tokenHash, row.reset_token_hash)) {
+        return jsonResponse({ error: 'Sesi verifikasi email lama sudah kedaluwarsa. Silakan ulangi verifikasi.' }, 400);
+      }
+
+      const pwdHash = await hashPassword(newPassword);
+      await sqlExecute(
+        env,
+        `UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?`,
+        [pwdHash, auth.user.id],
+      );
+      await sqlExecute(env, `UPDATE password_verification_codes SET used_at = ? WHERE id = ?`, [nowMs, row.id]);
+      if (auth.rawToken) {
+        const currentSessionHash = await sha256Hex(auth.rawToken);
+        await sqlExecute(env, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, [auth.user.id, currentSessionHash]);
+      }
+      const updated = await sqlQueryOne<DbUserRow>(env, `SELECT * FROM users WHERE id = ?`, [auth.user.id]);
+      return jsonResponse({
+        ok: true,
+        user: updated ? serializeUser(updated) : null,
+        message: 'Kata sandi berhasil diperbarui. Sesi perangkat lain telah dikeluarkan untuk keamanan akun.',
+      });
     }
 
     // 5. Public PDF Share

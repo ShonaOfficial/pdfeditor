@@ -44,6 +44,14 @@ import {
   type ScanQuad,
 } from '../utils/cameraScanner';
 import { downloadCompressedPdf } from '../utils/pdfCompressor';
+import {
+  buildGrayBufferFromDataUrl,
+  estimateFrameShift,
+  fusePhotoScanFrames,
+  grabGrayBufferFromVideo,
+  type GrayFrameBuffer,
+  type PhotoScanCornerIndex,
+} from '../utils/photoScanFusion';
 import { ScanCornerEditor } from './ScanCornerEditor';
 
 interface CameraScannerModalProps {
@@ -55,6 +63,22 @@ interface CameraScannerModalProps {
 }
 
 type ScannerViewMode = 'camera' | 'review';
+type CaptureMode = 'photoscan' | 'quick';
+type PhotoScanStage = 'base' | 'corners' | 'fusing';
+
+const PHOTOSCAN_DOTS: Array<{
+  idx: PhotoScanCornerIndex;
+  label: string;
+  leftPct: number;
+  topPct: number;
+  normX: number; // -1..1 target shift direction
+  normY: number;
+}> = [
+  { idx: 0, label: 'Kiri Atas', leftPct: 24, topPct: 23, normX: -0.58, normY: -0.58 },
+  { idx: 1, label: 'Kanan Atas', leftPct: 76, topPct: 23, normX: 0.58, normY: -0.58 },
+  { idx: 2, label: 'Kanan Bawah', leftPct: 76, topPct: 77, normX: 0.58, normY: 0.58 },
+  { idx: 3, label: 'Kiri Bawah', leftPct: 24, topPct: 77, normX: -0.58, normY: 0.58 },
+];
 
 export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   open,
@@ -64,12 +88,27 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   onToast,
 }) => {
   const [viewMode, setViewMode] = useState<ScannerViewMode>('camera');
+  const [captureMode, setCaptureMode] = useState<CaptureMode>('photoscan');
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [showGuideGrid, setShowGuideGrid] = useState(true);
   const [autoStraightenOnCapture, setAutoStraightenOnCapture] = useState(true);
   const [defaultFilter, setDefaultFilter] = useState<ScanFilterMode>('document');
   const [pageSizeMode, setPageSizeMode] = useState<ScanPageSizeMode>('a4');
   const [fileName, setFileName] = useState('');
+
+  // PhotoScan 4-dot guided anti-glare state
+  const [psStage, setPsStage] = useState<PhotoScanStage>('base');
+  const [psBaseDataUrl, setPsBaseDataUrl] = useState<string | null>(null);
+  const [psCornerShots, setPsCornerShots] = useState<Partial<Record<PhotoScanCornerIndex, string>>>({});
+  const [psActiveDot, setPsActiveDot] = useState<PhotoScanCornerIndex>(0);
+  const [psRingPos, setPsRingPos] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [psDwellPct, setPsDwellPct] = useState(0);
+  const [psAligned, setPsAligned] = useState(false);
+  const [psFuseProgress, setPsFuseProgress] = useState(0);
+  const [psFuseStatus, setPsFuseStatus] = useState('');
+  const psBaseGrayRef = useRef<GrayFrameBuffer | null>(null);
+  const psDwellRef = useRef(0);
+  const psAutoBusyRef = useRef(false);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
@@ -194,6 +233,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       today.getDate()
     ).padStart(2, '0')}`;
     setViewMode('camera');
+    setCaptureMode('photoscan');
     setFacingMode('environment');
     setDefaultFilter('document');
     setAutoStraightenOnCapture(true);
@@ -205,6 +245,16 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     setShowBeforeOriginal(false);
     setShowFineTune(false);
     setRawRotatedPreviewUrl(null);
+    setPsStage('base');
+    setPsBaseDataUrl(null);
+    setPsCornerShots({});
+    setPsActiveDot(0);
+    setPsRingPos({ x: 50, y: 50 });
+    setPsDwellPct(0);
+    setPsAligned(false);
+    psBaseGrayRef.current = null;
+    psDwellRef.current = 0;
+    psAutoBusyRef.current = false;
     setBuildingPdf(false);
     setBuildProgress(0);
     setBuildStatus('');
@@ -251,8 +301,6 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       cancelled = true;
     };
   }, [open, viewMode, selectedPage?.id, selectedPage?.rawDataUrl, selectedPage?.rotation, straightenMode, showBeforeOriginal]);
-
-  if (!open) return null;
 
   const handleToggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -311,9 +359,187 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     return { page: newPage, straightened };
   };
 
+  const resetPhotoScanSession = useCallback(() => {
+    setPsStage('base');
+    setPsBaseDataUrl(null);
+    setPsCornerShots({});
+    setPsActiveDot(0);
+    setPsRingPos({ x: 50, y: 50 });
+    setPsDwellPct(0);
+    setPsAligned(false);
+    setPsFuseProgress(0);
+    setPsFuseStatus('');
+    psBaseGrayRef.current = null;
+    psDwellRef.current = 0;
+    psAutoBusyRef.current = false;
+  }, []);
+
+  const finalizePhotoScanFusion = useCallback(
+    async (baseUrl: string, cornerShotsMap: Partial<Record<PhotoScanCornerIndex, string>>) => {
+      const extras = ([0, 1, 2, 3] as PhotoScanCornerIndex[])
+        .map((k) => cornerShotsMap[k])
+        .filter((u): u is string => Boolean(u));
+
+      setPsStage('fusing');
+      setPsFuseProgress(6);
+      setPsFuseStatus('Menyiapkan penggabungan anti-silau...');
+      psAutoBusyRef.current = true;
+
+      try {
+        const fused = await fusePhotoScanFrames(
+          baseUrl,
+          extras,
+          { maxDim: 1500, jpegQuality: 0.9 },
+          (pct, status) => {
+            setPsFuseProgress(pct);
+            setPsFuseStatus(status);
+          }
+        );
+
+        const { straightened } = await appendRawImageAsPage(fused.dataUrl);
+        resetPhotoScanSession();
+        const glareMsg =
+          fused.glareRemovedPercent >= 0.4
+            ? ` · ${fused.glareRemovedPercent}% area silau dibersihkan`
+            : '';
+        onToast(
+          `PhotoScan selesai (${fused.usedFrames} sudut digabung${glareMsg}${
+            straightened ? ' & otomatis diluruskan' : ''
+          })!`,
+          'success'
+        );
+      } catch (err) {
+        onToast(
+          err instanceof Error ? err.message : 'Gagal menggabungkan foto PhotoScan.',
+          'error'
+        );
+        resetPhotoScanSession();
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onToast, resetPhotoScanSession, autoStraightenOnCapture, defaultFilter]
+  );
+
+  const capturePhotoScanCorner = useCallback(
+    async (cornerIdx: PhotoScanCornerIndex) => {
+      const video = videoRef.current;
+      if (!video || !cameraReady || !psBaseDataUrl || psStage !== 'corners' || psAutoBusyRef.current) {
+        return;
+      }
+      psAutoBusyRef.current = true;
+      setShutterFlash(true);
+      window.setTimeout(() => setShutterFlash(false), 150);
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(30);
+        }
+      } catch {
+        // Ignore haptics unsupported
+      }
+
+      try {
+        const shot = captureFrameFromVideo(video, 1600);
+        const nextMap: Partial<Record<PhotoScanCornerIndex, string>> = {
+          ...psCornerShots,
+          [cornerIdx]: shot,
+        };
+        setPsCornerShots(nextMap);
+        psDwellRef.current = 0;
+        setPsDwellPct(0);
+        setPsAligned(false);
+
+        const remaining = ([0, 1, 2, 3] as PhotoScanCornerIndex[]).filter((k) => !nextMap[k]);
+        if (remaining.length === 0) {
+          await finalizePhotoScanFusion(psBaseDataUrl, nextMap);
+        } else {
+          setPsActiveDot(remaining[0]);
+          psAutoBusyRef.current = false;
+        }
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Gagal memotret sudut.', 'error');
+        psAutoBusyRef.current = false;
+      }
+    },
+    [cameraReady, psBaseDataUrl, psStage, psCornerShots, finalizePhotoScanFusion, onToast]
+  );
+
+  // Real-time lightweight grayscale motion tracking during PhotoScan 4-dot corner stage
+  useEffect(() => {
+    if (!open || viewMode !== 'camera' || captureMode !== 'photoscan' || psStage !== 'corners') {
+      return;
+    }
+    if (!cameraReady || !psBaseGrayRef.current) return;
+
+    let cancelled = false;
+    const intervalId = window.setInterval(() => {
+      if (cancelled || psAutoBusyRef.current || !videoRef.current || !psBaseGrayRef.current) return;
+      const liveGray = grabGrayBufferFromVideo(videoRef.current, 80, 108);
+      if (!liveGray) return;
+
+      const est = estimateFrameShift(psBaseGrayRef.current, liveGray, 0.28);
+      // Map camera shift (-1..1) onto the viewfinder coordinates (centered 50,50, span ±30%)
+      const rx = Math.max(12, Math.min(88, 50 + est.dx * 46));
+      const ry = Math.max(12, Math.min(88, 50 + est.dy * 48));
+      setPsRingPos({ x: rx, y: ry });
+
+      const targetDot = PHOTOSCAN_DOTS[psActiveDot];
+      const dist = Math.hypot(est.dx - targetDot.normX, est.dy - targetDot.normY);
+      const isClose = est.confidence >= 0.2 && dist <= 0.56;
+      setPsAligned(isClose);
+
+      if (isClose) {
+        psDwellRef.current = Math.min(100, psDwellRef.current + 28);
+        setPsDwellPct(psDwellRef.current);
+        if (psDwellRef.current >= 100) {
+          void capturePhotoScanCorner(psActiveDot);
+        }
+      } else {
+        psDwellRef.current = Math.max(0, psDwellRef.current - 18);
+        setPsDwellPct(psDwellRef.current);
+      }
+    }, 125);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [open, viewMode, captureMode, psStage, cameraReady, psActiveDot, capturePhotoScanCorner]);
+
+  if (!open) return null;
+
   const handleShutterCapture = async () => {
     const video = videoRef.current;
-    if (!video || !cameraReady || capturing) return;
+    if (!video || !cameraReady || capturing || psStage === 'fusing') return;
+
+    if (captureMode === 'photoscan') {
+      if (psStage === 'base') {
+        setCapturing(true);
+        setShutterFlash(true);
+        window.setTimeout(() => setShutterFlash(false), 180);
+        try {
+          const rawDataUrl = captureFrameFromVideo(video, 1600);
+          setPsBaseDataUrl(rawDataUrl);
+          psBaseGrayRef.current = await buildGrayBufferFromDataUrl(rawDataUrl, 80, 108);
+          setPsCornerShots({});
+          setPsActiveDot(0);
+          setPsRingPos({ x: 50, y: 50 });
+          setPsDwellPct(0);
+          setPsAligned(false);
+          psDwellRef.current = 0;
+          psAutoBusyRef.current = false;
+          setPsStage('corners');
+          onToast('Langkah 2: Arahkan lingkaran tengah ke 4 titik sudut untuk hapus silau!', 'info');
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : 'Gagal mengambil foto utama.', 'error');
+        } finally {
+          setCapturing(false);
+        }
+      } else if (psStage === 'corners') {
+        await capturePhotoScanCorner(psActiveDot);
+      }
+      return;
+    }
+
     setCapturing(true);
     setShutterFlash(true);
     window.setTimeout(() => setShutterFlash(false), 180);
@@ -331,6 +557,63 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       onToast(err instanceof Error ? err.message : 'Gagal mengambil gambar dari kamera.', 'error');
     } finally {
       setCapturing(false);
+    }
+  };
+
+  const handleFuseGalleryPagesAntiGlare = async () => {
+    if (pages.length < 2 || !selectedPage) return;
+    const basePage = selectedPage;
+    const extras = pages
+      .filter((p) => p.id !== basePage.id)
+      .slice(0, 4)
+      .map((p) => p.rawDataUrl);
+    if (extras.length === 0) return;
+
+    setProcessingPageId('FUSE');
+    try {
+      const fused = await fusePhotoScanFrames(basePage.rawDataUrl, extras, {
+        maxDim: 1500,
+        jpegQuality: 0.9,
+      });
+      const detectedQuad = autoStraightenOnCapture
+        ? await detectDocumentQuad(fused.dataUrl, 0).catch(() => null)
+        : null;
+      const detectedSkew = autoStraightenOnCapture
+        ? await detectTextSkewAngle(fused.dataUrl, 0, detectedQuad).catch(() => 0)
+        : 0;
+      const processed = await renderProcessedScanDataUrl(fused.dataUrl, basePage.filter, 0, 1150, 0.87, {
+        cropQuad: detectedQuad,
+        skewAngle: detectedSkew,
+        adjustments: basePage.adjustments ?? DEFAULT_SCAN_ADJUSTMENTS,
+      });
+      const newId = `scan_ps_${Date.now()}`;
+      const newItem: ScannedPageItem = {
+        id: newId,
+        rawDataUrl: fused.dataUrl,
+        previewDataUrl: processed.dataUrl,
+        filter: basePage.filter,
+        rotation: 0,
+        cropQuad: detectedQuad,
+        skewAngle: detectedSkew,
+        adjustments: { ...(basePage.adjustments ?? DEFAULT_SCAN_ADJUSTMENTS) },
+        width: processed.width,
+        height: processed.height,
+        capturedAt: Date.now(),
+      };
+      setPages([newItem]);
+      setSelectedPageId(newId);
+      onToast(
+        `PhotoScan berhasil menggabungkan ${fused.usedFrames} foto (${
+          fused.glareRemovedPercent >= 0.4
+            ? `${fused.glareRemovedPercent}% silau dibersihkan`
+            : 'tampilan lebih rata & bebas bintik'
+        })!`,
+        'success'
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal menggabungkan foto anti-silau.', 'error');
+    } finally {
+      setProcessingPageId(null);
     }
   };
 
@@ -743,8 +1026,8 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               {/* Shutter Flash Effect */}
               {shutterFlash && <div className="absolute inset-0 bg-white/80 pointer-events-none transition-opacity" />}
 
-              {/* Document Framing Guide Overlay */}
-              {cameraReady && showGuideGrid && (
+              {/* Document Framing Guide Overlay (Base Shot / Quick Mode) */}
+              {cameraReady && showGuideGrid && (captureMode === 'quick' || psStage === 'base') && (
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-5 sm:p-8">
                   <div className="w-full max-w-[330px] aspect-[1/1.414] max-h-full relative border border-white/30 rounded-lg">
                     <span className="absolute -top-0.5 -left-0.5 w-6 h-6 border-t-3 border-l-3 border-foxit-400 rounded-tl-md" />
@@ -759,11 +1042,160 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 </div>
               )}
 
+              {/* PhotoScan Base Hint Pill */}
+              {cameraReady && captureMode === 'photoscan' && psStage === 'base' && (
+                <div className="absolute bottom-3 inset-x-3 flex justify-center pointer-events-none z-10">
+                  <span className="px-3 py-1.5 rounded-full bg-slate-950/80 backdrop-blur-xs border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 shadow-lg">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Langkah 1: Posisikan seluruh dokumen di bingkai, lalu jepret</span>
+                  </span>
+                </div>
+              )}
+
+              {/* PhotoScan 4-Dot Guided Anti-Glare Stage */}
+              {cameraReady && captureMode === 'photoscan' && psStage === 'corners' && psBaseDataUrl && (
+                <div className="absolute inset-0 flex items-center justify-center p-4 sm:p-7 z-10">
+                  <div className="w-full max-w-[330px] aspect-[1/1.414] max-h-full relative rounded-xl overflow-hidden border-2 border-dashed border-white/55 shadow-2xl">
+                    {/* Ghost base shot so user aligns shifted angles effortlessly */}
+                    <img
+                      src={psBaseDataUrl}
+                      alt="Panduan foto utama"
+                      className="absolute inset-0 w-full h-full object-cover opacity-28 pointer-events-none select-none"
+                    />
+
+                    {/* Subtle connecting rectangle across the 4 dots */}
+                    <div
+                      className="absolute border border-white/35 rounded-md pointer-events-none"
+                      style={{ left: '24%', right: '24%', top: '23%', bottom: '23%' }}
+                    />
+
+                    {/* 4 Iconic PhotoScan Target Dots */}
+                    {PHOTOSCAN_DOTS.map((dot) => {
+                      const done = Boolean(psCornerShots[dot.idx]);
+                      const isActive = psActiveDot === dot.idx && !done;
+                      return (
+                        <button
+                          key={dot.idx}
+                          type="button"
+                          onClick={() => {
+                            if (!done) {
+                              setPsActiveDot(dot.idx);
+                              void capturePhotoScanCorner(dot.idx);
+                            }
+                          }}
+                          title={done ? `${dot.label} selesai` : `Jepret sudut ${dot.label}`}
+                          className={`absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center transition-all ${
+                            done
+                              ? 'bg-emerald-500 border-2 border-white text-white shadow-lg scale-95'
+                              : isActive
+                                ? 'bg-white/95 border-3 border-emerald-400 text-slate-900 shadow-[0_0_24px_rgba(255,255,255,0.85)] scale-110'
+                                : 'bg-white/65 border-2 border-white/90 text-slate-900 hover:bg-white'
+                          }`}
+                          style={{ left: `${dot.leftPct}%`, top: `${dot.topPct}%` }}
+                        >
+                          {done ? (
+                            <Check className="w-5 h-5 stroke-[3]" />
+                          ) : (
+                            <span
+                              className={`w-3 h-3 rounded-full ${
+                                isActive ? 'bg-emerald-500 animate-ping' : 'bg-slate-900/60'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    {/* Live Moving Aiming Ring (tracks camera shift relative to base frame) */}
+                    <div
+                      className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-[left,top] duration-100 ease-out"
+                      style={{ left: `${psRingPos.x}%`, top: `${psRingPos.y}%` }}
+                    >
+                      <div
+                        className={`w-14 h-14 rounded-full border-3 flex items-center justify-center ${
+                          psAligned
+                            ? 'border-emerald-400 shadow-[0_0_20px_rgba(52,211,153,0.9)]'
+                            : 'border-white/90 shadow-[0_0_12px_rgba(0,0,0,0.45)]'
+                        }`}
+                        style={{
+                          background:
+                            psDwellPct > 0
+                              ? `conic-gradient(rgba(16,185,129,0.85) ${psDwellPct * 3.6}deg, transparent 0deg)`
+                              : 'transparent',
+                        }}
+                      >
+                        <div className="w-11 h-11 rounded-full bg-slate-950/35 border border-white/50 flex items-center justify-center">
+                          <span className="w-2 h-2 rounded-full bg-white" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Floating step instruction */}
+                    <div className="absolute bottom-2.5 inset-x-2 flex justify-center pointer-events-none">
+                      <span className="px-2.5 py-1 rounded-full bg-slate-950/85 text-[10px] font-bold text-white text-center">
+                        Arahkan lingkaran ke {PHOTOSCAN_DOTS[psActiveDot].label} atau ketuk titiknya
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PhotoScan Glare-Removal Fusion Progress Overlay */}
+              {psStage === 'fusing' && (
+                <div className="absolute inset-0 z-20 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center space-y-3 text-white">
+                  <Loader2 className="w-9 h-9 animate-spin text-emerald-400" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold">Menggabungkan PhotoScan Anti-Silau</p>
+                    <p className="text-xs text-slate-300">{psFuseStatus}</p>
+                  </div>
+                  <div className="w-56 h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400 rounded-full transition-all duration-200"
+                      style={{ width: `${Math.max(5, Math.min(100, psFuseProgress))}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-emerald-300">
+                    {psFuseProgress}%
+                  </span>
+                </div>
+              )}
+
               {/* Camera Top Floating Controls */}
               <div className="absolute top-3 inset-x-3 flex items-center justify-between gap-2 z-10">
-                <span className="px-2.5 py-1 rounded-full bg-slate-950/75 backdrop-blur-xs border border-white/15 text-[11px] font-semibold text-white tabular-nums">
-                  {pages.length === 0 ? 'Siap pindai Hal. 1' : `${pages.length} Halaman terscan`}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {/* PhotoScan vs Quick Mode Switcher */}
+                  {psStage === 'base' ? (
+                    <div className="inline-flex items-center p-0.5 rounded-full bg-slate-950/80 backdrop-blur-xs border border-white/15 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setCaptureMode('photoscan')}
+                        className={`px-2.5 py-1 rounded-full font-semibold inline-flex items-center gap-1 transition-colors ${
+                          captureMode === 'photoscan'
+                            ? 'bg-emerald-500 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>PhotoScan</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCaptureMode('quick')}
+                        className={`px-2.5 py-1 rounded-full font-semibold transition-colors ${
+                          captureMode === 'quick'
+                            ? 'bg-foxit-500 text-white'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Cepat
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-600/90 backdrop-blur-xs border border-emerald-300/60 text-[11px] font-bold text-white tabular-nums">
+                      Sudut {Object.keys(psCornerShots).length} / 4
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -886,49 +1318,109 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
             {/* Shutter Action Bar */}
             <div className="px-4 py-3 bg-slate-950 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={capturing}
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <ImagePlus className="w-4 h-4 text-foxit-400" />
-                  <span className="hidden sm:inline">Galeri</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={capturing}
-                  onClick={() => nativeCameraInputRef.current?.click()}
-                  title="Ambil foto dengan kamera bawaan HP"
-                  className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap sm:hidden"
-                >
-                  <FilePlus2 className="w-4 h-4 text-emerald-400" />
-                  <span>Foto</span>
-                </button>
-              </div>
+              {psStage === 'corners' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={resetPhotoScanSession}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Ulangi</span>
+                  </button>
 
-              <button
-                type="button"
-                disabled={!cameraReady || capturing}
-                onClick={() => void handleShutterCapture()}
-                aria-label="Jepret halaman dokumen"
-                className="w-16 h-16 rounded-full border-4 border-white/90 p-1 flex items-center justify-center active:scale-95 transition-transform disabled:opacity-40 shrink-0"
-              >
-                <span className="w-full h-full rounded-full bg-foxit-500 hover:bg-foxit-400 flex items-center justify-center text-white shadow-lg">
-                  {capturing ? <Loader2 className="w-6 h-6 animate-spin" /> : <Camera className="w-6 h-6" />}
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    disabled={!cameraReady || capturing}
+                    onClick={() => void handleShutterCapture()}
+                    aria-label="Jepret sudut aktif"
+                    className="w-16 h-16 rounded-full border-4 border-emerald-400 p-1 flex items-center justify-center active:scale-95 transition-transform disabled:opacity-40 shrink-0"
+                  >
+                    <span className="w-full h-full rounded-full bg-emerald-500 hover:bg-emerald-400 flex flex-col items-center justify-center text-white shadow-lg leading-none">
+                      <Camera className="w-5 h-5" />
+                      <span className="text-[9px] font-bold font-mono mt-0.5">
+                        {Object.keys(psCornerShots).length}/4
+                      </span>
+                    </span>
+                  </button>
 
-              <button
-                type="button"
-                disabled={pages.length === 0}
-                onClick={() => setViewMode('review')}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-35"
-              >
-                <span>Lanjut ({pages.length})</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+                  <button
+                    type="button"
+                    disabled={!psBaseDataUrl}
+                    onClick={() =>
+                      psBaseDataUrl && void finalizePhotoScanFusion(psBaseDataUrl, psCornerShots)
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-35"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      {Object.keys(psCornerShots).length === 0
+                        ? 'Lewati'
+                        : `Gabung (${Object.keys(psCornerShots).length + 1})`}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={capturing || psStage === 'fusing'}
+                      onClick={() => galleryInputRef.current?.click()}
+                      className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <ImagePlus className="w-4 h-4 text-foxit-400" />
+                      <span className="hidden sm:inline">Galeri</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={capturing || psStage === 'fusing'}
+                      onClick={() => nativeCameraInputRef.current?.click()}
+                      title="Ambil foto dengan kamera bawaan HP"
+                      className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap sm:hidden"
+                    >
+                      <FilePlus2 className="w-4 h-4 text-emerald-400" />
+                      <span>Foto</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!cameraReady || capturing || psStage === 'fusing'}
+                    onClick={() => void handleShutterCapture()}
+                    aria-label="Jepret halaman dokumen"
+                    className={`w-16 h-16 rounded-full border-4 p-1 flex items-center justify-center active:scale-95 transition-transform disabled:opacity-40 shrink-0 ${
+                      captureMode === 'photoscan' ? 'border-emerald-400' : 'border-white/90'
+                    }`}
+                  >
+                    <span
+                      className={`w-full h-full rounded-full flex items-center justify-center text-white shadow-lg ${
+                        captureMode === 'photoscan'
+                          ? 'bg-emerald-500 hover:bg-emerald-400'
+                          : 'bg-foxit-500 hover:bg-foxit-400'
+                      }`}
+                    >
+                      {capturing ? (
+                        <Loader2 className="w-6 h-6 animate-spin" />
+                      ) : captureMode === 'photoscan' ? (
+                        <Sparkles className="w-6 h-6" />
+                      ) : (
+                        <Camera className="w-6 h-6" />
+                      )}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={pages.length === 0 || psStage === 'fusing'}
+                    onClick={() => setViewMode('review')}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-35"
+                  >
+                    <span>Lanjut ({pages.length})</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
             </div>
 
             {/* Captured Multi-Page Live Thumbnail Strip */}
@@ -1026,6 +1518,22 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 <ImagePlus className="w-4 h-4" />
                 <span className="text-[10px] font-semibold">+ Foto</span>
               </button>
+              {pages.length >= 2 && (
+                <button
+                  type="button"
+                  disabled={buildingPdf || Boolean(processingPageId)}
+                  onClick={() => void handleFuseGalleryPagesAntiGlare()}
+                  title="Gabungkan beberapa foto dokumen yang sama untuk menghapus pantulan silau (PhotoScan)"
+                  className="shrink-0 px-3 h-20 rounded-xl border-2 border-dashed border-emerald-400 dark:border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex flex-col items-center justify-center gap-1 transition-colors disabled:opacity-45"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span className="text-[10px] font-bold leading-tight text-center">
+                    Gabung
+                    <br />
+                    Anti-Silau
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Selected Page Preview / 4-Corner Straightener + Controls */}
