@@ -93,6 +93,7 @@ interface RibbonBarProps {
   onSwitchRibbon: (tab: RibbonTab) => void;
   onSetTool: (tool: ToolType) => void;
   onSelectStamp: (stamp: StampLabel) => void;
+  onOpenCustomStamp: () => void;
   onSelectShape: (shape: ShapeKind) => void;
   onImportPdf: () => void;
   onSave: () => void;
@@ -544,6 +545,12 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               onClick={props.onOpenQrGenerator}
               active={activeTool === 'qrcode'}
             />
+            <RibbonBtn
+              icon={<Stamp className="w-4 h-4" />}
+              label="Stempel"
+              onClick={props.onOpenCustomStamp}
+              accent
+            />
             <Divider />
             <RibbonBtn icon={<Search className="w-4 h-4" />} label="Cari & Ganti" onClick={props.onToggleFind} />
             <RibbonBtn
@@ -602,6 +609,13 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               active={activeTool === 'shape' && activeShape === 'line'}
             />
             <Divider />
+            <RibbonBtn
+              icon={<Stamp className="w-4 h-4" />}
+              label="Buat Stempel"
+              onClick={props.onOpenCustomStamp}
+              accent
+              title="Buat stempel custom Bulat, Kotak Nama & NIP, Garis Putus-Putus, atau Label"
+            />
             <RibbonBtn
               icon={<Stamp className="w-4 h-4" />}
               label="APPROVED"

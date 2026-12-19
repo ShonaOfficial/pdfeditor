@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Crop, Download, MoveHorizontal, QrCode, StickyNote, X } from 'lucide-react';
+import { Check, Crop, Download, MoveHorizontal, Pencil, QrCode, StickyNote, X } from 'lucide-react';
 import type {
   CropRect,
   DetectedQrCode,
@@ -43,6 +43,7 @@ interface PageCanvasProps {
   onUpdateCanvasData: (pageIndex: number, dataUrl: string) => void;
   onUpdateOverlay: (pageIndex: number, itemId: string, patch: Partial<OverlayItem>) => void;
   onDeleteOverlay: (pageIndex: number, itemId: string) => void;
+  onEditCustomStamp?: (pageIndex: number, item: OverlayItem) => void;
 }
 
 const STAMP_STYLES: Record<string, string> = {
@@ -241,6 +242,7 @@ interface OverlayItemViewProps {
   onFocusText: (el: HTMLElement) => void;
   onUpdate: (patch: Partial<OverlayItem>) => void;
   onDelete: () => void;
+  onEditCustomStamp?: () => void;
 }
 
 const OverlayItemView: React.FC<OverlayItemViewProps> = ({
@@ -250,6 +252,7 @@ const OverlayItemView: React.FC<OverlayItemViewProps> = ({
   onFocusText,
   onUpdate,
   onDelete,
+  onEditCustomStamp,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -294,7 +297,7 @@ const OverlayItemView: React.FC<OverlayItemViewProps> = ({
       if ('cancelable' in ev && ev.cancelable) ev.preventDefault();
       const nw = Math.max(40, Math.round(origW + (pt.clientX - startX) / sc));
       const patch: Partial<OverlayItem> = { width: nw };
-      if (item.type === 'shape' || item.type === 'image') {
+      if (item.type === 'shape' || item.type === 'image' || (item.type === 'stamp' && item.src)) {
         patch.height = Math.max(24, Math.round(origH + (pt.clientY - startY) / sc));
       }
       onUpdate(patch);
@@ -334,6 +337,21 @@ const OverlayItemView: React.FC<OverlayItemViewProps> = ({
       }}
     >
       <div className="overlay-controls absolute -top-3 -right-3 flex items-center gap-1 z-50">
+        {item.type === 'stamp' && item.stampConfig && onEditCustomStamp && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onEditCustomStamp();
+            }}
+            title="Edit teks & gaya stempel"
+            className="w-6 h-6 rounded-full bg-violet-600 hover:bg-violet-700 text-white flex items-center justify-center shadow-md"
+          >
+            <Pencil className="w-3 h-3" />
+          </button>
+        )}
         <button
           type="button"
           onMouseDown={(e) => e.stopPropagation()}
@@ -400,8 +418,41 @@ const OverlayItemView: React.FC<OverlayItemViewProps> = ({
         </div>
       )}
 
-      {item.type === 'stamp' && item.label && (
-        <div className={`stamp-badge text-sm ${STAMP_STYLES[item.label] || STAMP_STYLES.APPROVED}`}>{item.label}</div>
+      {item.type === 'stamp' && item.src ? (
+        <>
+          <img
+            src={item.src}
+            alt="Stempel custom"
+            onDoubleClick={(e) => {
+              if (item.stampConfig && onEditCustomStamp) {
+                e.stopPropagation();
+                onEditCustomStamp();
+              }
+            }}
+            title={item.stampConfig ? 'Geser untuk pindah · Klik ganda untuk edit nama stempel' : undefined}
+            className="w-full h-full object-contain select-none cursor-move"
+            style={{ mixBlendMode: 'multiply' }}
+            draggable={false}
+          />
+          <div
+            className="resize-handle"
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              beginResize(e.clientX, e.clientY);
+            }}
+            onTouchStart={(e) => {
+              e.stopPropagation();
+              if (e.touches[0]) beginResize(e.touches[0].clientX, e.touches[0].clientY);
+            }}
+          />
+        </>
+      ) : (
+        item.type === 'stamp' &&
+        item.label && (
+          <div className={`stamp-badge text-sm ${STAMP_STYLES[item.label] || STAMP_STYLES.APPROVED}`}>
+            {item.label}
+          </div>
+        )
       )}
 
       {item.type === 'image' && item.src && (
@@ -807,6 +858,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
   onUpdateCanvasData,
   onUpdateOverlay,
   onDeleteOverlay,
+  onEditCustomStamp,
 }) => {
   const pageNum = pageIndex + 1;
   const pageW = page.width || 794;
@@ -1191,6 +1243,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
               onFocusText={(el) => onFocusEditable(el)}
               onUpdate={(patch) => onUpdateOverlay(pageIndex, item.id, patch)}
               onDelete={() => onDeleteOverlay(pageIndex, item.id)}
+              onEditCustomStamp={
+                onEditCustomStamp && item.stampConfig
+                  ? () => onEditCustomStamp(pageIndex, item)
+                  : undefined
+              }
             />
           ))}
         </div>

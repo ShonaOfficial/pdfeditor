@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { CheckCircle2, Columns2, FileText, FolderOpen, Info, Plus, QrCode, Type, UploadCloud, X } from 'lucide-react';
 import type {
   CropRect,
+  CustomStampConfig,
   DetectedFontInfo,
   DetectedQrCode,
   EraseMode,
@@ -16,6 +17,7 @@ import type {
   PdfTextBlock,
   ProgressState,
   RibbonTab,
+  SavedCustomStamp,
   ShapeKind,
   StampLabel,
   ToastItem,
@@ -103,6 +105,12 @@ import {
 } from './components/WorkspaceModals';
 import { CompressPdfModal } from './components/CompressPdfModal';
 import { CameraScannerModal } from './components/CameraScannerModal';
+import { CustomStampModal } from './components/CustomStampModal';
+import {
+  getDefaultOverlaySizeForStamp,
+  loadSavedCustomStamps,
+  persistSavedCustomStamps,
+} from './utils/customStampRenderer';
 import { PageFilterModal } from './components/PageFilterModal';
 import { isDefaultPageFilter } from './utils/pageFilters';
 import type { PageFilterConfig } from './types/pdf';
@@ -285,6 +293,13 @@ export default function App() {
   const [pendingSignatureData, setPendingSignatureData] = useState<string | null>(null);
   const [pendingQrDataUrl, setPendingQrDataUrl] = useState<string | null>(null);
   const [savedSignatures, setSavedSignatures] = useState<string[]>(loadSavedSignatures);
+  const [savedCustomStamps, setSavedCustomStamps] = useState<SavedCustomStamp[]>(loadSavedCustomStamps);
+  const [customStampModalOpen, setCustomStampModalOpen] = useState<boolean>(false);
+  const [editingCustomStamp, setEditingCustomStamp] = useState<{
+    pageIndex: number;
+    itemId: string;
+    config: CustomStampConfig;
+  } | null>(null);
 
   const [zoom, setZoom] = useState<number>(getInitialZoom);
   const [viewMode, setViewMode] = useState<'continuous' | 'single'>('continuous');
@@ -4047,6 +4062,10 @@ export default function App() {
             setActiveTool('stamp');
             addToast(`Stempel "${stamp}" dipilih — klik halaman untuk menempelkannya`, 'info');
           }}
+          onOpenCustomStamp={() => {
+            setEditingCustomStamp(null);
+            setCustomStampModalOpen(true);
+          }}
           onSelectShape={(shape) => {
             setActiveShape(shape);
             setActiveTool('shape');
@@ -4369,6 +4388,15 @@ export default function App() {
                     onUpdateCanvasData={handleUpdateCanvasData}
                     onUpdateOverlay={handleUpdateOverlay}
                     onDeleteOverlay={handleDeleteOverlay}
+                    onEditCustomStamp={(pIdx, item) => {
+                      if (!item.stampConfig) return;
+                      setEditingCustomStamp({
+                        pageIndex: pIdx,
+                        itemId: item.id,
+                        config: item.stampConfig,
+                      });
+                      setCustomStampModalOpen(true);
+                    }}
                   />
                 );
                 if (viewMode === 'single') {
@@ -4533,6 +4561,104 @@ export default function App() {
         savedSignatures={savedSignatures}
         onClose={() => setSigModalOpen(false)}
         onApply={handleApplySignature}
+      />
+
+      <CustomStampModal
+        open={customStampModalOpen}
+        editingConfig={editingCustomStamp?.config || null}
+        savedStamps={savedCustomStamps}
+        onClose={() => {
+          setCustomStampModalOpen(false);
+          setEditingCustomStamp(null);
+        }}
+        onApply={(config, rendered) => {
+          if (editingCustomStamp) {
+            const { pageIndex: pIdx, itemId } = editingCustomStamp;
+            updateActiveDoc(
+              (doc) => ({
+                ...doc,
+                pages: doc.pages.map((p, idx) =>
+                  idx !== pIdx
+                    ? p
+                    : {
+                        ...p,
+                        overlays: p.overlays.map((ov) => {
+                          if (ov.id !== itemId) return ov;
+                          const prevW = ov.width || getDefaultOverlaySizeForStamp(config.style).width;
+                          const nextH = Math.max(36, Math.round(prevW / Math.max(0.25, rendered.aspectRatio)));
+                          return {
+                            ...ov,
+                            stampConfig: config,
+                            src: rendered.dataUrl,
+                            width: prevW,
+                            height: nextH,
+                          };
+                        }),
+                      }
+                ),
+              }),
+              true
+            );
+            setCustomStampModalOpen(false);
+            setEditingCustomStamp(null);
+            addToast('Stempel berhasil diperbarui!', 'success');
+            return;
+          }
+
+          const targetPageIdx = Math.max(0, Math.min((activeDoc?.pages.length || 1) - 1, currentPage - 1));
+          const targetPage = activeDoc?.pages?.[targetPageIdx];
+          const baseSize = getDefaultOverlaySizeForStamp(config.style);
+          const width = baseSize.width;
+          const height = Math.max(36, Math.round(width / Math.max(0.25, rendered.aspectRatio)));
+          const pw = targetPage?.width || 794;
+          const ph = targetPage?.height || 1123;
+          const id = `ov-stamp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const newItem: OverlayItem = {
+            id,
+            type: 'stamp',
+            x: Math.round((pw - width) / 2),
+            y: Math.round(Math.max(40, ph * 0.62 - height / 2)),
+            width,
+            height,
+            src: rendered.dataUrl,
+            stampConfig: config,
+          };
+          updateActiveDoc(
+            (doc) => ({
+              ...doc,
+              pages: doc.pages.map((p, idx) =>
+                idx === targetPageIdx ? { ...p, overlays: [...p.overlays, newItem] } : p
+              ),
+            }),
+            true
+          );
+          setActiveTool('edit');
+          setCustomStampModalOpen(false);
+          setEditingCustomStamp(null);
+          addToast('Stempel ditempel! Geser untuk pindah atau klik ikon pensil untuk edit.', 'success');
+        }}
+        onSavePreset={(config, previewUrl, title) => {
+          const entry: SavedCustomStamp = {
+            id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title,
+            config,
+            previewUrl,
+            createdAt: Date.now(),
+          };
+          setSavedCustomStamps((prev) => {
+            const next = [entry, ...prev].slice(0, 20);
+            persistSavedCustomStamps(next);
+            return next;
+          });
+          addToast(`Stempel "${title}" disimpan ke favorit.`, 'success');
+        }}
+        onDeletePreset={(id) => {
+          setSavedCustomStamps((prev) => {
+            const next = prev.filter((item) => item.id !== id);
+            persistSavedCustomStamps(next);
+            return next;
+          });
+        }}
       />
 
       <QrGeneratorModal

@@ -469,6 +469,23 @@ async function drawOverlayItem(
       ctx.fillText(noteText.slice(42, 84), x + 10 * scaleX, y + 48 * scaleY, nw - 20 * scaleX);
     }
     ctx.restore();
+  } else if (item.type === 'stamp' && item.src) {
+    try {
+      const img = await loadImage(item.src);
+      const ratio = img.naturalWidth / (img.naturalHeight || 1);
+      const drawW = w;
+      const drawH = item.height ? h : drawW / ratio;
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      // Fit image inside (drawW, drawH) preserving aspect ratio (mirrors object-contain)
+      const scaleFit = Math.min(drawW / Math.max(1, img.naturalWidth), drawH / Math.max(1, img.naturalHeight));
+      const fw = img.naturalWidth * scaleFit;
+      const fh = img.naturalHeight * scaleFit;
+      ctx.drawImage(img, x + (drawW - fw) / 2, y + (drawH - fh) / 2, fw, fh);
+      ctx.restore();
+    } catch {
+      // Skip broken custom stamp image
+    }
   } else if (item.type === 'stamp' && item.label) {
     const stampColors: Record<string, { border: string; text: string; bg: string }> = {
       APPROVED: { border: '#059669', text: '#059669', bg: 'rgba(236, 253, 245, 0.5)' },

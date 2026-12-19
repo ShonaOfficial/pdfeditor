@@ -60,6 +60,39 @@ export type ShapeKind = 'rect' | 'circle' | 'arrow' | 'line';
 
 export type StampLabel = 'APPROVED' | 'CONFIDENTIAL' | 'DRAFT' | 'URGENT' | 'REVISED';
 
+export type CustomStampStyle = 'line' | 'box' | 'round' | 'labeled';
+
+export interface CustomStampConfig {
+  style: CustomStampStyle;
+  color: string;
+  opacity: number; // 0.45..1
+  rotation: number; // -25..25 deg
+  distress: boolean;
+  doubleBorder: boolean;
+  // Round (Model Bulat - Instansi)
+  topArcText: string;
+  bottomArcText: string;
+  centerLine1: string;
+  centerLine2: string;
+  showStars: boolean;
+  // Name & NIP (Model Garis / Kotak / Label)
+  primaryText: string;
+  secondaryText: string;
+  namePrefix: string;
+  idPrefix: string;
+  showDivider: boolean;
+  dividerStyle: 'solid' | 'dashed';
+  uppercase: boolean;
+}
+
+export interface SavedCustomStamp {
+  id: string;
+  title: string;
+  config: CustomStampConfig;
+  previewUrl: string;
+  createdAt: number;
+}
+
 export type EraseMode = 'auto' | 'inpaint' | 'none';
 
 export type FontMatchType = 'embedded' | 'metric';
@@ -223,6 +256,7 @@ export interface OverlayItem {
   fontSize?: number;
   fontFamily?: string;
   label?: StampLabel;
+  stampConfig?: CustomStampConfig;
   src?: string;
   shape?: ShapeKind;
   strokeWidth?: number;
