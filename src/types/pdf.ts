@@ -232,6 +232,11 @@ export interface OverlayItem {
 export type PageFilterPreset =
   | 'none'
   | 'document'
+  | 'bright_color'
+  | 'color_correct'
+  | 'denoise'
+  | 'vivid'
+  | 'photo_doc'
   | 'enhanced'
   | 'lighten'
   | 'bw'
@@ -246,6 +251,7 @@ export interface PageFilterConfig {
   contrast: number; // -40..40
   saturation: number; // -100..100
   sharpness: number; // 0..100
+  denoise?: number; // 0..100
 }
 
 export interface PdfPage {

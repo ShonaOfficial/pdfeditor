@@ -1,5 +1,5 @@
 import type { PageFilterConfig, PageFilterPreset } from '../types/pdf';
-import { applyDocumentFilter } from './cameraScanner';
+import { applyDocumentFilter, applyEdgePreservingDenoise } from './cameraScanner';
 
 export const DEFAULT_PAGE_FILTER: PageFilterConfig = {
   preset: 'none',
@@ -7,6 +7,7 @@ export const DEFAULT_PAGE_FILTER: PageFilterConfig = {
   contrast: 0,
   saturation: 0,
   sharpness: 0,
+  denoise: 0,
 };
 
 export const PAGE_FILTER_OPTIONS: Array<{
@@ -26,6 +27,36 @@ export const PAGE_FILTER_OPTIONS: Array<{
     label: 'Magic Color',
     desc: 'Hapus bayangan, kertas putih bersih',
     swatch: 'linear-gradient(135deg, #ffffff 35%, #f97316 100%)',
+  },
+  {
+    id: 'bright_color',
+    label: 'Cerah Warna',
+    desc: 'Mencerahkan warna dokumen & brosur',
+    swatch: 'linear-gradient(135deg, #fef08a 0%, #fb7185 50%, #38bdf8 100%)',
+  },
+  {
+    id: 'color_correct',
+    label: 'Koreksi Warna',
+    desc: 'White balance otomatis & hapus kuning',
+    swatch: 'linear-gradient(135deg, #fef3c7 0%, #ffffff 55%, #dbeafe 100%)',
+  },
+  {
+    id: 'denoise',
+    label: 'Hapus Noise',
+    desc: 'Haluskan bintik foto, teks tetap tajam',
+    swatch: 'linear-gradient(135deg, #f8fafc 0%, #94a3b8 65%, #334155 100%)',
+  },
+  {
+    id: 'vivid',
+    label: 'Warna Hidup',
+    desc: 'Saturasi & kontras kuat untuk grafik',
+    swatch: 'linear-gradient(135deg, #34d399 0%, #3b82f6 55%, #a855f7 100%)',
+  },
+  {
+    id: 'photo_doc',
+    label: 'Dok + Foto',
+    desc: 'Kertas bersih tanpa merusak foto/KTP',
+    swatch: 'linear-gradient(135deg, #ffffff 42%, #f59e0b 72%, #0ea5e9 100%)',
   },
   {
     id: 'enhanced',
@@ -78,6 +109,7 @@ export function normalizePageFilter(cfg?: Partial<PageFilterConfig> | null): Pag
     contrast: Number.isFinite(cfg?.contrast) ? Math.max(-40, Math.min(40, Number(cfg!.contrast))) : 0,
     saturation: Number.isFinite(cfg?.saturation) ? Math.max(-100, Math.min(100, Number(cfg!.saturation))) : 0,
     sharpness: Number.isFinite(cfg?.sharpness) ? Math.max(0, Math.min(100, Number(cfg!.sharpness))) : 0,
+    denoise: Number.isFinite(cfg?.denoise) ? Math.max(0, Math.min(100, Number(cfg!.denoise))) : 0,
   };
 }
 
@@ -88,7 +120,8 @@ export function isDefaultPageFilter(cfg?: PageFilterConfig | null): boolean {
     cfg.brightness === 0 &&
     cfg.contrast === 0 &&
     cfg.saturation === 0 &&
-    cfg.sharpness === 0
+    cfg.sharpness === 0 &&
+    (cfg.denoise ?? 0) === 0
   );
 }
 
@@ -108,6 +141,30 @@ export function buildCssPageFilter(cfg?: PageFilterConfig | null): string {
       b *= 1.09;
       c *= 1.24;
       s *= 1.18;
+      break;
+    case 'bright_color':
+      b *= 1.16;
+      c *= 1.16;
+      s *= 1.28;
+      break;
+    case 'color_correct':
+      b *= 1.07;
+      c *= 1.14;
+      s *= 1.08;
+      break;
+    case 'denoise':
+      b *= 1.04;
+      c *= 1.12;
+      break;
+    case 'vivid':
+      b *= 1.05;
+      c *= 1.26;
+      s *= 1.42;
+      break;
+    case 'photo_doc':
+      b *= 1.08;
+      c *= 1.15;
+      s *= 1.14;
       break;
     case 'enhanced':
       b *= 1.06;
@@ -147,9 +204,9 @@ export function buildCssPageFilter(cfg?: PageFilterConfig | null): string {
       break;
   }
 
-  b = Math.max(0.4, Math.min(1.8, b));
+  b = Math.max(0.4, Math.min(1.85, b));
   c = Math.max(0.4, Math.min(3.0, c));
-  s = Math.max(0, Math.min(2.2, s));
+  s = Math.max(0, Math.min(2.4, s));
 
   parts.push(`brightness(${b.toFixed(3)})`, `contrast(${c.toFixed(3)})`);
   if (cfg.preset !== 'bw' && cfg.preset !== 'ink' && cfg.preset !== 'grayscale' && Math.abs(s - 1) > 0.01) {
@@ -170,9 +227,19 @@ function clampByte(v: number): number {
 export function applyPageFilterToCanvas(canvas: HTMLCanvasElement, cfg?: PageFilterConfig | null): void {
   if (!cfg || isDefaultPageFilter(cfg)) return;
 
-  // 1. Run high-quality document presets (shadow removal / adaptive B&W / grayscale)
+  // Optional edge-preserving denoise before contrast/sharpening
+  if ((cfg.denoise ?? 0) > 0 && cfg.preset !== 'denoise') {
+    applyEdgePreservingDenoise(canvas, cfg.denoise);
+  }
+
+  // Run high-quality document presets (color correct / shadow removal / denoise / adaptive B&W)
   if (
     cfg.preset === 'document' ||
+    cfg.preset === 'bright_color' ||
+    cfg.preset === 'color_correct' ||
+    cfg.preset === 'denoise' ||
+    cfg.preset === 'vivid' ||
+    cfg.preset === 'photo_doc' ||
     cfg.preset === 'enhanced' ||
     cfg.preset === 'lighten' ||
     cfg.preset === 'bw' ||

@@ -3894,6 +3894,10 @@ export default function App() {
               return !prev;
             });
           }}
+          onOpenScannerModal={() => {
+            if (!checkFeatureAccess('camera_scanner')) return;
+            setScannerModalOpen(true);
+          }}
           onSwitchDoc={(id) => {
             setActiveDocId(id);
             setCurrentPage(1);
@@ -4052,10 +4056,6 @@ export default function App() {
           onSave={() => void handleSaveLocalSession()}
           onOpenCloudSession={handleOpenCloudSessionModal}
           onOpenCloudSave={handleOpenCloudSave}
-          onOpenScannerModal={() => {
-            if (!checkFeatureAccess('camera_scanner')) return;
-            setScannerModalOpen(true);
-          }}
           onOpenPageFilter={() => setPageFilterModalOpen((v) => !v)}
           onOpenExportModal={() => setExportModalOpen(true)}
           onPrint={() => window.print()}

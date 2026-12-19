@@ -2,6 +2,11 @@ import { jsPDF } from 'jspdf';
 
 export type ScanFilterMode =
   | 'document'
+  | 'bright_color'
+  | 'color_correct'
+  | 'denoise'
+  | 'vivid'
+  | 'photo_doc'
   | 'enhanced'
   | 'lighten'
   | 'bw'
@@ -23,12 +28,14 @@ export interface ScanAdjustments {
   brightness: number; // -40..40
   contrast: number; // -40..40
   sharpness: number; // 0..100
+  denoise?: number; // 0..100
 }
 
 export const DEFAULT_SCAN_ADJUSTMENTS: ScanAdjustments = {
   brightness: 0,
   contrast: 0,
   sharpness: 20,
+  denoise: 0,
 };
 
 export const FULL_SCAN_QUAD: ScanQuad = [
@@ -63,6 +70,36 @@ export const SCAN_FILTER_OPTIONS: Array<{
     label: 'Magic Color',
     desc: 'Hapus bayangan, kertas putih, stempel hidup',
     swatch: 'linear-gradient(135deg, #ffffff 35%, #f97316 100%)',
+  },
+  {
+    id: 'bright_color',
+    label: 'Cerah Warna',
+    desc: 'Mencerahkan warna dokumen & brosur agar segar',
+    swatch: 'linear-gradient(135deg, #fef08a 0%, #fb7185 50%, #38bdf8 100%)',
+  },
+  {
+    id: 'color_correct',
+    label: 'Koreksi Warna',
+    desc: 'White balance otomatis, hapus cahaya kuning/biru',
+    swatch: 'linear-gradient(135deg, #fef3c7 0%, #ffffff 55%, #dbeafe 100%)',
+  },
+  {
+    id: 'denoise',
+    label: 'Hapus Noise',
+    desc: 'Haluskan bintik foto redup, teks tetap tajam',
+    swatch: 'linear-gradient(135deg, #f8fafc 0%, #94a3b8 65%, #334155 100%)',
+  },
+  {
+    id: 'vivid',
+    label: 'Warna Hidup',
+    desc: 'Kontras & saturasi kuat untuk sertifikat/grafik',
+    swatch: 'linear-gradient(135deg, #34d399 0%, #3b82f6 55%, #a855f7 100%)',
+  },
+  {
+    id: 'photo_doc',
+    label: 'Dokumen + Foto',
+    desc: 'Kertas bersih tanpa merusak warna foto/KTP',
+    swatch: 'linear-gradient(135deg, #ffffff 42%, #f59e0b 72%, #0ea5e9 100%)',
   },
   {
     id: 'enhanced',
@@ -130,7 +167,7 @@ export function cloneQuad(quad: ScanQuad): ScanQuad {
 
 export function isFullQuad(quad?: ScanQuad | null): boolean {
   if (!quad) return true;
-  const eps = 0.008;
+  const eps = 0.028;
   return (
     quad[0].x <= eps &&
     quad[0].y <= eps &&
@@ -579,6 +616,97 @@ function buildGrayIntegral(data: Uint8ClampedArray, w: number, h: number): { gra
 }
 
 /**
+ * Fast edge-preserving bilateral-like denoiser: smooths noisy flat paper grain
+ * and low-light speckles while keeping sharp ink strokes & photo edges intact.
+ */
+export function applyEdgePreservingDenoise(canvas: HTMLCanvasElement, strength = 45): void {
+  const amt = Math.max(0, Math.min(100, strength)) / 100;
+  if (amt <= 0.01) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || w < 4 || h < 4) return;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const src = new Uint8ClampedArray(imgData.data);
+  const dst = imgData.data;
+  const rangeSigma = 18 + amt * 28; // higher allows slightly stronger grain blending
+  const invTwoSigmaSq = 1 / (2 * rangeSigma * rangeSigma);
+  const rowBytes = w * 4;
+
+  // Compact 3x3 weighted bilateral cross+diagonal kernel (fast even on 1900px mobile exports)
+  for (let y = 1; y < h - 1; y++) {
+    const rowOff = y * rowBytes;
+    for (let x = 1; x < w - 1; x++) {
+      const i = rowOff + x * 4;
+      const cr = src[i];
+      const cg = src[i + 1];
+      const cb = src[i + 2];
+
+      let wr = cr * 1.4;
+      let wg = cg * 1.4;
+      let wb = cb * 1.4;
+      let wSum = 1.4;
+
+      const offsets = [-rowBytes - 4, -rowBytes, -rowBytes + 4, -4, 4, rowBytes - 4, rowBytes, rowBytes + 4];
+      for (let k = 0; k < 8; k++) {
+        const ni = i + offsets[k];
+        const dr = src[ni] - cr;
+        const dg = src[ni + 1] - cg;
+        const db = src[ni + 2] - cb;
+        const dSq = dr * dr + dg * dg + db * db;
+        const weight = Math.exp(-dSq * invTwoSigmaSq) * (k === 1 || k === 3 || k === 4 || k === 6 ? 1.0 : 0.65);
+        wr += src[ni] * weight;
+        wg += src[ni + 1] * weight;
+        wb += src[ni + 2] * weight;
+        wSum += weight;
+      }
+
+      const br = wr / wSum;
+      const bg = wg / wSum;
+      const bb = wb / wSum;
+      dst[i] = clampByte(cr * (1 - amt) + br * amt);
+      dst[i + 1] = clampByte(cg * (1 - amt) + bg * amt);
+      dst[i + 2] = clampByte(cb * (1 - amt) + bb * amt);
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Automatic white-balance & paper tint removal using high-percentile neutral channel scaling
+ * (removes yellow warm-bulb tint or blue shadow cast cleanly).
+ */
+function applyAutoWhiteBalance(data: Uint8ClampedArray): void {
+  const sampleStep = Math.max(4, Math.floor(data.length / 4 / 16000) * 4);
+  const rs: number[] = [];
+  const gs: number[] = [];
+  const bs: number[] = [];
+  for (let i = 0; i < data.length; i += sampleStep) {
+    rs.push(data[i]);
+    gs.push(data[i + 1]);
+    bs.push(data[i + 2]);
+  }
+  rs.sort((a, b) => a - b);
+  gs.sort((a, b) => a - b);
+  bs.sort((a, b) => a - b);
+  const hiIdx = Math.min(rs.length - 1, Math.floor(rs.length * 0.9));
+  const rHi = Math.max(85, rs[hiIdx] || 220);
+  const gHi = Math.max(85, gs[hiIdx] || 220);
+  const bHi = Math.max(85, bs[hiIdx] || 220);
+  const target = Math.max(rHi, gHi, bHi, 215);
+  const gR = Math.min(1.55, target / rHi);
+  const gG = Math.min(1.55, target / gHi);
+  const gB = Math.min(1.55, target / bHi);
+
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = clampByte(data[i] * gR);
+    data[i + 1] = clampByte(data[i + 1] * gG);
+    data[i + 2] = clampByte(data[i + 2] * gB);
+  }
+}
+
+/**
  * Apply CamScanner-grade document enhancement filters directly on the 2D canvas.
  */
 export function applyDocumentFilter(
@@ -591,8 +719,99 @@ export function applyDocumentFilter(
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
 
+  if (filter === 'denoise') {
+    // Clean bilateral smoothing + subtle paper lift so grainy low-light photos look crisp
+    applyEdgePreservingDenoise(canvas, 78);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+    applyAutoWhiteBalance(data);
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = clampByte((data[i] - 128) * 1.12 + 134);
+      data[i + 1] = clampByte((data[i + 1] - 128) * 1.12 + 134);
+      data[i + 2] = clampByte((data[i + 2] - 128) * 1.12 + 134);
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return;
+  }
+
   const imgData = ctx.getImageData(0, 0, w, h);
   const data = imgData.data;
+
+  if (filter === 'color_correct') {
+    applyAutoWhiteBalance(data);
+    // Gentle midtone gamma brighten + crisp neutral paper floor
+    for (let i = 0; i < data.length; i += 4) {
+      let r = Math.pow(data[i] / 255, 0.92) * 255;
+      let g = Math.pow(data[i + 1] / 255, 0.92) * 255;
+      let b = Math.pow(data[i + 2] / 255, 0.92) * 255;
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      r = lum + (r - lum) * 1.08;
+      g = lum + (g - lum) * 1.08;
+      b = lum + (b - lum) * 1.08;
+      data[i] = clampByte((r - 128) * 1.12 + 132);
+      data[i + 1] = clampByte((g - 128) * 1.12 + 132);
+      data[i + 2] = clampByte((b - 128) * 1.12 + 132);
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return;
+  }
+
+  if (filter === 'bright_color' || filter === 'vivid') {
+    applyAutoWhiteBalance(data);
+    const satBoost = filter === 'vivid' ? 1.42 : 1.26;
+    const gamma = filter === 'bright_color' ? 0.82 : 0.92;
+    const contrast = filter === 'vivid' ? 1.26 : 1.14;
+    for (let i = 0; i < data.length; i += 4) {
+      let r = Math.pow(data[i] / 255, gamma) * 255;
+      let g = Math.pow(data[i + 1] / 255, gamma) * 255;
+      let b = Math.pow(data[i + 2] / 255, gamma) * 255;
+      r = (r - 128) * contrast + 132;
+      g = (g - 128) * contrast + 132;
+      b = (b - 128) * contrast + 132;
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      data[i] = clampByte(lum + (r - lum) * satBoost);
+      data[i + 1] = clampByte(lum + (g - lum) * satBoost);
+      data[i + 2] = clampByte(lum + (b - lum) * satBoost);
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return;
+  }
+
+  if (filter === 'photo_doc') {
+    // Hybrid: whiten low-chroma paper background while keeping photos/ID cards/stamps natural
+    const bg = buildBackgroundMap(canvas);
+    applyAutoWhiteBalance(data);
+    for (let i = 0; i < data.length; i += 4) {
+      const r0 = data[i];
+      const g0 = data[i + 1];
+      const b0 = data[i + 2];
+      const chroma = Math.max(r0, g0, b0) - Math.min(r0, g0, b0);
+      const bgLum = Math.max(72, bg[i]);
+      const ratio = 248 / bgLum;
+
+      if (chroma < 32) {
+        // Likely neutral paper / text region -> flatten shadow cleanly
+        const r = clampByte(r0 * ratio);
+        const g = clampByte(g0 * ratio);
+        const b = clampByte(b0 * ratio);
+        const mix = 1 - Math.min(1, chroma / 32);
+        data[i] = clampByte(r0 * (1 - mix) + r * mix);
+        data[i + 1] = clampByte(g0 * (1 - mix) + g * mix);
+        data[i + 2] = clampByte(b0 * (1 - mix) + b * mix);
+      } else {
+        // Saturated photo/stamp/ID region -> gently brighten without blowing highlights
+        const lum = r0 * 0.2126 + g0 * 0.7152 + b0 * 0.0722;
+        const r = clampByte(lum + (r0 - lum) * 1.12) * 1.04;
+        const g = clampByte(lum + (g0 - lum) * 1.12) * 1.04;
+        const b = clampByte(lum + (b0 - lum) * 1.12) * 1.04;
+        data[i] = clampByte(r);
+        data[i + 1] = clampByte(g);
+        data[i + 2] = clampByte(b);
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return;
+  }
 
   if (filter === 'lighten' || filter === 'document' || filter === 'enhanced') {
     const bg = buildBackgroundMap(canvas);
@@ -726,6 +945,11 @@ function applyAdjustments(
   const brightness = adjustments?.brightness ?? 0;
   const contrast = adjustments?.contrast ?? 0;
   const sharpness = adjustments?.sharpness ?? 0;
+  const denoise = adjustments?.denoise ?? 0;
+
+  if (denoise > 0) {
+    applyEdgePreservingDenoise(canvas, denoise);
+  }
   if (brightness === 0 && contrast === 0 && sharpness <= 0) return;
 
   const w = canvas.width;
@@ -768,186 +992,831 @@ function applyAdjustments(
 }
 
 /**
- * Automatic document edge detector: finds the most probable quadrilateral sheet
- * of paper in the rotated image using bright-paper segmentation + Sobel edge refinement.
+ * Automatic horizontal text-line skew detector using projection-profile variance maximization.
+ * Returns the correction rotation angle in degrees (-12..+12) to make crooked lines perfectly level.
+ */
+export async function detectTextSkewAngle(
+  rawDataUrl: string,
+  rotation: 0 | 90 | 180 | 270,
+  cropQuad?: ScanQuad | null
+): Promise<number> {
+  const hasCrop = Boolean(cropQuad && !isFullQuad(cropQuad));
+  let { canvas } = await renderRotatedRawCanvas(rawDataUrl, rotation, hasCrop ? 700 : 380);
+  if (hasCrop && cropQuad) {
+    canvas = warpPerspectiveCanvas(canvas, cropQuad, 380);
+  }
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || w < 60 || h < 60) return 0;
+
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const gray = new Float32Array(w * h);
+  let sumLum = 0;
+  for (let i = 0; i < w * h; i++) {
+    const idx = i * 4;
+    const l = data[idx] * 0.2126 + data[idx + 1] * 0.7152 + data[idx + 2] * 0.0722;
+    gray[i] = l;
+    sumLum += l;
+  }
+  const meanLum = sumLum / (w * h);
+  const inkThresh = Math.max(60, meanLum * 0.74);
+
+  // Sample sparse ink points inside the inner 84% of the page (avoid border shadows)
+  const xPts: number[] = [];
+  const yPts: number[] = [];
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const x0 = Math.floor(w * 0.08);
+  const x1 = Math.floor(w * 0.92);
+  const y0 = Math.floor(h * 0.08);
+  const y1 = Math.floor(h * 0.92);
+
+  for (let y = y0; y < y1; y += 2) {
+    for (let x = x0; x < x1; x += 2) {
+      if (gray[y * w + x] < inkThresh) {
+        xPts.push(x - cx);
+        yPts.push(y - cy);
+      }
+    }
+  }
+  if (xPts.length < 180) return 0;
+
+  const diag = Math.ceil(Math.hypot(w, h));
+  const bins = new Int32Array(diag + 2);
+  const scoreAngle = (deg: number): number => {
+    const rad = (deg * Math.PI) / 180;
+    const sinA = Math.sin(rad);
+    const cosA = Math.cos(rad);
+    bins.fill(0);
+    const half = diag >> 1;
+    for (let i = 0; i < xPts.length; i++) {
+      const ry = Math.round(xPts[i] * sinA + yPts[i] * cosA) + half;
+      if (ry >= 0 && ry < diag) bins[ry]++;
+    }
+    // Variance of squared row sums peaks sharply when horizontal lines of text align
+    let energy = 0;
+    for (let b = 0; b < diag; b++) {
+      const v = bins[b];
+      energy += v * v;
+    }
+    return energy;
+  };
+
+  let bestAngle = 0;
+  let bestEnergy = scoreAngle(0);
+
+  // Coarse search (-12..+12 step 1.5 deg)
+  for (let deg = -12; deg <= 12; deg += 1.5) {
+    const e = scoreAngle(deg);
+    if (e > bestEnergy) {
+      bestEnergy = e;
+      bestAngle = deg;
+    }
+  }
+
+  // Fine search around peak (step 0.25 deg)
+  const fStart = Math.max(-12, bestAngle - 1.5);
+  const fEnd = Math.min(12, bestAngle + 1.5);
+  for (let deg = fStart; deg <= fEnd; deg += 0.25) {
+    const e = scoreAngle(deg);
+    if (e > bestEnergy) {
+      bestEnergy = e;
+      bestAngle = deg;
+    }
+  }
+
+  // Ignore negligible sub-0.4° noise
+  return Math.abs(bestAngle) < 0.4 ? 0 : Math.round(bestAngle * 2) / 2;
+}
+
+/**
+ * Separable box blur on a Float32Array (in-place ping-pong) to erase fine fabric/tablecloth
+ * textures and small printed text while keeping sharp macro paper boundaries.
+ */
+function smoothField(src: Float32Array, w: number, h: number, radius: number, passes = 2): Float32Array {
+  let curr = new Float32Array(src);
+  let tmp = new Float32Array(w * h);
+  let next = new Float32Array(w * h);
+
+  for (let p = 0; p < passes; p++) {
+    // Horizontal pass
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let sum = 0;
+      let cnt = 0;
+      for (let x = 0; x <= Math.min(w - 1, radius); x++) {
+        sum += curr[row + x];
+        cnt++;
+      }
+      for (let x = 0; x < w; x++) {
+        tmp[row + x] = sum / cnt;
+        const addX = x + radius + 1;
+        const subX = x - radius;
+        if (addX < w) {
+          sum += curr[row + addX];
+          cnt++;
+        }
+        if (subX >= 0) {
+          sum -= curr[row + subX];
+          cnt--;
+        }
+      }
+    }
+    // Vertical pass
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      let cnt = 0;
+      for (let y = 0; y <= Math.min(h - 1, radius); y++) {
+        sum += tmp[y * w + x];
+        cnt++;
+      }
+      for (let y = 0; y < h; y++) {
+        next[y * w + x] = sum / cnt;
+        const addY = y + radius + 1;
+        const subY = y - radius;
+        if (addY < h) {
+          sum += tmp[addY * w + x];
+          cnt++;
+        }
+        if (subY >= 0) {
+          sum -= tmp[subY * w + x];
+          cnt--;
+        }
+      }
+    }
+    const swap = curr;
+    curr = next;
+    next = swap;
+  }
+  return curr;
+}
+
+/** Compute Otsu optimal binary threshold on a Float32Array normalized to 0..255. */
+function computeOtsuThreshold(values: Float32Array): { threshold: number; minV: number; maxV: number; p85: number } {
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  const span = maxV - minV;
+  if (span < 1e-3) {
+    return { threshold: minV, minV, maxV, p85: maxV };
+  }
+
+  const hist = new Uint32Array(256);
+  const scale = 255 / span;
+  for (let i = 0; i < values.length; i++) {
+    const b = Math.max(0, Math.min(255, Math.round((values[i] - minV) * scale)));
+    hist[b]++;
+  }
+
+  const total = values.length;
+  let sumAll = 0;
+  let accP85 = 0;
+  let p85Bin = 216;
+  let gotP85 = false;
+  for (let b = 0; b < 256; b++) {
+    sumAll += b * hist[b];
+    accP85 += hist[b];
+    if (!gotP85 && accP85 >= total * 0.85) {
+      p85Bin = b;
+      gotP85 = true;
+    }
+  }
+
+  let sumBg = 0;
+  let wBg = 0;
+  let maxVar = -1;
+  let bestBin = 128;
+
+  for (let b = 0; b < 256; b++) {
+    wBg += hist[b];
+    if (wBg === 0) continue;
+    const wFg = total - wBg;
+    if (wFg === 0) break;
+    sumBg += b * hist[b];
+    const mBg = sumBg / wBg;
+    const mFg = (sumAll - sumBg) / wFg;
+    const diff = mBg - mFg;
+    const between = wBg * wFg * diff * diff;
+    if (between > maxVar) {
+      maxVar = between;
+      bestBin = b;
+    }
+  }
+
+  return {
+    threshold: minV + (bestBin / 255) * span,
+    minV,
+    maxV,
+    p85: minV + (p85Bin / 255) * span,
+  };
+}
+
+/** Fast square morphological dilate or erode on binary mask (0/1). */
+function morphBinary(mask: Uint8Array, w: number, h: number, radius: number, dilate: boolean): Uint8Array {
+  const tmp = new Uint8Array(w * h);
+  const out = new Uint8Array(w * h);
+  const target = dilate ? 1 : 0;
+  const fill = dilate ? 0 : 1;
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let hit = false;
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(w - 1, x + radius);
+      for (let kx = x0; kx <= x1; kx++) {
+        if (mask[row + kx] === target) {
+          hit = true;
+          break;
+        }
+      }
+      tmp[row + x] = hit ? target : fill;
+    }
+  }
+
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(h - 1, y + radius);
+    for (let x = 0; x < w; x++) {
+      let hit = false;
+      for (let ky = y0; ky <= y1; ky++) {
+        if (tmp[ky * w + x] === target) {
+          hit = true;
+          break;
+        }
+      }
+      out[y * w + x] = hit ? target : fill;
+    }
+  }
+  return out;
+}
+
+/** Extract the best centered connected component and fill any interior text/QR holes. */
+function extractLargestCenteredComponent(mask: Uint8Array, w: number, h: number): { comp: Uint8Array; area: number } | null {
+  const total = w * h;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+
+  const cx0 = Math.floor(w * 0.25);
+  const cx1 = Math.floor(w * 0.75);
+  const cy0 = Math.floor(h * 0.25);
+  const cy1 = Math.floor(h * 0.75);
+
+  let bestLabel = 0;
+  let bestScore = 0;
+  let bestArea = 0;
+  const labels = new Int32Array(total);
+  let nextLabel = 0;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const start = y * w + x;
+      if (!mask[start] || visited[start]) continue;
+      nextLabel++;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = start;
+      visited[start] = 1;
+      labels[start] = nextLabel;
+
+      let area = 0;
+      let centerHits = 0;
+      let touchesBorderCount = 0;
+
+      while (head < tail) {
+        const idx = queue[head++];
+        const py = (idx / w) | 0;
+        const px = idx - py * w;
+        area++;
+        if (px >= cx0 && px <= cx1 && py >= cy0 && py <= cy1) centerHits++;
+        if (px === 0 || py === 0 || px === w - 1 || py === h - 1) touchesBorderCount++;
+
+        if (px > 0 && mask[idx - 1] && !visited[idx - 1]) {
+          visited[idx - 1] = 1;
+          labels[idx - 1] = nextLabel;
+          queue[tail++] = idx - 1;
+        }
+        if (px < w - 1 && mask[idx + 1] && !visited[idx + 1]) {
+          visited[idx + 1] = 1;
+          labels[idx + 1] = nextLabel;
+          queue[tail++] = idx + 1;
+        }
+        if (py > 0 && mask[idx - w] && !visited[idx - w]) {
+          visited[idx - w] = 1;
+          labels[idx - w] = nextLabel;
+          queue[tail++] = idx - w;
+        }
+        if (py < h - 1 && mask[idx + w] && !visited[idx + w]) {
+          visited[idx + w] = 1;
+          labels[idx + w] = nextLabel;
+          queue[tail++] = idx + w;
+        }
+      }
+
+      const frac = area / total;
+      if (frac < 0.11 || frac > 0.94) continue;
+      // Penalize background leaks that wrap along most of the image frame border
+      const borderRatio = touchesBorderCount / (2 * (w + h));
+      if (borderRatio > 0.58) continue;
+
+      const centerRatio = centerHits / Math.max(1, area);
+      const score = area * (0.25 + centerRatio * 0.75) * (1 - Math.min(0.65, borderRatio));
+      if (score > bestScore) {
+        bestScore = score;
+        bestLabel = nextLabel;
+        bestArea = area;
+      }
+    }
+  }
+
+  if (bestLabel === 0) return null;
+
+  const comp = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    if (labels[i] === bestLabel) comp[i] = 1;
+  }
+
+  // Fill interior holes via exterior flood fill from border 0s
+  const outside = new Uint8Array(total);
+  let head = 0;
+  let tail = 0;
+  const pushIfZero = (idx: number) => {
+    if (!comp[idx] && !outside[idx]) {
+      outside[idx] = 1;
+      queue[tail++] = idx;
+    }
+  };
+  for (let x = 0; x < w; x++) {
+    pushIfZero(x);
+    pushIfZero((h - 1) * w + x);
+  }
+  for (let y = 0; y < h; y++) {
+    pushIfZero(y * w);
+    pushIfZero(y * w + w - 1);
+  }
+  while (head < tail) {
+    const idx = queue[head++];
+    const py = (idx / w) | 0;
+    const px = idx - py * w;
+    if (px > 0) pushIfZero(idx - 1);
+    if (px < w - 1) pushIfZero(idx + 1);
+    if (py > 0) pushIfZero(idx - w);
+    if (py < h - 1) pushIfZero(idx + w);
+  }
+  let filledArea = bestArea;
+  for (let i = 0; i < total; i++) {
+    if (!comp[i] && !outside[i]) {
+      comp[i] = 1;
+      filledArea++;
+    }
+  }
+
+  return { comp, area: filledArea };
+}
+
+/** 2D Convex Hull using Andrew's monotone chain. */
+function computeConvexHull(pts: ScanPoint[]): ScanPoint[] {
+  if (pts.length <= 3) return pts.slice();
+  const sorted = pts.slice().sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x));
+  const cross = (o: ScanPoint, a: ScanPoint, b: ScanPoint) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+  const lower: ScanPoint[] = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+  const upper: ScanPoint[] = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+/** Simplify convex polygon down to targetCount vertices by dropping smallest-area triangles. */
+function simplifyHullToMaxVertices(hull: ScanPoint[], maxVerts: number): ScanPoint[] {
+  const verts = hull.slice();
+  while (verts.length > maxVerts) {
+    let minArea = Infinity;
+    let dropIdx = 0;
+    const n = verts.length;
+    for (let i = 0; i < n; i++) {
+      const a = verts[(i - 1 + n) % n];
+      const b = verts[i];
+      const c = verts[(i + 1) % n];
+      const area = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+      if (area < minArea) {
+        minArea = area;
+        dropIdx = i;
+      }
+    }
+    verts.splice(dropIdx, 1);
+  }
+  return verts;
+}
+
+/** Find the maximum-area quadrilateral inscribed in a small convex hull. */
+function findMaxAreaInscribedQuad(hull: ScanPoint[]): ScanQuad | null {
+  const n = hull.length;
+  if (n < 4) return null;
+  let bestArea = -1;
+  let best: [ScanPoint, ScanPoint, ScanPoint, ScanPoint] | null = null;
+
+  for (let a = 0; a < n - 3; a++) {
+    const pa = hull[a];
+    for (let b = a + 1; b < n - 2; b++) {
+      const pb = hull[b];
+      for (let c = b + 1; c < n - 1; c++) {
+        const pc = hull[c];
+        const abc = Math.abs((pb.x - pa.x) * (pc.y - pa.y) - (pb.y - pa.y) * (pc.x - pa.x));
+        for (let d = c + 1; d < n; d++) {
+          const pd = hull[d];
+          const acd = Math.abs((pc.x - pa.x) * (pd.y - pa.y) - (pc.y - pa.y) * (pd.x - pa.x));
+          const area = abc + acd;
+          if (area > bestArea) {
+            bestArea = area;
+            best = [pa, pb, pc, pd];
+          }
+        }
+      }
+    }
+  }
+  return best ? orderQuadPoints(best) : null;
+}
+
+/**
+ * Total least-squares (2D PCA) line fit: returns normalized line a*x + b*y + c = 0.
+ */
+function fitLineTLS(pts: ScanPoint[]): { a: number; b: number; c: number } | null {
+  if (pts.length < 6) return null;
+  let mx = 0;
+  let my = 0;
+  for (const p of pts) {
+    mx += p.x;
+    my += p.y;
+  }
+  mx /= pts.length;
+  my /= pts.length;
+
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of pts) {
+    const dx = p.x - mx;
+    const dy = p.y - my;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  // Smallest variance direction (normal) is perpendicular to principal axis theta
+  const nx = -Math.sin(theta);
+  const ny = Math.cos(theta);
+  return { a: nx, b: ny, c: -(nx * mx + ny * my) };
+}
+
+function intersectLines(
+  l1: { a: number; b: number; c: number },
+  l2: { a: number; b: number; c: number }
+): ScanPoint | null {
+  const det = l1.a * l2.b - l2.a * l1.b;
+  if (Math.abs(det) < 1e-6) return null;
+  return {
+    x: (l1.b * l2.c - l2.b * l1.c) / det,
+    y: (l2.a * l1.c - l1.a * l2.c) / det,
+  };
+}
+
+/** Check whether a point lies inside a convex quad [TL, TR, BR, BL] (pixel coords). */
+function pointInQuad(px: number, py: number, q: ScanQuad): boolean {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % 4];
+    const cross = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+    if (Math.abs(cross) < 1e-4) continue;
+    const s = cross > 0 ? 1 : -1;
+    if (sign === 0) sign = s;
+    else if (s !== sign) return false;
+  }
+  return sign !== 0;
+}
+
+/** Check all 4 interior angles lie in [minDeg, maxDeg]. */
+function hasValidQuadAngles(q: ScanQuad, minDeg = 42, maxDeg = 138): boolean {
+  for (let i = 0; i < 4; i++) {
+    const prev = q[(i + 3) % 4];
+    const curr = q[i];
+    const next = q[(i + 1) % 4];
+    const v1x = prev.x - curr.x;
+    const v1y = prev.y - curr.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const m1 = Math.hypot(v1x, v1y);
+    const m2 = Math.hypot(v2x, v2y);
+    if (m1 < 12 || m2 < 12) return false;
+    const cosA = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (m1 * m2)));
+    const deg = (Math.acos(cosA) * 180) / Math.PI;
+    if (deg < minDeg || deg > maxDeg) return false;
+  }
+  return true;
+}
+
+/**
+ * Refine rough quad vertices by fitting straight TLS lines to boundary pixels along each edge
+ * and intersecting adjacent edges for crisp, straight document corners.
+ */
+function refineQuadWithEdgeLines(rough: ScanQuad, boundary: ScanPoint[], w: number, h: number): ScanQuad {
+  const lines: Array<{ a: number; b: number; c: number } | null> = [];
+  const distTol = Math.max(4, Math.min(w, h) * 0.03);
+
+  for (let i = 0; i < 4; i++) {
+    const A = rough[i];
+    const B = rough[(i + 1) % 4];
+    const dx = B.x - A.x;
+    const dy = B.y - A.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 16) {
+      lines.push(null);
+      continue;
+    }
+    const lenSq = len * len;
+    const edgePts: ScanPoint[] = [];
+    for (const p of boundary) {
+      const t = ((p.x - A.x) * dx + (p.y - A.y) * dy) / lenSq;
+      if (t < 0.1 || t > 0.9) continue; // skip rounded/shadowed corner tips
+      const projX = A.x + t * dx;
+      const projY = A.y + t * dy;
+      if (Math.hypot(p.x - projX, p.y - projY) <= distTol) {
+        edgePts.push(p);
+      }
+    }
+    lines.push(fitLineTLS(edgePts));
+  }
+
+  if (lines.some((l) => l === null)) return rough;
+  const c0 = intersectLines(lines[3]!, lines[0]!);
+  const c1 = intersectLines(lines[0]!, lines[1]!);
+  const c2 = intersectLines(lines[1]!, lines[2]!);
+  const c3 = intersectLines(lines[2]!, lines[3]!);
+  if (!c0 || !c1 || !c2 || !c3) return rough;
+
+  const refined = orderQuadPoints([
+    { x: Math.max(0, Math.min(w - 1, c0.x)), y: Math.max(0, Math.min(h - 1, c0.y)) },
+    { x: Math.max(0, Math.min(w - 1, c1.x)), y: Math.max(0, Math.min(h - 1, c1.y)) },
+    { x: Math.max(0, Math.min(w - 1, c2.x)), y: Math.max(0, Math.min(h - 1, c2.y)) },
+    { x: Math.max(0, Math.min(w - 1, c3.x)), y: Math.max(0, Math.min(h - 1, c3.y)) },
+  ]);
+
+  if (!isConvexQuad(refined) || !hasValidQuadAngles(refined, 42, 138)) return rough;
+
+  // Guard against wild intersections shooting far from rough hull corners
+  const maxDrift = Math.min(w, h) * 0.12;
+  for (let i = 0; i < 4; i++) {
+    if (Math.hypot(refined[i].x - rough[i].x, refined[i].y - rough[i].y) > maxDrift) {
+      return rough;
+    }
+  }
+  return refined;
+}
+
+/**
+ * Measure RGB color/luminance step contrast across all 4 edges (inside paper vs outside desk/mat).
+ */
+function scoreQuadEdgeContrast(q: ScanQuad, rArr: Float32Array, gArr: Float32Array, bArr: Float32Array, w: number, h: number): number {
+  const cx = (q[0].x + q[1].x + q[2].x + q[3].x) * 0.25;
+  const cy = (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25;
+  const probeDist = Math.max(4, Math.min(w, h) * 0.025);
+  let totalEdgeScore = 0;
+
+  for (let i = 0; i < 4; i++) {
+    const A = q[i];
+    const B = q[(i + 1) % 4];
+    const ex = B.x - A.x;
+    const ey = B.y - A.y;
+    const len = Math.hypot(ex, ey);
+    if (len < 10) return 0;
+
+    // Outward unit normal pointing away from centroid
+    let nx = -ey / len;
+    let ny = ex / len;
+    const midX = (A.x + B.x) * 0.5;
+    const midY = (A.y + B.y) * 0.5;
+    if (nx * (midX - cx) + ny * (midY - cy) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+
+    let sumDiff = 0;
+    let count = 0;
+    for (let s = 1; s <= 10; s++) {
+      const t = s / 11;
+      const bx = A.x + ex * t;
+      const by = A.y + ey * t;
+      const ix = Math.round(bx - nx * probeDist);
+      const iy = Math.round(by - ny * probeDist);
+      const ox = Math.round(bx + nx * probeDist);
+      const oy = Math.round(by + ny * probeDist);
+      if (ix < 0 || ix >= w || iy < 0 || iy >= h || ox < 0 || ox >= w || oy < 0 || oy >= h) continue;
+      const ii = iy * w + ix;
+      const oi = oy * w + ox;
+      const dist = Math.hypot(rArr[ii] - rArr[oi], gArr[ii] - gArr[oi], bArr[ii] - bArr[oi]);
+      sumDiff += dist;
+      count++;
+    }
+    if (count > 0) {
+      totalEdgeScore += Math.min(1, sumDiff / count / 95);
+    }
+  }
+  return totalEdgeScore / 4;
+}
+
+/**
+ * Automatic CamScanner-grade document detector:
+ * 1. Suppresses woven tablecloth/mat & wood grain textures via multi-pass smoothing.
+ * 2. Segments the sheet using 3 complementary channels (Whiteness, Color-Distance from border, Luminance).
+ * 3. Extracts the largest centered connected component and fills interior text/QR holes.
+ * 4. Fits a rotated quadrilateral via Convex Hull -> Max-Area Inscribed Quad -> TLS Line Intersection.
+ * 5. Validates strict IoU match, geometry angles, and 4-edge RGB step contrast (zero fake crops!).
  */
 export async function detectDocumentQuad(
   rawDataUrl: string,
   rotation: 0 | 90 | 180 | 270
 ): Promise<ScanQuad | null> {
-  const { canvas, width: w, height: h } = await renderRotatedRawCanvas(rawDataUrl, rotation, 280);
+  const { canvas, width: w, height: h } = await renderRotatedRawCanvas(rawDataUrl, rotation, 240);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx || w < 40 || h < 40) return null;
+  if (!ctx || w < 48 || h < 48) return null;
 
-  const data = ctx.getImageData(0, 0, w, h).data;
-  const lum = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) {
+  const total = w * h;
+  const imgData = ctx.getImageData(0, 0, w, h).data;
+  const rRaw = new Float32Array(total);
+  const gRaw = new Float32Array(total);
+  const bRaw = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
     const idx = i * 4;
-    lum[i] = data[idx] * 0.2126 + data[idx + 1] * 0.7152 + data[idx + 2] * 0.0722;
+    rRaw[i] = imgData[idx];
+    gRaw[i] = imgData[idx + 1];
+    bRaw[i] = imgData[idx + 2];
   }
 
-  // Compute Sobel gradient magnitude
-  const grad = new Float32Array(w * h);
-  let maxGrad = 0;
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      const gx =
-        -lum[i - w - 1] +
-        lum[i - w + 1] -
-        2 * lum[i - 1] +
-        2 * lum[i + 1] -
-        lum[i + w - 1] +
-        lum[i + w + 1];
-      const gy =
-        -lum[i - w - 1] -
-        2 * lum[i - w] -
-        lum[i - w + 1] +
-        lum[i + w - 1] +
-        2 * lum[i + w] +
-        lum[i + w + 1];
-      const mag = Math.hypot(gx, gy);
-      grad[i] = mag;
-      if (mag > maxGrad) maxGrad = mag;
-    }
-  }
+  // Smooth RGB heavily to dissolve patterned tablecloths, mats, wood grain & printed body text
+  const rBlur = smoothField(rRaw, w, h, 2, 3);
+  const gBlur = smoothField(gRaw, w, h, 2, 3);
+  const bBlur = smoothField(bRaw, w, h, 2, 3);
 
-  // Strategy A: Bright paper mask vs darker background
-  const borderSamples: number[] = [];
+  // Estimate border background median color
+  const brR: number[] = [];
+  const brG: number[] = [];
+  const brB: number[] = [];
   const stepX = Math.max(1, Math.floor(w / 24));
   const stepY = Math.max(1, Math.floor(h / 24));
   for (let x = 0; x < w; x += stepX) {
-    borderSamples.push(lum[x], lum[(h - 1) * w + x]);
+    const t = x;
+    const bt = (h - 1) * w + x;
+    brR.push(rBlur[t], rBlur[bt]);
+    brG.push(gBlur[t], gBlur[bt]);
+    brB.push(bBlur[t], bBlur[bt]);
   }
   for (let y = 0; y < h; y += stepY) {
-    borderSamples.push(lum[y * w], lum[y * w + w - 1]);
+    const lf = y * w;
+    const rt = y * w + (w - 1);
+    brR.push(rBlur[lf], rBlur[rt]);
+    brG.push(gBlur[lf], gBlur[rt]);
+    brB.push(bBlur[lf], bBlur[rt]);
   }
-  borderSamples.sort((a, b) => a - b);
-  const borderMed = borderSamples[Math.floor(borderSamples.length * 0.5)] || 80;
+  brR.sort((a, b) => a - b);
+  brG.sort((a, b) => a - b);
+  brB.sort((a, b) => a - b);
+  const midIdx = Math.floor(brR.length * 0.5);
+  const bgR = brR[midIdx] ?? 120;
+  const bgG = brG[midIdx] ?? 120;
+  const bgB = brB[midIdx] ?? 120;
 
-  const centerSamples: number[] = [];
-  const cx0 = Math.floor(w * 0.3);
-  const cx1 = Math.floor(w * 0.7);
-  const cy0 = Math.floor(h * 0.3);
-  const cy1 = Math.floor(h * 0.7);
-  for (let y = cy0; y < cy1; y += 3) {
-    for (let x = cx0; x < cx1; x += 3) {
-      centerSamples.push(lum[y * w + x]);
-    }
+  // Build 3 complementary scalar paper-likelihood maps
+  const whiteness = new Float32Array(total);
+  const colorDist = new Float32Array(total);
+  const lum = new Float32Array(total);
+
+  for (let i = 0; i < total; i++) {
+    const r = rBlur[i];
+    const g = gBlur[i];
+    const b = bBlur[i];
+    const l = r * 0.2126 + g * 0.7152 + b * 0.0722;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    lum[i] = l;
+    // Penalize tinted/warm woven mats & wood strongly so neutral white paper pops out cleanly
+    whiteness[i] = l - chroma * 1.65;
+    colorDist[i] = Math.hypot(r - bgR, g - bgG, b - bgB);
   }
-  centerSamples.sort((a, b) => a - b);
-  const centerHi = centerSamples[Math.floor(centerSamples.length * 0.7)] || 200;
 
-  const extractQuadFromMask = (mask: Uint8Array): ScanQuad | null => {
-    let minSum = Infinity;
-    let maxSum = -Infinity;
-    let minDiff = Infinity;
-    let maxDiff = -Infinity;
-    let tl: ScanPoint | null = null;
-    let br: ScanPoint | null = null;
-    let tr: ScanPoint | null = null;
-    let bl: ScanPoint | null = null;
-
-    // Require pixel to have neighbors so stray dust specks don't pull corners
-    for (let y = 2; y < h - 2; y++) {
-      for (let x = 2; x < w - 2; x++) {
-        const i = y * w + x;
-        if (!mask[i]) continue;
-        const nCount =
-          mask[i - 1] + mask[i + 1] + mask[i - w] + mask[i + w];
-        if (nCount < 2) continue;
-        const sum = x + y;
-        const diff = x - y;
-        if (sum < minSum) {
-          minSum = sum;
-          tl = { x: x / (w - 1), y: y / (h - 1) };
-        }
-        if (sum > maxSum) {
-          maxSum = sum;
-          br = { x: x / (w - 1), y: y / (h - 1) };
-        }
-        if (diff > maxDiff) {
-          maxDiff = diff;
-          tr = { x: x / (w - 1), y: y / (h - 1) };
-        }
-        if (diff < minDiff) {
-          minDiff = diff;
-          bl = { x: x / (w - 1), y: y / (h - 1) };
-        }
+  // Generate candidate binary thresholds across all 3 maps
+  const candidates: Uint8Array[] = [];
+  const pushMask = (field: Float32Array, thresh: number) => {
+    const m = new Uint8Array(total);
+    let ones = 0;
+    for (let i = 0; i < total; i++) {
+      if (field[i] >= thresh) {
+        m[i] = 1;
+        ones++;
       }
     }
-
-    if (!tl || !tr || !br || !bl) return null;
-    const candidate = orderQuadPoints([tl, tr, br, bl]);
-    const area = quadArea(candidate);
-    if (area < 0.16 || area > 0.96 || !isConvexQuad(candidate)) return null;
-    return candidate;
+    const frac = ones / total;
+    if (frac >= 0.13 && frac <= 0.9) candidates.push(m);
   };
 
-  if (centerHi - borderMed > 18) {
-    const thresh = borderMed + (centerHi - borderMed) * 0.42;
-    const mask = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-      mask[i] = lum[i] >= thresh ? 1 : 0;
-    }
-    const qA = extractQuadFromMask(mask);
-    if (qA) return qA;
+  for (const field of [whiteness, colorDist, lum]) {
+    const stats = computeOtsuThreshold(field);
+    if (stats.maxV - stats.minV < 14) continue;
+    pushMask(field, stats.threshold);
+    // Stricter threshold peels off light patterned mats around bright white paper
+    pushMask(field, stats.threshold + (stats.p85 - stats.threshold) * 0.28);
   }
 
-  // Strategy B: Strong Sobel gradient envelope fallback
-  if (maxGrad > 40) {
-    const gThresh = maxGrad * 0.24;
-    const mask = new Uint8Array(w * h);
-    const padX = Math.max(3, Math.floor(w * 0.025));
-    const padY = Math.max(3, Math.floor(h * 0.025));
-    for (let y = padY; y < h - padY; y++) {
-      for (let x = padX; x < w - padX; x++) {
-        const i = y * w + x;
-        mask[i] = grad[i] >= gThresh ? 1 : 0;
-      }
-    }
-    // Use relaxed extreme search directly on edge pixels
-    let minSum = Infinity;
-    let maxSum = -Infinity;
-    let minDiff = Infinity;
-    let maxDiff = -Infinity;
-    let tl: ScanPoint | null = null;
-    let br: ScanPoint | null = null;
-    let tr: ScanPoint | null = null;
-    let bl: ScanPoint | null = null;
-    for (let y = padY; y < h - padY; y++) {
-      for (let x = padX; x < w - padX; x++) {
-        if (!mask[y * w + x]) continue;
-        const sum = x + y;
-        const diff = x - y;
-        if (sum < minSum) {
-          minSum = sum;
-          tl = { x: x / (w - 1), y: y / (h - 1) };
-        }
-        if (sum > maxSum) {
-          maxSum = sum;
-          br = { x: x / (w - 1), y: y / (h - 1) };
-        }
-        if (diff > maxDiff) {
-          maxDiff = diff;
-          tr = { x: x / (w - 1), y: y / (h - 1) };
-        }
-        if (diff < minDiff) {
-          minDiff = diff;
-          bl = { x: x / (w - 1), y: y / (h - 1) };
+  let bestQuad: ScanQuad | null = null;
+  let bestScore = 0;
+
+  for (const rawMask of candidates) {
+    // Close ink/text gaps, then open thin bridges to bright mat patterns
+    const closed = morphBinary(rawMask, w, h, 2, true);
+    const closedBack = morphBinary(closed, w, h, 2, false);
+    const opened = morphBinary(closedBack, w, h, 2, false);
+    const clean = morphBinary(opened, w, h, 2, true);
+
+    const extracted = extractLargestCenteredComponent(clean, w, h);
+    if (!extracted) continue;
+    const { comp } = extracted;
+
+    // Extract outer boundary pixels
+    const boundary: ScanPoint[] = [];
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        if (!comp[i]) continue;
+        if (!comp[i - 1] || !comp[i + 1] || !comp[i - w] || !comp[i + w]) {
+          boundary.push({ x, y });
         }
       }
     }
-    if (tl && tr && br && bl) {
-      const candidate = orderQuadPoints([tl, tr, br, bl]);
-      const area = quadArea(candidate);
-      if (area >= 0.16 && area <= 0.94 && isConvexQuad(candidate)) {
-        return candidate;
+    if (boundary.length < 30) continue;
+
+    const hull = computeConvexHull(boundary);
+    if (hull.length < 4) continue;
+    const simplified = simplifyHullToMaxVertices(hull, 14);
+    const rough = findMaxAreaInscribedQuad(simplified);
+    if (!rough) continue;
+    if (!isConvexQuad(rough) || !hasValidQuadAngles(rough, 42, 138)) continue;
+
+    const refined = refineQuadWithEdgeLines(rough, boundary, w, h);
+    const normQuad: ScanQuad = [
+      { x: clamp01(refined[0].x / (w - 1)), y: clamp01(refined[0].y / (h - 1)) },
+      { x: clamp01(refined[1].x / (w - 1)), y: clamp01(refined[1].y / (h - 1)) },
+      { x: clamp01(refined[2].x / (w - 1)), y: clamp01(refined[2].y / (h - 1)) },
+      { x: clamp01(refined[3].x / (w - 1)), y: clamp01(refined[3].y / (h - 1)) },
+    ];
+    const areaFrac = quadArea(normQuad);
+    if (areaFrac < 0.14 || areaFrac > 0.91 || isFullQuad(normQuad)) continue;
+
+    // Compute IoU between fitted quad and connected paper blob (sampled every 3px for speed)
+    let inter = 0;
+    let uni = 0;
+    for (let y = 0; y < h; y += 3) {
+      for (let x = 0; x < w; x += 3) {
+        const inComp = comp[y * w + x] === 1;
+        const inQuad = pointInQuad(x, y, refined);
+        if (inComp && inQuad) inter++;
+        if (inComp || inQuad) uni++;
       }
+    }
+    const iou = uni > 0 ? inter / uni : 0;
+    if (iou < 0.78) continue;
+
+    const edgeContrast = scoreQuadEdgeContrast(refined, rBlur, gBlur, bBlur, w, h);
+    if (edgeContrast < 0.16) continue;
+
+    const score = iou * 0.56 + edgeContrast * 0.36 + (1 - Math.abs(areaFrac - 0.55) * 0.5) * 0.08;
+    if (score > bestScore) {
+      bestScore = score;
+      bestQuad = normQuad;
     }
   }
 
-  return null;
+  return bestQuad;
 }
 
 /**

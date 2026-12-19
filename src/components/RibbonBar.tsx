@@ -4,7 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
-  Camera,
   CheckCircle2,
   Circle,
   CloudUpload,
@@ -99,7 +98,6 @@ interface RibbonBarProps {
   onSave: () => void;
   onOpenCloudSession: () => void;
   onOpenCloudSave: () => void;
-  onOpenScannerModal: () => void;
   onOpenPageFilter: () => void;
   onOpenExportModal: () => void;
   onPrint: () => void;
@@ -398,12 +396,6 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               }
             />
             <RibbonBtn
-              icon={<Camera className="w-4 h-4" />}
-              label="Scan Kamera"
-              onClick={props.onOpenScannerModal}
-              emerald
-            />
-            <RibbonBtn
               icon={<Download className="w-4 h-4" />}
               label="Ekspor"
               onClick={props.onOpenExportModal}
@@ -648,7 +640,6 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
             <RibbonBtn icon={<Layers className="w-4 h-4" />} label="Gabung PDF" onClick={props.onOpenMergeModal} accent />
             <RibbonBtn icon={<Scissors className="w-4 h-4" />} label="Pisah PDF" onClick={props.onOpenSplitModal} />
             <RibbonBtn icon={<Minimize2 className="w-4 h-4" />} label="Kompres PDF" onClick={props.onOpenCompressModal} />
-            <RibbonBtn icon={<Camera className="w-4 h-4" />} label="Scan Kamera" onClick={props.onOpenScannerModal} emerald />
             <RibbonBtn
               icon={<Crop className="w-4 h-4" />}
               label="Crop Area"

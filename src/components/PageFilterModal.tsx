@@ -198,6 +198,24 @@ export const PageFilterModal: React.FC<PageFilterModalProps> = ({
                 className="w-full accent-foxit-500"
               />
             </label>
+
+            <label className="block space-y-1">
+              <div className="flex justify-between text-[11px]">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                  Hapus Noise (Ekspor)
+                </span>
+                <span className="font-mono tabular-nums text-slate-500">{current.denoise ?? 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={current.denoise ?? 0}
+                onChange={(e) => update({ denoise: parseInt(e.target.value, 10) })}
+                className="w-full accent-foxit-500"
+              />
+            </label>
           </div>
         </div>
 

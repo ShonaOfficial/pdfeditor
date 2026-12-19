@@ -29,6 +29,7 @@ import {
   captureFrameFromVideo,
   DEFAULT_SCAN_ADJUSTMENTS,
   detectDocumentQuad,
+  detectTextSkewAngle,
   FULL_SCAN_QUAD,
   isFullQuad,
   readImageFileAsScanDataUrl,
@@ -269,17 +270,23 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
   const appendRawImageAsPage = async (rawDataUrl: string) => {
     let detectedQuad: ScanQuad | null = null;
+    let detectedSkew = 0;
     if (autoStraightenOnCapture) {
       try {
         detectedQuad = await detectDocumentQuad(rawDataUrl, 0);
       } catch {
         detectedQuad = null;
       }
+      try {
+        detectedSkew = await detectTextSkewAngle(rawDataUrl, 0, detectedQuad);
+      } catch {
+        detectedSkew = 0;
+      }
     }
 
     const processed = await renderProcessedScanDataUrl(rawDataUrl, defaultFilter, 0, 1150, 0.87, {
       cropQuad: detectedQuad,
-      skewAngle: 0,
+      skewAngle: detectedSkew,
       adjustments: DEFAULT_SCAN_ADJUSTMENTS,
     });
     const id = `scan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -290,7 +297,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       filter: defaultFilter,
       rotation: 0,
       cropQuad: detectedQuad,
-      skewAngle: 0,
+      skewAngle: detectedSkew,
       adjustments: { ...DEFAULT_SCAN_ADJUSTMENTS },
       width: processed.width,
       height: processed.height,
@@ -298,7 +305,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     };
     setPages((prev) => [...prev, newPage]);
     setSelectedPageId(id);
-    return { page: newPage, straightened: Boolean(detectedQuad && !isFullQuad(detectedQuad)) };
+    const straightened = Boolean(
+      (detectedQuad && !isFullQuad(detectedQuad)) || Math.abs(detectedSkew) >= 0.5
+    );
+    return { page: newPage, straightened };
   };
 
   const handleShutterCapture = async () => {
@@ -455,20 +465,75 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     setDetectingEdges(true);
     try {
       const detected = await detectDocumentQuad(selectedPage.rawDataUrl, selectedPage.rotation);
+      if (applyImmediately) {
+        let detectedSkew = 0;
+        try {
+          detectedSkew = await detectTextSkewAngle(
+            selectedPage.rawDataUrl,
+            selectedPage.rotation,
+            detected || selectedPage.cropQuad
+          );
+        } catch {
+          detectedSkew = 0;
+        }
+        if (!detected && Math.abs(detectedSkew) < 0.5) {
+          onToast('Tepi kertas kurang kontras — silakan geser 4 titik sudut secara manual.', 'info');
+          if (!straightenMode) setStraightenMode(true);
+          return;
+        }
+        setSliderSkew(detectedSkew);
+        await handleUpdatePage(selectedPage.id, {
+          ...(detected ? { cropQuad: detected } : {}),
+          skewAngle: detectedSkew,
+        });
+        const skewText =
+          Math.abs(detectedSkew) >= 0.5
+            ? ` (kemiringan teks ${detectedSkew > 0 ? `+${detectedSkew.toFixed(1)}` : detectedSkew.toFixed(1)}°)`
+            : '';
+        onToast(
+          detected
+            ? `Dokumen berhasil dideteksi & diluruskan otomatis${skewText}!`
+            : `Teks dokumen otomatis diluruskan${skewText}!`,
+          'success'
+        );
+        return;
+      }
+
       if (!detected) {
         onToast('Tepi kertas kurang kontras — silakan geser 4 titik sudut secara manual.', 'info');
         if (!straightenMode) setStraightenMode(true);
         return;
       }
-      if (applyImmediately) {
-        await handleUpdatePage(selectedPage.id, { cropQuad: detected });
-        onToast('Dokumen berhasil dideteksi & diluruskan otomatis!', 'success');
+      setPages((prev) =>
+        prev.map((p) => (p.id === selectedPage.id ? { ...p, cropQuad: detected } : p))
+      );
+      onToast('Sudut kertas terdeteksi! Geser titik jika perlu lalu klik Terapkan Lurus.', 'success');
+    } finally {
+      setDetectingEdges(false);
+    }
+  };
+
+  const handleAutoDeskewSelected = async () => {
+    if (!selectedPage) return;
+    setDetectingEdges(true);
+    try {
+      const detectedSkew = await detectTextSkewAngle(
+        selectedPage.rawDataUrl,
+        selectedPage.rotation,
+        selectedPage.cropQuad
+      );
+      setSliderSkew(detectedSkew);
+      await handleUpdatePage(selectedPage.id, { skewAngle: detectedSkew });
+      if (Math.abs(detectedSkew) < 0.4) {
+        onToast('Baris teks sudah tampak lurus.', 'info');
       } else {
-        setPages((prev) =>
-          prev.map((p) => (p.id === selectedPage.id ? { ...p, cropQuad: detected } : p))
+        onToast(
+          `Baris teks diluruskan otomatis (${detectedSkew > 0 ? `+${detectedSkew.toFixed(1)}` : detectedSkew.toFixed(1)}°)!`,
+          'success'
         );
-        onToast('Sudut kertas terdeteksi! Geser titik jika perlu lalu klik Terapkan Lurus.', 'success');
       }
+    } catch {
+      onToast('Gagal mendeteksi kemiringan teks.', 'error');
     } finally {
       setDetectingEdges(false);
     }
@@ -561,7 +626,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     }
   };
 
-  const isSelectedStraightened = Boolean(selectedPage?.cropQuad && !isFullQuad(selectedPage.cropQuad));
+  const isSelectedStraightened = Boolean(
+    (selectedPage?.cropQuad && !isFullQuad(selectedPage.cropQuad)) ||
+      Math.abs(selectedPage?.skewAngle ?? 0) >= 0.5
+  );
 
   return (
     <div
@@ -925,7 +993,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                     >
                       {idx + 1}
                     </span>
-                    {p.cropQuad && !isFullQuad(p.cropQuad) && (
+                    {((p.cropQuad && !isFullQuad(p.cropQuad)) || Math.abs(p.skewAngle ?? 0) >= 0.5) && (
                       <span
                         title="Sudah diluruskan"
                         className="absolute top-1 right-1 w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-xs"
@@ -1061,6 +1129,15 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                         <button
                           type="button"
                           disabled={detectingEdges || Boolean(processingPageId)}
+                          onClick={() => void handleAutoDeskewSelected()}
+                          className="px-2.5 py-1.5 rounded-lg bg-foxit-50 dark:bg-foxit-500/15 border border-foxit-200 dark:border-foxit-500/35 text-foxit-700 dark:text-foxit-300 hover:bg-foxit-100 dark:hover:bg-foxit-500/25 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Luruskan Teks</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={detectingEdges || Boolean(processingPageId)}
                           onClick={() => setStraightenMode(true)}
                           className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
                         >
@@ -1187,7 +1264,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                     >
                       <span className="inline-flex items-center gap-1.5">
                         <SlidersHorizontal className="w-3.5 h-3.5 text-foxit-500" />
-                        <span>Atur Halus (Kemiringan, Terang, Kontras, Tajam)</span>
+                        <span>Atur Halus (Miring, Terang, Kontras, Noise, Tajam)</span>
                       </span>
                       <span className="text-[10px] font-semibold text-slate-500">
                         {showFineTune ? 'Tutup' : 'Buka'}
@@ -1277,6 +1354,30 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                             value={sliderAdj.sharpness}
                             onChange={(e) => {
                               const nextAdj = { ...sliderAdj, sharpness: parseInt(e.target.value, 10) };
+                              setSliderAdj(nextAdj);
+                              scheduleSliderUpdate(selectedPage.id, sliderSkew, nextAdj);
+                            }}
+                            className="w-full accent-foxit-500"
+                          />
+                        </label>
+
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">
+                              Hapus Noise (Denoise)
+                            </span>
+                            <span className="font-mono tabular-nums text-slate-500">
+                              {sliderAdj.denoise ?? 0}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={sliderAdj.denoise ?? 0}
+                            onChange={(e) => {
+                              const nextAdj = { ...sliderAdj, denoise: parseInt(e.target.value, 10) };
                               setSliderAdj(nextAdj);
                               scheduleSliderUpdate(selectedPage.id, sliderSkew, nextAdj);
                             }}

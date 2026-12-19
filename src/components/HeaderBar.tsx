@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   ChevronDown,
   Clock,
   CloudUpload,
@@ -39,6 +40,7 @@ interface HeaderBarProps {
   isLoading?: boolean;
   onToggleLeftSidebar: () => void;
   onToggleFind: () => void;
+  onOpenScannerModal: () => void;
   onSwitchDoc: (id: string) => void;
   onCloseDoc: (id: string) => void;
   onCreateNewDoc: () => void;
@@ -63,6 +65,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   isLoading = false,
   onToggleLeftSidebar,
   onToggleFind,
+  onOpenScannerModal,
   onSwitchDoc,
   onCloseDoc,
   onCreateNewDoc,
@@ -135,8 +138,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="w-16 h-7 rounded-full skeleton-shimmer shrink-0" />
         </div>
 
-        {/* Right Skeleton: Search, Profile Avatar Pill & Theme */}
+        {/* Right Skeleton: Search, Camera Scanner, Profile Avatar Pill & Theme */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex items-center gap-1.5 pl-1 pr-2 py-1 h-8 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shrink-0">
             <div className="w-6 h-6 rounded-lg skeleton-shimmer shrink-0" />
@@ -258,8 +262,18 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </button>
       </div>
 
-      {/* Right: Ad Unlock Countdown, Cloud Save, Account & Theme */}
+      {/* Right: Search, Ad Unlock Countdown, Camera Scanner, Account & Theme */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={onToggleFind}
+          title="Cari & Ganti (Ctrl+F)"
+          aria-label="Cari dan Ganti"
+          className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
+        >
+          <Search className="w-4 h-4" />
+        </button>
+
         {primaryUnlock && (
           <div className="relative" ref={unlockMenuRef}>
             <button
@@ -323,12 +337,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         <button
           type="button"
-          onClick={onToggleFind}
-          title="Cari & Ganti (Ctrl+F)"
-          aria-label="Cari dan Ganti"
-          className="p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
+          onClick={onOpenScannerModal}
+          title="Scanner Dokumen PDF (Kamera)"
+          aria-label="Scanner Dokumen PDF"
+          className="p-1.5 sm:p-2 rounded-xl border border-emerald-200/80 dark:border-emerald-800/70 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 transition-colors shrink-0"
         >
-          <Search className="w-4 h-4" />
+          <Camera className="w-4 h-4" />
         </button>
 
         {/* Auth / User Account Menu */}

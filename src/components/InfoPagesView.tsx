@@ -118,7 +118,7 @@ const FAQ_ITEMS: FaqItem[] = [
     id: 'camera-scan',
     category: 'Editor PDF',
     q: 'Bisakah memindai dokumen kertas dari kamera HP menjadi PDF?',
-    a: 'Ya. Pilih menu "Scan Kamera" pada tab Home atau Organize. Anda dapat memotret beberapa halaman sekaligus, mengatur urutan atau pemotongan area, lalu menyimpannya sebagai dokumen PDF baru.',
+    a: 'Ya. Tekan ikon Kamera di bagian kanan atas (header). Anda dapat memotret beberapa halaman sekaligus, meluruskan otomatis 4 sudut & kemiringan teks, menambahkan filter cerah/koreksi warna/hapus noise, lalu menyimpannya sebagai dokumen PDF baru.',
   },
   {
     id: 'free-vs-premium',

@@ -181,14 +181,14 @@ export const ScanCornerEditor: React.FC<ScanCornerEditorProps> = ({
                   left: `${pt.x * 100}%`,
                   top: `${pt.y * 100}%`,
                 }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center touch-none cursor-grab active:cursor-grabbing z-10 transition-transform ${
-                  isActive ? 'scale-125' : 'hover:scale-110'
+                className={`absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full flex items-center justify-center touch-none cursor-grab active:cursor-grabbing z-10 transition-transform ${
+                  isActive ? 'scale-115' : 'hover:scale-110'
                 }`}
               >
                 <span
-                  className={`w-5 h-5 rounded-full border-2 border-white shadow-lg flex items-center justify-center ${
+                  className={`w-5.5 h-5.5 rounded-full border-2 border-white shadow-lg flex items-center justify-center ${
                     isActive
-                      ? 'bg-emerald-500 ring-4 ring-emerald-400/35'
+                      ? 'bg-emerald-500/80 ring-4 ring-emerald-400/35'
                       : 'bg-foxit-500 ring-2 ring-slate-950/40'
                   }`}
                 >
@@ -197,6 +197,44 @@ export const ScanCornerEditor: React.FC<ScanCornerEditorProps> = ({
               </button>
             );
           })}
+
+          {/* Precision Magnifying Loupe while dragging a corner (never covered by finger) */}
+          {activeIdx !== null && (() => {
+            const pt = draft[activeIdx];
+            const loupeSize = 84;
+            const zoomFactor = 2.6;
+            const stageW = stageRef.current?.clientWidth || 260;
+            const stageH = stageRef.current?.clientHeight || 340;
+            const bgW = stageW * zoomFactor;
+            const bgH = stageH * zoomFactor;
+            const bgX = loupeSize / 2 - pt.x * bgW;
+            const bgY = loupeSize / 2 - pt.y * bgH;
+            const placeRight = pt.x < 0.45;
+            const placeBottom = pt.y < 0.35;
+            return (
+              <div
+                aria-hidden="true"
+                style={{
+                  width: `${loupeSize}px`,
+                  height: `${loupeSize}px`,
+                  left: placeRight ? undefined : '8px',
+                  right: placeRight ? '8px' : undefined,
+                  top: placeBottom ? undefined : '8px',
+                  bottom: placeBottom ? '8px' : undefined,
+                  backgroundImage: `url("${imageSrc}")`,
+                  backgroundRepeat: 'no-repeat',
+                  backgroundSize: `${bgW}px ${bgH}px`,
+                  backgroundPosition: `${bgX}px ${bgY}px`,
+                }}
+                className="absolute z-30 rounded-full border-2 border-white ring-2 ring-emerald-500 shadow-2xl pointer-events-none bg-slate-900 overflow-hidden"
+              >
+                {/* Precision Crosshair */}
+                <div className="absolute inset-x-0 top-1/2 h-px bg-emerald-400/90 -translate-y-1/2" />
+                <div className="absolute inset-y-0 left-1/2 w-px bg-emerald-400/90 -translate-x-1/2" />
+                <div className="absolute left-1/2 top-1/2 w-1.5 h-1.5 rounded-full bg-emerald-400 border border-white -translate-x-1/2 -translate-y-1/2" />
+              </div>
+            );
+          })()}
 
           {(detecting || applying) && (
             <div className="absolute inset-0 bg-slate-950/50 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 text-white text-[11px] font-semibold z-20 rounded-sm">
