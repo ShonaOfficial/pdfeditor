@@ -25,12 +25,14 @@ interface CloudSessionModalProps {
   sessions: CloudSessionItem[];
   error: string | null;
   autoSaveEnabled: boolean;
+  autoLoadEnabled: boolean;
   autoSaveStatus: 'idle' | 'saving' | 'saved' | 'error';
   nextAutoSaveAt: number | null;
   lastAutoSavedAt: number | null;
   hasUnsavedChanges: boolean;
   lastActionMessage?: string | null;
   onToggleAutoSave: (enabled: boolean) => void;
+  onToggleAutoLoad: (enabled: boolean) => void;
   onClose: () => void;
   onRefresh: () => void;
   onSaveSession: (opts: { title: string; updateExisting: boolean }) => void;
@@ -60,12 +62,14 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
   sessions,
   error,
   autoSaveEnabled,
+  autoLoadEnabled,
   autoSaveStatus,
   nextAutoSaveAt,
   lastAutoSavedAt,
   hasUnsavedChanges,
   lastActionMessage,
   onToggleAutoSave,
+  onToggleAutoLoad,
   onClose,
   onRefresh,
   onSaveSession,
@@ -220,6 +224,35 @@ export const CloudSessionModal: React.FC<CloudSessionModalProps> = ({
                 />
               </div>
             )}
+
+            <div className="pt-2.5 border-t border-emerald-200/60 dark:border-emerald-800/40 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  Auto-Load Sesi Terakhir
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                  {autoLoadEnabled
+                    ? 'Otomatis memuat sesi terbaru saat aplikasi dibuka'
+                    : 'Buka dokumen awal kosong/contoh saat aplikasi dibuka'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoLoadEnabled}
+                aria-label="Aktifkan muat otomatis sesi terakhir dari Cloud"
+                onClick={() => onToggleAutoLoad(!autoLoadEnabled)}
+                className={`relative w-10 h-5.5 rounded-full transition-colors duration-200 shrink-0 ${
+                  autoLoadEnabled ? 'bg-foxit-500' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 w-4.5 h-4.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                    autoLoadEnabled ? 'translate-x-4.5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           {lastActionMessage && autoSaveStatus === 'saved' && !error && (

@@ -162,6 +162,7 @@ const STORAGE_SIGS_KEY = 'pdf-studio-pro-signatures';
 const STORAGE_THEME_KEY = 'pdf-studio-pro-theme';
 const STORAGE_AD_UNLOCKS_KEY = 'purrpdf_ad_feature_unlocks_v1';
 const STORAGE_CLOUD_AUTOSAVE_KEY = 'purrpdf_cloud_autosave_v1';
+const STORAGE_CLOUD_AUTOLOAD_KEY = 'purrpdf_cloud_autoload_v1';
 const CLOUD_AUTOSAVE_INTERVAL_MS = 120_000;
 
 function loadStoredCloudAutoSave(): boolean {
@@ -172,6 +173,23 @@ function loadStoredCloudAutoSave(): boolean {
   } catch {
     return true;
   }
+}
+
+function loadStoredCloudAutoLoad(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_CLOUD_AUTOLOAD_KEY);
+    if (raw === null) return true;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function parseCloudTimestampMs(raw?: string): number {
+  if (!raw) return 0;
+  const normalized = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : 0;
 }
 
 function loadStoredAdUnlocks(): Record<string, number> {
@@ -366,6 +384,7 @@ export default function App() {
   const [cloudSessionError, setCloudSessionError] = useState<string | null>(null);
   const [activeCloudSessionId, setActiveCloudSessionId] = useState<string | null>(null);
   const [cloudAutoSaveEnabled, setCloudAutoSaveEnabled] = useState<boolean>(loadStoredCloudAutoSave);
+  const [cloudAutoLoadEnabled, setCloudAutoLoadEnabled] = useState<boolean>(loadStoredCloudAutoLoad);
   const [cloudSessionStatus, setCloudSessionStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [cloudSaveStatus, setCloudSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [cloudNextAutoSaveAt, setCloudNextAutoSaveAt] = useState<number | null>(null);
@@ -433,6 +452,8 @@ export default function App() {
   const lastSavedVersionRef = useRef<number>(0);
   const cloudSaveStatusTimerRef = useRef<number | null>(null);
   const cloudSessionStatusTimerRef = useRef<number | null>(null);
+  const localSavedAtRef = useRef<number>(0);
+  const cloudAutoLoadAttemptedUserIdRef = useRef<string | null>(null);
 
   zoomRef.current = zoom;
 
@@ -498,12 +519,15 @@ export default function App() {
   useEffect(() => {
     if (localRestoreAttemptedRef.current) return;
     localRestoreAttemptedRef.current = true;
+    if (!loadStoredCloudAutoLoad()) return;
     void (async () => {
       const saved = await loadWorkspaceFromLocalIdb();
       if (!saved) return;
+      if (changeVersionRef.current > 0) return;
       try {
         const restored = await rehydrateWorkspaceSession(saved);
-        if (restored.docs.length > 0) {
+        if (restored.docs.length > 0 && changeVersionRef.current === 0) {
+          localSavedAtRef.current = typeof saved.savedAt === 'number' ? saved.savedAt : Date.parse(String(saved.savedAt)) || 0;
           skipNextDirtyRef.current = true;
           setDocuments(restored.docs);
           setActiveDocId(restored.activeDocId);
@@ -786,6 +810,7 @@ export default function App() {
     setCloudLastSessionMsg(null);
     setHasUnsavedCloudChanges(false);
     lastSavedVersionRef.current = changeVersionRef.current;
+    cloudAutoLoadAttemptedUserIdRef.current = null;
     if (route.view === 'admin') {
       navigateTo('/');
     }
@@ -2461,6 +2486,23 @@ export default function App() {
     [currentUser, addToast]
   );
 
+  const handleToggleCloudAutoLoad = useCallback(
+    (enabled: boolean) => {
+      setCloudAutoLoadEnabled(enabled);
+      try {
+        localStorage.setItem(STORAGE_CLOUD_AUTOLOAD_KEY, String(enabled));
+      } catch {
+        // Ignore storage errors
+      }
+      if (enabled) {
+        addToast('Auto-load sesi terakhir aktif saat aplikasi dibuka.', 'success');
+      } else {
+        addToast('Auto-load sesi terakhir dinonaktifkan.', 'info');
+      }
+    },
+    [addToast]
+  );
+
   // Track unsaved edits from document state changes (skip initial mount & restores)
   useEffect(() => {
     if (!hasMountedDocsRef.current) {
@@ -2597,6 +2639,83 @@ export default function App() {
 
     return () => window.clearInterval(intervalId);
   }, [cloudAutoSaveEnabled, currentUser]);
+
+  // Auto-load latest Cloud session once per signed-in user when opening editor (without overwriting newer local or live edits)
+  useEffect(() => {
+    if (!cloudAutoLoadEnabled || !currentUser || bootstrapLoading) return;
+    if (route.view !== 'editor') return;
+    if (cloudAutoLoadAttemptedUserIdRef.current === currentUser.id) return;
+    cloudAutoLoadAttemptedUserIdRef.current = currentUser.id;
+    if (!canAutoSaveToCloudSilently()) return;
+    if (changeVersionRef.current > 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const listRes = await apiClient.listCloudSessions();
+        if (cancelled) return;
+        const list = listRes.sessions || [];
+        setCloudSessions(list);
+        const latest = list[0];
+        if (!latest) return;
+
+        const cloudUpdatedMs = parseCloudTimestampMs(latest.updatedAt);
+        // Keep local IndexedDB session if user saved it more recently than Cloud
+        if (localSavedAtRef.current > 0 && localSavedAtRef.current > cloudUpdatedMs) {
+          return;
+        }
+        if (changeVersionRef.current > 0) return;
+
+        setCloudSessionRestoringId(latest.id);
+        setSaveStatusText('Memuat sesi terakhir dari Cloud...');
+        const detailRes = await apiClient.getCloudSessionWithData(latest.id);
+        if (cancelled || !detailRes.session.sessionJson) return;
+        const parsed = JSON.parse(detailRes.session.sessionJson) as SerializedWorkspaceSession;
+        const restored = await rehydrateWorkspaceSession(parsed);
+        if (cancelled || restored.docs.length === 0) return;
+        // Abort if user started editing while Cloud session was loading
+        if (changeVersionRef.current > 0) return;
+
+        skipNextDirtyRef.current = true;
+        lastSavedVersionRef.current = changeVersionRef.current;
+        setHasUnsavedCloudChanges(false);
+        setDocuments(restored.docs);
+        setActiveDocId(restored.activeDocId);
+        setCurrentPage(restored.currentPage);
+        setZoom(restored.zoom);
+        setViewMode(restored.viewMode);
+        setActiveTool('edit');
+        setCompareMode(false);
+        setSelectedQrRef(null);
+        setUndoStack([]);
+        setRedoStack([]);
+        setActiveCloudSessionId(detailRes.session.id);
+        setCloudLastAutoSavedAt(cloudUpdatedMs || Date.now());
+        setCloudLastSessionMsg(`Sesi terakhir "${detailRes.session.title}" dimuat otomatis`);
+        setSaveStatusText(`Sesi Cloud dimuat (${detailRes.session.title})`);
+        flashCloudSessionStatus('saved');
+        addToast(`Sesi terakhir "${detailRes.session.title}" dimuat otomatis dari Cloud!`, 'success');
+      } catch {
+        // Silent fail so editor remains usable offline/without interrupting user
+      } finally {
+        if (!cancelled) {
+          setCloudSessionRestoringId(null);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cloudAutoLoadEnabled,
+    currentUser,
+    bootstrapLoading,
+    route.view,
+    canAutoSaveToCloudSilently,
+    flashCloudSessionStatus,
+    addToast,
+  ]);
 
   const handleExecuteCloudSave = useCallback(
     async (opts: { title: string; isPublic: boolean; allowDownload: boolean; overwriteExisting?: boolean }) => {
@@ -3542,12 +3661,14 @@ export default function App() {
         sessions={cloudSessions}
         error={cloudSessionError}
         autoSaveEnabled={cloudAutoSaveEnabled}
+        autoLoadEnabled={cloudAutoLoadEnabled}
         autoSaveStatus={cloudSessionStatus}
         nextAutoSaveAt={cloudNextAutoSaveAt}
         lastAutoSavedAt={cloudLastAutoSavedAt}
         hasUnsavedChanges={hasUnsavedCloudChanges}
         lastActionMessage={cloudLastSessionMsg}
         onToggleAutoSave={handleToggleCloudAutoSave}
+        onToggleAutoLoad={handleToggleCloudAutoLoad}
         onClose={() => setCloudSessionModalOpen(false)}
         onRefresh={() => void handleRefreshCloudSessions()}
         onSaveSession={(opts) => void handleSaveCloudSession(opts)}
