@@ -229,6 +229,25 @@ export interface OverlayItem {
   open?: boolean;
 }
 
+export type PageFilterPreset =
+  | 'none'
+  | 'document'
+  | 'enhanced'
+  | 'lighten'
+  | 'bw'
+  | 'ink'
+  | 'grayscale'
+  | 'warm'
+  | 'cool';
+
+export interface PageFilterConfig {
+  preset: PageFilterPreset;
+  brightness: number; // -40..40
+  contrast: number; // -40..40
+  saturation: number; // -100..100
+  sharpness: number; // 0..100
+}
+
 export interface PdfPage {
   id: string;
   isImportedPdf: boolean;
@@ -241,6 +260,7 @@ export interface PdfPage {
   qrCodes: DetectedQrCode[];
   overlays: OverlayItem[];
   canvasData: string | null;
+  pageFilter?: PageFilterConfig;
 }
 
 export interface WatermarkConfig {

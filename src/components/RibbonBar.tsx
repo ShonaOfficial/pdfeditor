@@ -50,6 +50,7 @@ import {
   Search,
   Share2,
   ShieldAlert,
+  SlidersHorizontal,
   Square,
   SquareSlash,
   Stamp,
@@ -70,6 +71,7 @@ interface RibbonBarProps {
   activeShape: ShapeKind;
   hasWatermark: boolean;
   hasSecurityActive: boolean;
+  hasPageFilter?: boolean;
   compareMode: boolean;
   isFontLocked: boolean;
   hasImportedPdfBlocks: boolean;
@@ -98,6 +100,7 @@ interface RibbonBarProps {
   onOpenCloudSession: () => void;
   onOpenCloudSave: () => void;
   onOpenScannerModal: () => void;
+  onOpenPageFilter: () => void;
   onOpenExportModal: () => void;
   onPrint: () => void;
   onOpenShareModal: () => void;
@@ -528,6 +531,13 @@ export const RibbonBar: React.FC<RibbonBarProps> = (props) => {
               label="Crop Area"
               onClick={() => props.onSetTool('crop')}
               active={activeTool === 'crop'}
+            />
+            <RibbonBtn
+              icon={<SlidersHorizontal className="w-4 h-4" />}
+              label="Filter"
+              onClick={props.onOpenPageFilter}
+              active={Boolean(props.hasPageFilter)}
+              emerald={Boolean(props.hasPageFilter)}
             />
             <Divider />
             <RibbonBtn

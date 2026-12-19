@@ -1,6 +1,7 @@
 import { jsPDF, type jsPDFOptions } from 'jspdf';
 import type { HeaderFooterConfig, OverlayItem, PdfDocument, PdfPage, WatermarkConfig } from '../types/pdf';
 import { pdfCanvasStore, redrawImportedPageCanvas } from './pdfImporter';
+import { applyPageFilterToCanvas } from './pageFilters';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -636,6 +637,11 @@ export async function renderPageToExportCanvas(
     await renderHtmlDomPageToCanvas(page, ctx, logicalW, logicalH);
 
     await drawOverlaysAndDecorations(ctx, page, pageIndex, totalPages, watermark, headerFooter, scaleX, scaleY);
+  }
+
+  // Apply non-destructive page filter (Magic Color, PDF Tajam, B&W, Ink, Warm/Cool, sliders)
+  if (page.pageFilter) {
+    applyPageFilterToCanvas(exportCanvas, page.pageFilter);
   }
 
   // Handle explicit page rotation (90 / 180 / 270 deg)

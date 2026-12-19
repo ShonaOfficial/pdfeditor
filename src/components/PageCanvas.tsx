@@ -13,6 +13,7 @@ import type {
 } from '../types/pdf';
 import { pdfCanvasStore, redrawImportedPageCanvas } from '../utils/pdfImporter';
 import { hasFullEmbeddedGlyphCoverage } from '../utils/pdfFontEngine';
+import { buildCssPageFilter } from '../utils/pageFilters';
 
 interface PageCanvasProps {
   page: PdfPage;
@@ -1003,33 +1004,42 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
         }}
       >
         {/* 1. Base Content Layer */}
-        {page.isImportedPdf ? (
-          <div id={`page-content-${page.id}`} className="pdf-content-layer w-full h-full relative z-10">
-            <canvas
-              ref={bgCanvasRef}
-              id={`pdf-bg-canvas-${page.id}`}
-              className="pdf-bg-canvas w-full h-full block pointer-events-none select-none"
+        {(() => {
+          const cssFilter = !compareMode ? buildCssPageFilter(page.pageFilter) : 'none';
+          const filterStyle = cssFilter !== 'none' ? { filter: cssFilter } : undefined;
+          return page.isImportedPdf ? (
+            <div
+              id={`page-content-${page.id}`}
+              className="pdf-content-layer w-full h-full relative z-10"
+              style={filterStyle}
+            >
+              <canvas
+                ref={bgCanvasRef}
+                id={`pdf-bg-canvas-${page.id}`}
+                className="pdf-bg-canvas w-full h-full block pointer-events-none select-none"
+              />
+            </div>
+          ) : (
+            <div
+              ref={htmlLayerRef}
+              id={`page-content-${page.id}`}
+              className="pdf-content-layer w-full h-full relative z-10"
+              style={filterStyle}
+              dangerouslySetInnerHTML={{ __html: page.html }}
+              onFocus={(e) => {
+                const target = e.target as HTMLElement;
+                if (target.matches('[data-editable="true"]')) {
+                  onFocusEditable(target);
+                }
+              }}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  onHtmlContentChange(pageIndex, e.currentTarget.innerHTML);
+                }
+              }}
             />
-          </div>
-        ) : (
-          <div
-            ref={htmlLayerRef}
-            id={`page-content-${page.id}`}
-            className="pdf-content-layer w-full h-full relative z-10"
-            dangerouslySetInnerHTML={{ __html: page.html }}
-            onFocus={(e) => {
-              const target = e.target as HTMLElement;
-              if (target.matches('[data-editable="true"]')) {
-                onFocusEditable(target);
-              }
-            }}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                onHtmlContentChange(pageIndex, e.currentTarget.innerHTML);
-              }
-            }}
-          />
-        )}
+          );
+        })()}
 
         {/* 2. Imported PDF Extracted Editable Text Layer (100% transparent, pixel-calibrated fonts) */}
         {page.textBlocks.length > 0 && (

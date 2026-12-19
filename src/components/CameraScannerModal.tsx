@@ -5,7 +5,9 @@ import {
   ArrowRight,
   Camera,
   Check,
+  Crop,
   Download,
+  Eye,
   FilePlus2,
   Flashlight,
   Grid3X3,
@@ -15,6 +17,8 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  ScanLine,
+  SlidersHorizontal,
   Sparkles,
   SwitchCamera,
   Trash2,
@@ -23,14 +27,23 @@ import {
 import {
   buildPdfFromScannedPages,
   captureFrameFromVideo,
+  DEFAULT_SCAN_ADJUSTMENTS,
+  detectDocumentQuad,
+  FULL_SCAN_QUAD,
+  isFullQuad,
   readImageFileAsScanDataUrl,
   renderProcessedScanDataUrl,
+  renderRotatedRawPreviewUrl,
+  rotateQuad,
   SCAN_FILTER_OPTIONS,
+  type ScanAdjustments,
   type ScannedPageItem,
   type ScanFilterMode,
   type ScanPageSizeMode,
+  type ScanQuad,
 } from '../utils/cameraScanner';
 import { downloadCompressedPdf } from '../utils/pdfCompressor';
+import { ScanCornerEditor } from './ScanCornerEditor';
 
 interface CameraScannerModalProps {
   open: boolean;
@@ -52,6 +65,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   const [viewMode, setViewMode] = useState<ScannerViewMode>('camera');
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [showGuideGrid, setShowGuideGrid] = useState(true);
+  const [autoStraightenOnCapture, setAutoStraightenOnCapture] = useState(true);
   const [defaultFilter, setDefaultFilter] = useState<ScanFilterMode>('document');
   const [pageSizeMode, setPageSizeMode] = useState<ScanPageSizeMode>('a4');
   const [fileName, setFileName] = useState('');
@@ -67,6 +81,18 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   const [pages, setPages] = useState<ScannedPageItem[]>([]);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const [processingPageId, setProcessingPageId] = useState<string | null>(null);
+
+  // Straighten / Compare / Fine-Tune state
+  const [straightenMode, setStraightenMode] = useState(false);
+  const [rawRotatedPreviewUrl, setRawRotatedPreviewUrl] = useState<string | null>(null);
+  const [detectingEdges, setDetectingEdges] = useState(false);
+  const [showBeforeOriginal, setShowBeforeOriginal] = useState(false);
+  const [showFineTune, setShowFineTune] = useState(false);
+
+  // Local slider draft for smooth dragging before debounced canvas render
+  const [sliderSkew, setSliderSkew] = useState(0);
+  const [sliderAdj, setSliderAdj] = useState<ScanAdjustments>(DEFAULT_SCAN_ADJUSTMENTS);
+  const sliderDebounceRef = useRef<number | null>(null);
 
   const [buildingPdf, setBuildingPdf] = useState(false);
   const [buildProgress, setBuildProgress] = useState(0);
@@ -123,7 +149,6 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
             audio: false,
           });
         } catch {
-          // Fallback to generic camera constraint (helpful on desktops / webcams)
           stream = await navigator.mediaDevices.getUserMedia({
             video: true,
             audio: false,
@@ -132,7 +157,6 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
         streamRef.current = stream;
 
-        // Check flashlight / torch capability on rear mobile cameras
         const videoTrack = stream.getVideoTracks()[0];
         if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
           const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & { torch?: boolean };
@@ -161,6 +185,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   useEffect(() => {
     if (!open) {
       stopCameraStream();
+      if (sliderDebounceRef.current) window.clearTimeout(sliderDebounceRef.current);
       return;
     }
     const today = new Date();
@@ -170,10 +195,15 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     setViewMode('camera');
     setFacingMode('environment');
     setDefaultFilter('document');
+    setAutoStraightenOnCapture(true);
     setPageSizeMode('a4');
     setFileName(`Scan_Dokumen_${stamp}`);
     setPages([]);
     setSelectedPageId(null);
+    setStraightenMode(false);
+    setShowBeforeOriginal(false);
+    setShowFineTune(false);
+    setRawRotatedPreviewUrl(null);
     setBuildingPdf(false);
     setBuildProgress(0);
     setBuildStatus('');
@@ -192,10 +222,36 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     };
   }, [open, viewMode, facingMode, startCameraStream, stopCameraStream]);
 
-  if (!open) return null;
-
   const selectedPage = pages.find((p) => p.id === selectedPageId) || pages[pages.length - 1] || null;
   const selectedIndex = selectedPage ? pages.findIndex((p) => p.id === selectedPage.id) : -1;
+
+  // Sync slider drafts when switching selected page
+  useEffect(() => {
+    if (!selectedPage) return;
+    setSliderSkew(selectedPage.skewAngle ?? 0);
+    setSliderAdj(selectedPage.adjustments ?? DEFAULT_SCAN_ADJUSTMENTS);
+    setShowBeforeOriginal(false);
+  }, [selectedPage?.id]);
+
+  // Build rotated raw photo preview whenever needed for 4-corner straighten editor or Before/After compare
+  useEffect(() => {
+    if (!open || viewMode !== 'review' || !selectedPage) return;
+    if (!straightenMode && !showBeforeOriginal) return;
+
+    let cancelled = false;
+    void renderRotatedRawPreviewUrl(selectedPage.rawDataUrl, selectedPage.rotation, 1100)
+      .then((res) => {
+        if (!cancelled) setRawRotatedPreviewUrl(res.dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setRawRotatedPreviewUrl(selectedPage.rawDataUrl);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, viewMode, selectedPage?.id, selectedPage?.rawDataUrl, selectedPage?.rotation, straightenMode, showBeforeOriginal]);
+
+  if (!open) return null;
 
   const handleToggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -212,7 +268,20 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   };
 
   const appendRawImageAsPage = async (rawDataUrl: string) => {
-    const processed = await renderProcessedScanDataUrl(rawDataUrl, defaultFilter, 0, 1100, 0.86);
+    let detectedQuad: ScanQuad | null = null;
+    if (autoStraightenOnCapture) {
+      try {
+        detectedQuad = await detectDocumentQuad(rawDataUrl, 0);
+      } catch {
+        detectedQuad = null;
+      }
+    }
+
+    const processed = await renderProcessedScanDataUrl(rawDataUrl, defaultFilter, 0, 1150, 0.87, {
+      cropQuad: detectedQuad,
+      skewAngle: 0,
+      adjustments: DEFAULT_SCAN_ADJUSTMENTS,
+    });
     const id = `scan_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const newPage: ScannedPageItem = {
       id,
@@ -220,13 +289,16 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       previewDataUrl: processed.dataUrl,
       filter: defaultFilter,
       rotation: 0,
+      cropQuad: detectedQuad,
+      skewAngle: 0,
+      adjustments: { ...DEFAULT_SCAN_ADJUSTMENTS },
       width: processed.width,
       height: processed.height,
       capturedAt: Date.now(),
     };
     setPages((prev) => [...prev, newPage]);
     setSelectedPageId(id);
-    return newPage;
+    return { page: newPage, straightened: Boolean(detectedQuad && !isFullQuad(detectedQuad)) };
   };
 
   const handleShutterCapture = async () => {
@@ -237,9 +309,14 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     window.setTimeout(() => setShutterFlash(false), 180);
 
     try {
-      const rawDataUrl = captureFrameFromVideo(video, 1800);
-      await appendRawImageAsPage(rawDataUrl);
-      onToast(`Halaman ${pages.length + 1} berhasil dipindai!`, 'success');
+      const rawDataUrl = captureFrameFromVideo(video, 1920);
+      const { straightened } = await appendRawImageAsPage(rawDataUrl);
+      onToast(
+        straightened
+          ? `Halaman ${pages.length + 1} dipindai & otomatis diluruskan!`
+          : `Halaman ${pages.length + 1} berhasil dipindai!`,
+        'success'
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Gagal mengambil gambar dari kamera.', 'error');
     } finally {
@@ -251,15 +328,22 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     if (!fileList || fileList.length === 0) return;
     setCapturing(true);
     let added = 0;
+    let straightenedCount = 0;
     try {
       for (const file of Array.from(fileList)) {
         if (!file.type.startsWith('image/')) continue;
-        const rawUrl = await readImageFileAsScanDataUrl(file, 1800);
-        await appendRawImageAsPage(rawUrl);
+        const rawUrl = await readImageFileAsScanDataUrl(file, 1920);
+        const res = await appendRawImageAsPage(rawUrl);
         added++;
+        if (res.straightened) straightenedCount++;
       }
       if (added > 0) {
-        onToast(`${added} halaman dokumen berhasil ditambahkan!`, 'success');
+        onToast(
+          straightenedCount > 0
+            ? `${added} halaman ditambahkan (${straightenedCount} otomatis diluruskan)!`
+            : `${added} halaman dokumen berhasil ditambahkan!`,
+          'success'
+        );
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Gagal membaca foto dokumen.', 'error');
@@ -270,20 +354,29 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
 
   const handleUpdatePage = async (
     pageId: string,
-    patch: Partial<Pick<ScannedPageItem, 'filter' | 'rotation'>>
+    patch: Partial<Pick<ScannedPageItem, 'filter' | 'rotation' | 'cropQuad' | 'skewAngle' | 'adjustments'>>
   ) => {
     const target = pages.find((p) => p.id === pageId);
     if (!target) return;
     const nextFilter = patch.filter ?? target.filter;
     const nextRotation = patch.rotation ?? target.rotation;
+    const nextQuad = patch.cropQuad !== undefined ? patch.cropQuad : target.cropQuad;
+    const nextSkew = patch.skewAngle !== undefined ? patch.skewAngle : target.skewAngle ?? 0;
+    const nextAdj = patch.adjustments ?? target.adjustments ?? DEFAULT_SCAN_ADJUSTMENTS;
+
     setProcessingPageId(pageId);
     try {
       const processed = await renderProcessedScanDataUrl(
         target.rawDataUrl,
         nextFilter,
         nextRotation,
-        1100,
-        0.86
+        1150,
+        0.87,
+        {
+          cropQuad: nextQuad,
+          skewAngle: nextSkew,
+          adjustments: nextAdj,
+        }
       );
       setPages((prev) =>
         prev.map((p) =>
@@ -292,6 +385,9 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 ...p,
                 filter: nextFilter,
                 rotation: nextRotation,
+                cropQuad: nextQuad,
+                skewAngle: nextSkew,
+                adjustments: nextAdj,
                 previewDataUrl: processed.dataUrl,
                 width: processed.width,
                 height: processed.height,
@@ -304,17 +400,37 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     }
   };
 
-  const handleApplyFilterToAllPages = async (filter: ScanFilterMode) => {
+  const scheduleSliderUpdate = (pageId: string, skew: number, adj: ScanAdjustments) => {
+    if (sliderDebounceRef.current) window.clearTimeout(sliderDebounceRef.current);
+    sliderDebounceRef.current = window.setTimeout(() => {
+      void handleUpdatePage(pageId, { skewAngle: skew, adjustments: adj });
+    }, 120);
+  };
+
+  const handleApplyFilterAndToneToAll = async (filter: ScanFilterMode, includeTone = false) => {
     setDefaultFilter(filter);
     if (pages.length === 0) return;
     setProcessingPageId('ALL');
     try {
       const updated = await Promise.all(
         pages.map(async (p) => {
-          const processed = await renderProcessedScanDataUrl(p.rawDataUrl, filter, p.rotation, 1100, 0.86);
+          const nextAdj = includeTone ? { ...sliderAdj } : p.adjustments ?? DEFAULT_SCAN_ADJUSTMENTS;
+          const processed = await renderProcessedScanDataUrl(
+            p.rawDataUrl,
+            filter,
+            p.rotation,
+            1150,
+            0.87,
+            {
+              cropQuad: p.cropQuad,
+              skewAngle: p.skewAngle ?? 0,
+              adjustments: nextAdj,
+            }
+          );
           return {
             ...p,
             filter,
+            adjustments: nextAdj,
             previewDataUrl: processed.dataUrl,
             width: processed.width,
             height: processed.height,
@@ -323,16 +439,60 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       );
       setPages(updated);
       const label = SCAN_FILTER_OPTIONS.find((f) => f.id === filter)?.label || filter;
-      onToast(`Filter "${label}" diterapkan ke semua ${updated.length} halaman.`, 'success');
+      onToast(
+        includeTone
+          ? `Filter "${label}" & setelan warna diterapkan ke semua ${updated.length} halaman.`
+          : `Filter "${label}" diterapkan ke semua ${updated.length} halaman.`,
+        'success'
+      );
     } finally {
       setProcessingPageId(null);
     }
   };
 
+  const handleAutoDetectOnSelected = async (applyImmediately = false) => {
+    if (!selectedPage) return;
+    setDetectingEdges(true);
+    try {
+      const detected = await detectDocumentQuad(selectedPage.rawDataUrl, selectedPage.rotation);
+      if (!detected) {
+        onToast('Tepi kertas kurang kontras — silakan geser 4 titik sudut secara manual.', 'info');
+        if (!straightenMode) setStraightenMode(true);
+        return;
+      }
+      if (applyImmediately) {
+        await handleUpdatePage(selectedPage.id, { cropQuad: detected });
+        onToast('Dokumen berhasil dideteksi & diluruskan otomatis!', 'success');
+      } else {
+        setPages((prev) =>
+          prev.map((p) => (p.id === selectedPage.id ? { ...p, cropQuad: detected } : p))
+        );
+        onToast('Sudut kertas terdeteksi! Geser titik jika perlu lalu klik Terapkan Lurus.', 'success');
+      }
+    } finally {
+      setDetectingEdges(false);
+    }
+  };
+
+  const handleApplyStraightenQuad = async (quad: ScanQuad) => {
+    if (!selectedPage) return;
+    const normalized = isFullQuad(quad) ? null : quad;
+    await handleUpdatePage(selectedPage.id, { cropQuad: normalized });
+    setStraightenMode(false);
+    onToast(
+      normalized ? 'Dokumen berhasil diluruskan & dipotong rapi!' : 'Batas dokumen dikembalikan ke ukuran penuh.',
+      'success'
+    );
+  };
+
   const handleRotateSelected = (delta: 90 | -90) => {
     if (!selectedPage) return;
-    const nextRot = (((selectedPage.rotation + delta) % 360) + 360) % 360 as 0 | 90 | 180 | 270;
-    void handleUpdatePage(selectedPage.id, { rotation: nextRot });
+    const nextRot = ((((selectedPage.rotation + delta) % 360) + 360) % 360) as 0 | 90 | 180 | 270;
+    const nextQuad =
+      selectedPage.cropQuad && !isFullQuad(selectedPage.cropQuad)
+        ? rotateQuad(selectedPage.cropQuad, delta)
+        : selectedPage.cropQuad;
+    void handleUpdatePage(selectedPage.id, { rotation: nextRot, cropQuad: nextQuad });
   };
 
   const handleMovePage = (index: number, direction: -1 | 1) => {
@@ -352,7 +512,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       if (selectedPageId === pageId) {
         setSelectedPageId(next[next.length - 1]?.id || null);
       }
-      if (next.length === 0) setViewMode('camera');
+      if (next.length === 0) {
+        setViewMode('camera');
+        setStraightenMode(false);
+      }
       return next;
     });
   };
@@ -368,7 +531,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         {
           fileName: fileName.trim() || undefined,
           pageSizeMode,
-          jpegQuality: 0.88,
+          jpegQuality: 0.9,
         },
         (pct, status) => {
           setBuildProgress(pct);
@@ -397,6 +560,8 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
       setBuildingPdf(false);
     }
   };
+
+  const isSelectedStraightened = Boolean(selectedPage?.cropQuad && !isFullQuad(selectedPage.cropQuad));
 
   return (
     <div
@@ -429,7 +594,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         }}
       />
 
-      <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-3xl overflow-hidden flex flex-col max-h-[95dvh] sm:max-h-[92dvh]">
+      <div className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl overflow-hidden flex flex-col max-h-[95dvh] sm:max-h-[92dvh]">
         {/* Header */}
         <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -438,10 +603,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 id="camera-scanner-title" className="font-bold text-sm text-slate-900 dark:text-white truncate">
-                Scanner Kamera Multi-Halaman
+                Scanner Dokumen PDF
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Pindai banyak halaman dokumen sekaligus menjadi satu file PDF
+                Luruskan 4 sudut otomatis, hapus bayangan &amp; pilih filter tajam
               </p>
             </div>
           </div>
@@ -452,7 +617,10 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               <button
                 type="button"
                 disabled={buildingPdf}
-                onClick={() => setViewMode('camera')}
+                onClick={() => {
+                  setStraightenMode(false);
+                  setViewMode('camera');
+                }}
                 className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors ${
                   viewMode === 'camera'
                     ? 'bg-white dark:bg-slate-900 text-foxit-600 dark:text-foxit-400 shadow-xs'
@@ -495,13 +663,13 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
         {viewMode === 'camera' ? (
           <div className="flex-1 flex flex-col min-h-0 overflow-y-auto bg-slate-950">
             {/* Live Camera Stage */}
-            <div className="relative flex-1 min-h-[300px] sm:min-h-[380px] bg-black flex items-center justify-center overflow-hidden">
+            <div className="relative flex-1 min-h-[290px] sm:min-h-[370px] bg-black flex items-center justify-center overflow-hidden">
               <video
                 ref={videoRef}
                 autoPlay
                 playsInline
                 muted
-                className={`w-full h-full object-cover max-h-[54dvh] ${cameraReady ? 'opacity-100' : 'opacity-0'}`}
+                className={`w-full h-full object-cover max-h-[52dvh] ${cameraReady ? 'opacity-100' : 'opacity-0'}`}
               />
 
               {/* Shutter Flash Effect */}
@@ -510,13 +678,11 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               {/* Document Framing Guide Overlay */}
               {cameraReady && showGuideGrid && (
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-5 sm:p-8">
-                  <div className="w-full max-w-[340px] aspect-[1/1.414] max-h-full relative border border-white/30 rounded-lg">
-                    {/* Crisp Corner Brackets */}
+                  <div className="w-full max-w-[330px] aspect-[1/1.414] max-h-full relative border border-white/30 rounded-lg">
                     <span className="absolute -top-0.5 -left-0.5 w-6 h-6 border-t-3 border-l-3 border-foxit-400 rounded-tl-md" />
                     <span className="absolute -top-0.5 -right-0.5 w-6 h-6 border-t-3 border-r-3 border-foxit-400 rounded-tr-md" />
                     <span className="absolute -bottom-0.5 -left-0.5 w-6 h-6 border-b-3 border-l-3 border-foxit-400 rounded-bl-md" />
                     <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 border-b-3 border-r-3 border-foxit-400 rounded-br-md" />
-                    {/* Rule of thirds subtle lines */}
                     <div className="absolute inset-x-0 top-1/3 h-px bg-white/15" />
                     <div className="absolute inset-x-0 top-2/3 h-px bg-white/15" />
                     <div className="absolute inset-y-0 left-1/3 w-px bg-white/15" />
@@ -531,6 +697,19 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                   {pages.length === 0 ? 'Siap pindai Hal. 1' : `${pages.length} Halaman terscan`}
                 </span>
                 <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAutoStraightenOnCapture((v) => !v)}
+                    title="Auto-Deteksi & Luruskan Tepi Kertas"
+                    className={`px-2.5 py-1.5 rounded-full backdrop-blur-xs border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                      autoStraightenOnCapture
+                        ? 'bg-emerald-600/90 border-emerald-400 text-white'
+                        : 'bg-slate-950/70 border-white/15 text-slate-200 hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <ScanLine className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Auto-Lurus</span>
+                  </button>
                   {torchSupported && (
                     <button
                       type="button"
@@ -622,20 +801,23 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setDefaultFilter(opt.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
                     defaultFilter === opt.id
                       ? 'bg-foxit-500 text-white'
                       : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
-                  {opt.label}
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
+                    style={{ background: opt.swatch }}
+                  />
+                  <span>{opt.label}</span>
                 </button>
               ))}
             </div>
 
             {/* Shutter Action Bar */}
             <div className="px-4 py-3 bg-slate-950 flex items-center justify-between gap-3 shrink-0">
-              {/* Left: Gallery / Native Camera Import */}
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -658,7 +840,6 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 </button>
               </div>
 
-              {/* Center: Tactile Shutter Button */}
               <button
                 type="button"
                 disabled={!cameraReady || capturing}
@@ -671,7 +852,6 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                 </span>
               </button>
 
-              {/* Right: Proceed to Review */}
               <button
                 type="button"
                 disabled={pages.length === 0}
@@ -720,7 +900,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
             )}
           </div>
         ) : (
-          /* REVIEW & ORGANIZE MULTI-PAGE VIEW */
+          /* REVIEW, STRAIGHTEN & ENHANCE VIEW */
           <div className="flex-1 flex flex-col min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
             {/* Page Strip + Add More */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar shrink-0">
@@ -745,15 +925,25 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                     >
                       {idx + 1}
                     </span>
+                    {p.cropQuad && !isFullQuad(p.cropQuad) && (
+                      <span
+                        title="Sudah diluruskan"
+                        className="absolute top-1 right-1 w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-xs"
+                      >
+                        <Check className="w-2.5 h-2.5" />
+                      </span>
+                    )}
                   </button>
                 );
               })}
 
-              {/* Add More Pages */}
               <button
                 type="button"
                 disabled={buildingPdf}
-                onClick={() => setViewMode('camera')}
+                onClick={() => {
+                  setStraightenMode(false);
+                  setViewMode('camera');
+                }}
                 className="shrink-0 w-16 h-20 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-foxit-500 text-slate-500 dark:text-slate-400 hover:text-foxit-600 dark:hover:text-foxit-400 flex flex-col items-center justify-center gap-1 transition-colors"
               >
                 <Camera className="w-4 h-4" />
@@ -770,27 +960,119 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               </button>
             </div>
 
-            {/* Selected Page Preview + Controls */}
+            {/* Selected Page Preview / 4-Corner Straightener + Controls */}
             {selectedPage && (
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-                {/* Preview Canvas Box */}
-                <div className="md:col-span-6 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 flex flex-col items-center justify-center min-h-[240px] max-h-[340px] relative overflow-hidden">
-                  <img
-                    src={selectedPage.previewDataUrl}
-                    alt={`Preview halaman ${selectedIndex + 1}`}
-                    className="max-h-[300px] max-w-full object-contain rounded-lg shadow-md bg-white"
-                  />
-                  {processingPageId && (
-                    <div className="absolute inset-0 bg-slate-950/40 backdrop-blur-[1px] flex items-center justify-center">
-                      <Loader2 className="w-6 h-6 animate-spin text-white" />
+                {/* Preview / Straighten Column */}
+                <div className="md:col-span-6 space-y-2.5">
+                  {/* View Switcher: Hasil Scan vs Luruskan (4 Sudut) */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setStraightenMode(false)}
+                        className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors ${
+                          !straightenMode
+                            ? 'bg-white dark:bg-slate-900 text-foxit-600 dark:text-foxit-400 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>Hasil Scan</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStraightenMode(true)}
+                        className={`px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors ${
+                          straightenMode
+                            ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <Crop className="w-3 h-3" />
+                        <span>Luruskan (4 Sudut)</span>
+                      </button>
+                    </div>
+
+                    {!straightenMode && (
+                      <button
+                        type="button"
+                        onClick={() => setShowBeforeOriginal((v) => !v)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 border transition-colors ${
+                          showBeforeOriginal
+                            ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>{showBeforeOriginal ? 'Foto Asli' : 'Bandingkan'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {straightenMode ? (
+                    <ScanCornerEditor
+                      imageSrc={rawRotatedPreviewUrl || selectedPage.rawDataUrl}
+                      initialQuad={selectedPage.cropQuad || FULL_SCAN_QUAD}
+                      detecting={detectingEdges}
+                      applying={Boolean(processingPageId)}
+                      onAutoDetect={() => void handleAutoDetectOnSelected(false)}
+                      onApply={(quad) => void handleApplyStraightenQuad(quad)}
+                      onCancel={() => setStraightenMode(false)}
+                    />
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 flex flex-col items-center justify-center min-h-[260px] max-h-[380px] relative overflow-hidden">
+                        <img
+                          src={showBeforeOriginal ? rawRotatedPreviewUrl || selectedPage.rawDataUrl : selectedPage.previewDataUrl}
+                          alt={`Preview halaman ${selectedIndex + 1}`}
+                          className="max-h-[330px] max-w-full object-contain rounded-sm shadow-md bg-white"
+                        />
+                        {(processingPageId || detectingEdges) && (
+                          <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 text-white text-[11px] font-semibold">
+                            <Loader2 className="w-6 h-6 animate-spin" />
+                            <span>{detectingEdges ? 'Mendeteksi tepi kertas...' : 'Memproses hasil scan...'}</span>
+                          </div>
+                        )}
+                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[10px] font-bold font-mono">
+                          {showBeforeOriginal
+                            ? `Asli · Hal ${selectedIndex + 1}`
+                            : `Hal ${selectedIndex + 1} / ${pages.length}`}
+                        </span>
+                        {!showBeforeOriginal && isSelectedStraightened && (
+                          <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-emerald-600/90 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                            <Check className="w-2.5 h-2.5" />
+                            <span>Sudah Lurus</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Quick Straighten Shortcut Bar */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={detectingEdges || Boolean(processingPageId)}
+                          onClick={() => void handleAutoDetectOnSelected(true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <ScanLine className="w-3.5 h-3.5" />
+                          <span>Deteksi &amp; Luruskan Otomatis</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={detectingEdges || Boolean(processingPageId)}
+                          onClick={() => setStraightenMode(true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Crop className="w-3.5 h-3.5" />
+                          <span>Atur Sudut Manual</span>
+                        </button>
+                      </div>
                     </div>
                   )}
-                  <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[10px] font-bold font-mono">
-                    Halaman {selectedIndex + 1} / {pages.length}
-                  </span>
                 </div>
 
-                {/* Page Tools */}
+                {/* Page Tools Column */}
                 <div className="md:col-span-6 space-y-3.5">
                   {/* Rotate & Reorder & Delete */}
                   <div className="space-y-1.5">
@@ -805,7 +1087,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                         className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold inline-flex items-center gap-1"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Putar Kiri</span>
+                        <span>Kiri</span>
                       </button>
                       <button
                         type="button"
@@ -814,7 +1096,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                         className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold inline-flex items-center gap-1"
                       >
                         <RotateCw className="w-3.5 h-3.5" />
-                        <span>Putar Kanan</span>
+                        <span>Kanan</span>
                       </button>
                       <button
                         type="button"
@@ -845,15 +1127,17 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Per-page Filter Selection */}
+                  {/* Per-page Filter Selection (7 CamScanner-grade filters) */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <label className="font-semibold text-slate-700 dark:text-slate-200">Filter Hasil Scan</label>
+                      <label className="font-semibold text-slate-700 dark:text-slate-200">
+                        Filter Dokumen PDF
+                      </label>
                       {pages.length > 1 && (
                         <button
                           type="button"
                           disabled={Boolean(processingPageId)}
-                          onClick={() => void handleApplyFilterToAllPages(selectedPage.filter)}
+                          onClick={() => void handleApplyFilterAndToneToAll(selectedPage.filter, true)}
                           className="text-[11px] font-semibold text-foxit-600 dark:text-foxit-400 hover:underline"
                         >
                           Terapkan ke Semua ({pages.length})
@@ -872,11 +1156,17 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                             className={`px-2.5 py-2 rounded-xl border text-left transition-colors ${
                               active
                                 ? 'border-foxit-500 bg-foxit-50/70 dark:bg-foxit-500/15 text-foxit-700 dark:text-foxit-300'
-                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1 font-bold text-[11px]">
-                              <span>{opt.label}</span>
+                              <span className="inline-flex items-center gap-1.5 truncate">
+                                <span
+                                  className="w-3 h-3 rounded-full border border-slate-300 dark:border-slate-600 shrink-0"
+                                  style={{ background: opt.swatch }}
+                                />
+                                <span className="truncate">{opt.label}</span>
+                              </span>
                               {active && <Check className="w-3 h-3 shrink-0" />}
                             </div>
                             <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
@@ -886,6 +1176,130 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                         );
                       })}
                     </div>
+                  </div>
+
+                  {/* Fine Adjustments Accordion (Skew, Brightness, Contrast, Sharpness) */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowFineTune((v) => !v)}
+                      className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/50 transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-foxit-500" />
+                        <span>Atur Halus (Kemiringan, Terang, Kontras, Tajam)</span>
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        {showFineTune ? 'Tutup' : 'Buka'}
+                      </span>
+                    </button>
+
+                    {showFineTune && (
+                      <div className="px-3 pb-3 pt-1.5 space-y-2.5 border-t border-slate-200/70 dark:border-slate-800">
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">
+                              Kemiringan Halus (Deskew)
+                            </span>
+                            <span className="font-mono tabular-nums text-slate-500">
+                              {sliderSkew > 0 ? `+${sliderSkew.toFixed(1)}°` : `${sliderSkew.toFixed(1)}°`}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-15}
+                            max={15}
+                            step={0.5}
+                            value={sliderSkew}
+                            onChange={(e) => {
+                              const nextSkew = parseFloat(e.target.value);
+                              setSliderSkew(nextSkew);
+                              scheduleSliderUpdate(selectedPage.id, nextSkew, sliderAdj);
+                            }}
+                            className="w-full accent-foxit-500"
+                          />
+                        </label>
+
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">Kecerahan</span>
+                            <span className="font-mono tabular-nums text-slate-500">
+                              {sliderAdj.brightness > 0 ? `+${sliderAdj.brightness}` : sliderAdj.brightness}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-40}
+                            max={40}
+                            step={2}
+                            value={sliderAdj.brightness}
+                            onChange={(e) => {
+                              const nextAdj = { ...sliderAdj, brightness: parseInt(e.target.value, 10) };
+                              setSliderAdj(nextAdj);
+                              scheduleSliderUpdate(selectedPage.id, sliderSkew, nextAdj);
+                            }}
+                            className="w-full accent-foxit-500"
+                          />
+                        </label>
+
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">Kontras</span>
+                            <span className="font-mono tabular-nums text-slate-500">
+                              {sliderAdj.contrast > 0 ? `+${sliderAdj.contrast}` : sliderAdj.contrast}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-40}
+                            max={40}
+                            step={2}
+                            value={sliderAdj.contrast}
+                            onChange={(e) => {
+                              const nextAdj = { ...sliderAdj, contrast: parseInt(e.target.value, 10) };
+                              setSliderAdj(nextAdj);
+                              scheduleSliderUpdate(selectedPage.id, sliderSkew, nextAdj);
+                            }}
+                            className="w-full accent-foxit-500"
+                          />
+                        </label>
+
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">Ketajaman Teks</span>
+                            <span className="font-mono tabular-nums text-slate-500">{sliderAdj.sharpness}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={sliderAdj.sharpness}
+                            onChange={(e) => {
+                              const nextAdj = { ...sliderAdj, sharpness: parseInt(e.target.value, 10) };
+                              setSliderAdj(nextAdj);
+                              scheduleSliderUpdate(selectedPage.id, sliderSkew, nextAdj);
+                            }}
+                            className="w-full accent-foxit-500"
+                          />
+                        </label>
+
+                        <div className="flex justify-end pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const resetAdj = { ...DEFAULT_SCAN_ADJUSTMENTS };
+                              setSliderSkew(0);
+                              setSliderAdj(resetAdj);
+                              void handleUpdatePage(selectedPage.id, { skewAngle: 0, adjustments: resetAdj });
+                            }}
+                            className="text-[11px] font-semibold text-slate-500 hover:text-foxit-600 dark:hover:text-foxit-400"
+                          >
+                            Reset ke Standar
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Output Settings */}
@@ -931,7 +1345,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
                               : 'text-slate-500'
                           }`}
                         >
-                          Sesuai Foto
+                          Sesuai Scan
                         </button>
                       </div>
                     </div>
@@ -961,7 +1375,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           </div>
         )}
 
-        {/* Footer CTA Bar (visible whenever >= 1 page is scanned) */}
+        {/* Footer CTA Bar */}
         {pages.length > 0 && (
           <div className="px-4 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">

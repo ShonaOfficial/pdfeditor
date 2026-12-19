@@ -103,6 +103,9 @@ import {
 } from './components/WorkspaceModals';
 import { CompressPdfModal } from './components/CompressPdfModal';
 import { CameraScannerModal } from './components/CameraScannerModal';
+import { PageFilterModal } from './components/PageFilterModal';
+import { isDefaultPageFilter } from './utils/pageFilters';
+import type { PageFilterConfig } from './types/pdf';
 import { AuthModal } from './components/AuthModal';
 import { PremiumVoucherModal } from './components/PremiumVoucherModal';
 import { CloudSaveModal } from './components/CloudSaveModal';
@@ -336,6 +339,7 @@ export default function App() {
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
   const [compressModalOpen, setCompressModalOpen] = useState<boolean>(false);
   const [scannerModalOpen, setScannerModalOpen] = useState<boolean>(false);
+  const [pageFilterModalOpen, setPageFilterModalOpen] = useState<boolean>(false);
   const [mergeModalOpen, setMergeModalOpen] = useState<boolean>(false);
   const [splitModalOpen, setSplitModalOpen] = useState<boolean>(false);
   const [securityModalOpen, setSecurityModalOpen] = useState<boolean>(false);
@@ -4002,6 +4006,9 @@ export default function App() {
           hasSecurityActive={Boolean(
             activeDoc?.security?.enabled || activeDoc?.metadata?.stripMetadata
           )}
+          hasPageFilter={
+            !isDefaultPageFilter(activeDoc?.pages?.[Math.max(0, currentPage - 1)]?.pageFilter)
+          }
           compareMode={compareMode}
           isFontLocked={isDocFontLocked}
           hasImportedPdfBlocks={hasImportedPdfBlocks}
@@ -4049,6 +4056,7 @@ export default function App() {
             if (!checkFeatureAccess('camera_scanner')) return;
             setScannerModalOpen(true);
           }}
+          onOpenPageFilter={() => setPageFilterModalOpen((v) => !v)}
           onOpenExportModal={() => setExportModalOpen(true)}
           onPrint={() => window.print()}
           onOpenShareModal={handleOpenShareModal}
@@ -4591,6 +4599,44 @@ export default function App() {
         onOpenScannedPdfInEditor={(file) => void handleImportPdfFile(file)}
         onRequestDownload={runWithRewardedAdGate}
         onToast={addToast}
+      />
+
+      <PageFilterModal
+        open={pageFilterModalOpen && Boolean(activeDoc)}
+        pageNumber={currentPage}
+        totalPages={activeDoc?.pages.length || 0}
+        filter={activeDoc?.pages?.[Math.max(0, currentPage - 1)]?.pageFilter}
+        onChangeCurrent={(next: PageFilterConfig) => {
+          const targetIdx = Math.max(0, Math.min((activeDoc?.pages.length || 1) - 1, currentPage - 1));
+          updateActiveDoc((doc) => ({
+            ...doc,
+            pages: doc.pages.map((p, idx) =>
+              idx === targetIdx
+                ? { ...p, pageFilter: isDefaultPageFilter(next) ? undefined : next }
+                : p
+            ),
+          }));
+        }}
+        onApplyToAll={(next: PageFilterConfig) => {
+          const cleaned = isDefaultPageFilter(next) ? undefined : { ...next };
+          updateActiveDoc(
+            (doc) => ({
+              ...doc,
+              pages: doc.pages.map((p) => ({
+                ...p,
+                pageFilter: cleaned ? { ...cleaned } : undefined,
+              })),
+            }),
+            true
+          );
+          addToast(
+            cleaned
+              ? `Filter diterapkan ke semua ${activeDoc?.pages.length || 1} halaman!`
+              : 'Filter direset di semua halaman.',
+            'success'
+          );
+        }}
+        onClose={() => setPageFilterModalOpen(false)}
       />
 
       <MergePdfModal
